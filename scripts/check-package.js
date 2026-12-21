@@ -15,8 +15,9 @@ assert.equal(metadata.version, projectVersion, 'npm and pyproject versions diffe
 assert.ok(!metadata.scripts.install && !metadata.scripts.postinstall && !metadata.scripts.preinstall, 'npm installation must not modify Python or the host');
 
 function run(command, args, options = {}) {
-  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', ...options });
-  if (result.error) throw result.error;
+  // A hung child must fail the check with its output, not stall CI until the job timeout.
+  const result = spawnSync(command, args, { cwd: root, encoding: 'utf8', timeout: 600_000, ...options });
+  if (result.error) throw new Error(`${command} ${args.join(' ')}: ${result.error.message}\n${result.stdout}\n${result.stderr}`);
   assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
   return result.stdout;
 }

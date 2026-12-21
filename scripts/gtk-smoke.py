@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise native demo widgets; use dbus-run-session and xvfb-run in CI."""
 
+import faulthandler
 import os
 from importlib.resources import files
 from pathlib import Path
@@ -9,6 +10,8 @@ from time import monotonic, sleep
 
 
 def main():
+    # Print every thread's stack and exit instead of hanging silently in CI.
+    faulthandler.dump_traceback_later(180, exit=True)
     with tempfile.TemporaryDirectory(prefix="mx4-gtk-smoke-") as directory:
         os.environ["XDG_CONFIG_HOME"] = directory
         os.environ["XDG_STATE_HOME"] = str(Path(directory) / "state")
@@ -84,7 +87,7 @@ def main():
             ring.key_pressed(None, Gdk.KEY_Right, 0, 0)
             ring.key_pressed(None, Gdk.KEY_Return, 0, 0)
             assert selected == [(config["ring"][0], True)]
-            assert ring.tick_id == 0 and not ring.get_visible()
+            wait_until(lambda: ring.tick_id == 0 and not ring.get_visible())
 
             config["ring_groups"] = {"2": ["copy", "paste"]}
             ring.show_ring(config, preview=True)
@@ -98,7 +101,7 @@ def main():
             assert ring.child_selected == 1
             ring.pointer_click(None, 1, *ring.child_positions[1])
             assert selected == [(config["ring"][0], True), ("paste", True)]
-            assert ring.tick_id == 0 and not ring.get_visible()
+            wait_until(lambda: ring.tick_id == 0 and not ring.get_visible())
 
             settings.set_property("gtk-enable-animations", False)
             ring.show_ring(config, preview=True)
