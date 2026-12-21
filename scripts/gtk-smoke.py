@@ -27,7 +27,8 @@ def main():
         def wait_until(condition, timeout=4):
             deadline = monotonic() + timeout
             while not condition():
-                while context.pending():
+                # Continuous redraws can keep events pending, so check the deadline inside the drain loop.
+                while context.pending() and monotonic() <= deadline:
                     context.iteration(False)
                 if monotonic() > deadline:
                     raise AssertionError("GTK smoke check timed out")

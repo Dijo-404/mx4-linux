@@ -91,6 +91,9 @@ jobs:
         env:
           PYTHON: /usr/bin/python3
           GDK_BACKEND: x11
+          # Xvfb only offers software OpenGL, too slow for the 3D mouse; the smoke uses its image fallback.
+          GDK_DEBUG: gl-disable
+          GDK_DISABLE: gl
         run: |
           npm ci --ignore-scripts
           dbus-run-session -- xvfb-run -a npm run test:native
