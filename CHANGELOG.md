@@ -4,8 +4,14 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-21
+
+First public release, in early development. Tested on Arch Linux with Niri / Wayland and an MX Master 4 on a Bolt receiver.
+
 ### Added
 
+- One-command installer: `install.sh` downloads the latest release (or installs the checkout it runs from), sets up the Python environment, the device access rule, the app launcher and a `mx4-linux` command in `~/.local/bin`. `--autostart` also starts MX4 Linux at login; running it again updates.
+- Release builds attach the Python wheel, source archive, npm package and `SHA256SUMS` to the GitHub release.
 - Linux npm launcher with explicit per-user Python setup, bundled application sources and icons, and `npm start` support.
 - Separate Mouse, Actions and Profiles views, an animated wheel preview, and clearer ring and Smart Actions controls.
 - Compact circular icon ring with animated radial opening, outward hover labels, a center close button and a live labeled editor preview.
@@ -35,7 +41,7 @@ User-visible changes are recorded here. This project follows semantic versioning
 - `setup.sh` recreates `.venv` after a Python minor upgrade and warns, with the installer's absolute path, when the device access rule is missing.
 - Bounded optional paired-node discovery removes repeated one-second waits; event bursts share a GTK dispatch while preserving movement and release order.
 
-## [0.2.0] — unreleased baseline
+### Baseline
 
 - Native GTK 4 / Libadwaita control panel and CLI using Solaar 1.1.20.
 - Supported settings, diagnostics, haptic playback and manual hardware profiles.
@@ -43,7 +49,11 @@ User-visible changes are recorded here. This project follows semantic versioning
 - Cancellable action execution, focus restoration and exact event-reporting cleanup.
 - Optional native wtype helper, separate hidraw/uinput access installers, and application icon.
 
-Physical settings, panel interaction, haptic feel, Bluetooth and reconnect behavior still need interactive validation. Flow remains deferred.
+### Known issues
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/commits/main
-[0.2.0]: https://github.com/Dijo-404/mx4-linux
+- If haptic strength is 0, or one pulse fails, when the Actions Ring first sends feedback, ring pulses stay off until mouse integration is disabled and enabled again.
+- Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
+- Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
+
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...main
+[0.2.0]: https://github.com/Dijo-404/mx4-linux/releases/tag/v0.2.0

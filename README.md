@@ -29,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.0 is unreleased and in early development.** On a Bolt receiver, mouse integration, the Actions Ring, reconnecting after a power cycle, button saves and haptic strength writes have been checked on real hardware. Bluetooth, reboot autostart and some physical settings still need checks. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
+> **0.2.0 is the first release and is in early development.** On a Bolt receiver, mouse integration, the Actions Ring, reconnecting after a power cycle, button saves and haptic strength writes have been checked on real hardware. Bluetooth, reboot autostart and some physical settings still need checks. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
 
 ## Overview
 
@@ -106,31 +106,46 @@ Distribution package names are in the [installation guide](docs/install.md).
 
 ## Installation
 
-Install the [system dependencies](docs/install.md#system-dependencies), then install from source:
+Install everything with one command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
+```
+
+The installer downloads the latest release to `~/.local/share/mx4-linux` and installs:
+
+- the Python environment, with pinned Solaar 1.1.20;
+- the mouse access rule, which asks for your sudo password;
+- the app launcher;
+- a `mx4-linux` command in `~/.local/bin`.
+
+Run the same command again to update.
+
+| Option | Effect |
+| :--- | :--- |
+| `--deps` | Install missing system packages (GTK 4, Libadwaita, Python GObject, git) with pacman, apt or dnf. Without it, the installer prints the command to run. |
+| `--autostart` | Start MX4 Linux hidden at login, so enabled mouse integration comes back after a reboot. |
+| `--no-access-rule` | Skip the udev rule. You can install it later with `scripts/install-udev-rule.sh`. |
+| `--ref REF` | Install a tag or branch, for example `--ref main` for the latest development version. |
+| `--dir PATH` | Install somewhere else. |
+
+To read the script before running it, download it first: `curl -fsSLO https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh && less install.sh && bash install.sh --deps`.
+
+<details>
+<summary><b>Install from a git checkout</b></summary>
 
 ```bash
 git clone https://github.com/Dijo-404/mx4-linux.git
 cd mx4-linux
-./scripts/setup.sh
+./install.sh --autostart        # or run the steps yourself:
+./scripts/setup.sh              # Python environment in .venv
+./scripts/install-udev-rule.sh  # mouse access rule (uses sudo; preview with --dry-run)
+./scripts/install-desktop.sh    # launcher; add --autostart to start at login
 ```
 
-Setup creates `.venv` with system site packages, installs MX4 Linux and pinned Solaar 1.1.20, and builds the optional Wayland keyboard helper when needed. It installs no system service. It recreates `.venv` after a Python minor upgrade and warns when the device access rule is missing.
+Setup creates `.venv` with system site packages, installs MX4 Linux and pinned Solaar 1.1.20, and builds the optional Wayland keyboard helper when needed. It recreates `.venv` after a Python minor upgrade. `install-desktop.sh --remove-autostart` removes the login service. System package names for other distributions are in the [installation guide](docs/install.md#system-dependencies).
 
-**Give your user access to the mouse.** Run this once. The second command uses `sudo`.
-
-```bash
-./scripts/install-udev-rule.sh --dry-run   # preview the rule
-./scripts/install-udev-rule.sh             # install it and apply it to connected devices
-```
-
-**Add a launcher, and optionally start at login:**
-
-```bash
-./scripts/install-desktop.sh               # app launcher and icon
-./scripts/install-desktop.sh --autostart   # also start hidden at login, so integration survives a reboot
-```
-
-`--remove-autostart` removes the login service again.
+</details>
 
 > [!WARNING]
 > Run MX4 Linux as your normal desktop user. If access is denied, install the access rule. Do not launch the GUI with `sudo`.
@@ -163,11 +178,11 @@ Add `~/.local/bin` to your `PATH` to call `mx4-linux` directly. Nothing is publi
 <details>
 <summary><b>Update</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu, then:
+Run the install command again. In a git checkout, choose **Quit MX4 Linux** from the app menu, then:
 
 ```bash
 git pull --ff-only
-./scripts/setup.sh
+./install.sh
 ```
 
 If you move the checkout, run `./scripts/install-desktop.sh` again (with `--autostart` if you use it).
@@ -177,11 +192,12 @@ If you move the checkout, run `./scripts/install-desktop.sh` again (with `--auto
 <details>
 <summary><b>Uninstall</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu, then:
+Choose **Quit MX4 Linux** from the app menu. Then run these in the install folder (`~/.local/share/mx4-linux` for a one-command install):
 
 ```bash
 ./scripts/install-desktop.sh --remove-autostart
-rm -rf -- .venv .tools
+rm -rf -- .venv .tools   # or: rm -rf -- ~/.local/share/mx4-linux after a one-command install
+rm -f -- ~/.local/bin/mx4-linux
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
 ```
@@ -193,10 +209,10 @@ Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [comp
 ## Quick start
 
 ```bash
-.venv/bin/mx4-linux doctor          # check the session and device permissions
-.venv/bin/mx4-linux devices --json  # list the mouse and the settings it supports
-.venv/bin/mx4-linux                 # open the control panel
-.venv/bin/mx4-linux gui --demo      # or explore with a simulated mouse
+mx4-linux doctor          # check the session and device permissions
+mx4-linux devices --json  # list the mouse and the settings it supports
+mx4-linux                 # open the control panel (or use the app menu)
+mx4-linux gui --demo      # or explore with a simulated mouse
 ```
 
 1. On **Home**, click **Enable** next to **Mouse integration**.
@@ -212,7 +228,7 @@ To add an app to the ring, open the Actions Ring editor and choose **Add applica
 
 ### Commands
 
-Use `.venv/bin/mx4-linux` in this checkout, or activate `.venv` first.
+The installer puts `mx4-linux` in `~/.local/bin`. In a manual checkout, use `.venv/bin/mx4-linux`.
 
 | Command | Description |
 | :--- | :--- |
@@ -248,10 +264,10 @@ Exit codes: `0` on success, `1` for runtime or configuration failures, `2` for c
 **Set a DPI value and save a profile**
 
 ```bash
-.venv/bin/mx4-linux devices --json
+mx4-linux devices --json
 device_id='["/dev/hidraw4",2]'  # example only: use the ID from your devices output
-.venv/bin/mx4-linux set "$device_id" dpi 1600
-.venv/bin/mx4-linux profile save Work --device "$device_id"
+mx4-linux set "$device_id" dpi 1600
+mx4-linux profile save Work --device "$device_id"
 ```
 
 Keep the device ID in single quotes so its JSON quotes reach the CLI unchanged. Use a DPI value your mouse reports. Values are JSON integers or booleans. Get the IDs again after reconnecting.
@@ -259,23 +275,23 @@ Keep the device ID in single quotes so its JSON quotes reach the CLI unchanged. 
 **Set haptic strength from the CLI**
 
 ```bash
-.venv/bin/mx4-linux set "$device_id" haptic-level 60   # 0 turns haptics off, 100 is strongest
+mx4-linux set "$device_id" haptic-level 60   # 0 turns haptics off, 100 is strongest
 ```
 
 **Preview before running a routine**
 
 ```bash
-.venv/bin/mx4-linux actions show copy
-.venv/bin/mx4-linux actions run copy --dry-run
-.venv/bin/mx4-linux ring --preview
+mx4-linux actions show copy
+mx4-linux actions run copy --dry-run
+mx4-linux ring --preview
 ```
 
 **Export, check and import your desktop configuration**
 
 ```bash
-.venv/bin/mx4-linux actions show > desktop.json
-.venv/bin/mx4-linux actions validate desktop.json
-.venv/bin/mx4-linux actions import desktop.json
+mx4-linux actions show > desktop.json
+mx4-linux actions validate desktop.json
+mx4-linux actions import desktop.json
 ```
 
 Import replaces the saved desktop configuration. After a CLI import, disable and enable mouse integration to pick up changed button bindings.
@@ -365,7 +381,7 @@ Solaar runs outside the GTK 4 process. This keeps its GTK 3 imports out of the U
 <details>
 <summary><b>No mouse found, or permission denied</b></summary>
 
-Wake the mouse and run `.venv/bin/mx4-linux doctor --json`. If access is denied, install the access rule, then click **Check again** or **Refresh**:
+Wake the mouse and run `mx4-linux doctor --json`. If access is denied, install the access rule, then click **Check again** or **Refresh**:
 
 ```bash
 ./scripts/install-udev-rule.sh --dry-run
