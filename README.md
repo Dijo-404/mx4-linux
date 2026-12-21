@@ -112,18 +112,18 @@ Install everything with one command:
 curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
 ```
 
-The installer downloads the latest release to `~/.local/share/mx4-linux` and installs:
+The installer downloads the latest release to `~/.local/share/mx4-linux/app` and installs:
 
 - the Python environment, with pinned Solaar 1.1.20;
 - the mouse access rule, which asks for your sudo password;
 - the app launcher;
 - a `mx4-linux` command in `~/.local/bin`.
 
-Run the same command again to update.
+Run the same command again to update; quit MX4 Linux first. It restarts the login service if that is running.
 
 | Option | Effect |
 | :--- | :--- |
-| `--deps` | Install missing system packages (GTK 4, Libadwaita, Python GObject, git) with pacman, apt or dnf. Without it, the installer prints the command to run. |
+| `--deps` | Install missing system packages (GTK 4, Libadwaita, Python GObject, python-evdev, dbus-python, git) with pacman, apt or dnf, after asking you. Without it, the installer prints the command to run. |
 | `--autostart` | Start MX4 Linux hidden at login, so enabled mouse integration comes back after a reboot. |
 | `--no-access-rule` | Skip the udev rule. You can install it later with `scripts/install-udev-rule.sh`. |
 | `--ref REF` | Install a tag or branch, for example `--ref main` for the latest development version. |
@@ -178,7 +178,7 @@ Add `~/.local/bin` to your `PATH` to call `mx4-linux` directly. Nothing is publi
 <details>
 <summary><b>Update</b></summary>
 
-Run the install command again. In a git checkout, choose **Quit MX4 Linux** from the app menu, then:
+Choose **Quit MX4 Linux** from the app menu, then run the install command again. In a git checkout:
 
 ```bash
 git pull --ff-only
@@ -192,17 +192,18 @@ If you move the checkout, run `./scripts/install-desktop.sh` again (with `--auto
 <details>
 <summary><b>Uninstall</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu. Then run these in the install folder (`~/.local/share/mx4-linux` for a one-command install):
+Choose **Quit MX4 Linux** from the app menu. Then run these in the install folder (`~/.local/share/mx4-linux/app` for a one-command install):
 
 ```bash
 ./scripts/install-desktop.sh --remove-autostart
-rm -rf -- .venv .tools   # or: rm -rf -- ~/.local/share/mx4-linux after a one-command install
+rm -rf -- .venv .tools
 rm -f -- ~/.local/bin/mx4-linux
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
+rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
 ```
 
-Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove configuration and the udev rule.
+After a one-command install, delete the install folder itself last: `rm -rf -- ~/.local/share/mx4-linux/app`. Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove configuration and the udev rule.
 
 </details>
 
@@ -338,7 +339,10 @@ Without a saved file, the ring holds Overview, Screenshot, Terminal, Next worksp
 
 | Path | Contents |
 | :--- | :--- |
+| `$XDG_DATA_HOME/mx4-linux/app/` | The one-command install (a git checkout), unless `--dir` was given. |
+| `~/.local/bin/mx4-linux` | Command link created by `install.sh`. |
 | `.venv/`, `.tools/` | Local Python environment and optional wtype build cache. |
+| `$XDG_DATA_HOME/fonts/mx4-linux-jetbrains-mono/` | Bundled JetBrains Mono, installed only when the font is missing. |
 | `$XDG_CONFIG_HOME/mx4-linux/desktop.json` | Ring assignments, routines, button bindings and app preferences. |
 | `$XDG_CONFIG_HOME/mx4-linux/profiles.json` | Saved hardware profiles. |
 | `$XDG_CONFIG_HOME/mx4-linux/*.json.lock` | Locks for configuration and profile writes. |

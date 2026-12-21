@@ -45,7 +45,7 @@ jobs:
           npm ci --ignore-scripts
           npm run check
           npm pack --pack-destination dist
-          sha256sum dist/*.whl dist/*.tar.gz dist/*.tgz > dist/SHA256SUMS
+          (cd dist && sha256sum -- *.whl *.tar.gz *.tgz > SHA256SUMS)  # bare names, so sha256sum -c works on downloads
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mx4-linux-release

@@ -1,6 +1,14 @@
 # Installation
 
-MX4 Linux supports source installation and a self-contained npm package that launches the native Python/GTK application. Version 0.2.0 is unreleased; the npm archive can be built locally, and no registry publication is implied. The validated environment is Arch Linux with Python 3.14, GTK 4.24, Libadwaita 1.10 and Niri / Wayland. Other distributions need equivalent packages and remain unverified.
+MX4 Linux supports a one-command installer, source installation and a self-contained npm package that launches the native Python/GTK application. Version 0.2.0 is the first GitHub release; its page carries the Python wheel, source archive, npm archive and `SHA256SUMS`. Nothing is published to PyPI or the npm registry. The validated environment is Arch Linux with Python 3.14, GTK 4.24, Libadwaita 1.10 and Niri / Wayland. Other distributions need equivalent packages and remain unverified.
+
+## One-command install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
+```
+
+`install.sh` clones the latest release tag (`vX.Y.Z`, never a pre-release) into `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app`, runs `scripts/setup.sh`, installs the device access rule when it differs from the installed one, installs the launcher and links `~/.local/bin/mx4-linux`. Options: `--deps` installs missing system packages with pacman, apt or dnf after asking on the terminal; `--autostart` adds the login service; `--no-access-rule` skips the udev rule; `--ref REF` picks a tag or branch; `--dir PATH` picks another location. Run it again to update; it refuses to update a checkout with local changes and restarts a running login service. Run `./install.sh` inside a checkout to install that checkout instead.
 
 ## System dependencies
 
@@ -8,11 +16,16 @@ The GUI requires Python 3.11+, Python GObject, GTK 4.12+, Libadwaita 1.4+, Fontc
 
 ```bash
 # Arch Linux
-sudo pacman -S python python-gobject gtk4 libadwaita python-pip fontconfig
+sudo pacman -S git python python-gobject python-cairo gtk4 libadwaita python-pip python-evdev python-dbus fontconfig gtk4-layer-shell wtype
 
 # Debian / Ubuntu; check that your release meets the GTK and Libadwaita minimums
-sudo apt install python3-venv python3-pip python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 fontconfig
+sudo apt install git python3-venv python3-pip python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 python3-evdev python3-dbus fontconfig
+
+# Fedora
+sudo dnf install git python3 python3-gobject python3-cairo gtk4 libadwaita python3-pip python3-evdev python3-dbus fontconfig
 ```
+
+Solaar needs python-evdev and dbus-python. PyPI only offers source builds of both, so without the distribution packages setup must compile them, which needs a C compiler, Python headers and the D-Bus development files.
 
 For the Actions Ring overlay, install the system `gtk4-layer-shell` library and its `Gtk4LayerShell-1.0` typelib. Package names vary by distribution. If the library or compositor support is unavailable, the ring can fall back to a normal window.
 
@@ -140,11 +153,11 @@ Login autostart is opt-in:
 
 ## Updating
 
-Choose **Quit MX4 Linux** from the application menu before updating:
+Choose **Quit MX4 Linux** from the application menu before updating. After a one-command install, run the install command again. In a manual checkout:
 
 ```bash
 git pull --ff-only
-./scripts/setup.sh
+./install.sh          # or ./scripts/setup.sh for the Python environment only
 ```
 
 After a Python minor-version upgrade, `./scripts/setup.sh` detects the stale `.venv` and recreates it with the current interpreter and GObject bindings.
@@ -160,7 +173,11 @@ Choose **Quit MX4 Linux** from the application menu first so an active listener 
 rm -rf -- .venv .tools
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
+rm -f -- ~/.local/bin/mx4-linux
+rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
 ```
+
+After a one-command install the project directory is `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app` (or your `--dir`); delete it last.
 
 To also discard saved routines and hardware profiles:
 
