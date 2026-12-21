@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import ipaddress
+import os
 import re
 import shutil
 from urllib.parse import urlsplit
@@ -189,8 +190,8 @@ def catalog_action(preset_id, value=None, *, config=None):
     elif preset_id in ("file", "folder"):
         if not isinstance(value, str) or not 1 <= len(value) <= 4096 or not value.isprintable() or not value.strip():
             raise RuntimeError("An explicit nonempty file or folder path is required.")
-        # Prefix relative paths so xdg-open cannot interpret options or URI schemes.
-        path = value if value.startswith("/") else "./" + value
+        # Resolve against home, never the process cwd; an absolute path cannot be an option or URI.
+        path = os.path.normpath(os.path.join(os.path.expanduser("~"), os.path.expanduser(value)))
         action["steps"] = [{"type": "command", "argv": ["xdg-open", path]}]
     elif preset_id == "url":
         action["steps"] = [{"type": "command", "argv": ["xdg-open", _url(value)]}]

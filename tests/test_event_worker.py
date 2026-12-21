@@ -546,19 +546,148 @@ def test_receiver_handle_is_retained_and_owns_child_notifications():
     api.base.close.assert_called_once_with(23)
 
 
-def test_heartbeat_detects_wireless_mouse_loss_and_releases_held_control():
+@pytest.mark.parametrize("asleep", [False, "unknown-device"])
+def test_sleep_keeps_listener_and_wake_reapplies_reset_flags_without_error(asleep):
+    from logitech_receiver.exceptions import NoSuchDevice
+    if asleep:  # Solaar raises for the receiver's UNKNOWN_DEVICE ping reply.
+        asleep = NoSuchDevice(number=1)
     dev, api, commands, events = setup_session()
-    dev.ping.side_effect = [True, False]
+    dev.ping.side_effect = [True, asleep, asleep] + [True] * 10  # Discovery pings first.
+    count = 0
 
     def read(*_args):
-        dev.handle.notifications_hook(notification(data=struct.pack("!4H", 416, 0, 0, 0)))
+        nonlocal count
+        count += 1
+        if count == 1:
+            dev.handle.notifications_hook(notification(data=struct.pack("!4H", 416, 0, 0, 0)))
+        elif count == 2:
+            commands.put({"op": "haptic", "waveform": 0})  # Never addressed to a sleeping mouse.
+            dev.reporting[416] = (0x104, 416)  # Firmware cleared temporary reporting while asleep.
+        elif count == 4:
+            assert dev.reporting[416][0] & 0x11 == 0x11
+            commands.put({"op": "stop"})
 
     api.base.read.side_effect = read
-    with patch.object(worker, "_HEARTBEAT_SECONDS", -1):
-        assert not run(dev, api, commands, events)
-    assert events[-3] == {"type": "button", "control": 416, "pressed": False, "cancelled": True}
-    assert "disconnected" in events[-2]["message"]
+    with patch.object(worker, "_HEARTBEAT_SECONDS", -1), patch.object(worker, "_WAKE_POLL_SECONDS", -1):
+        assert run(dev, api, commands, events)
+    assert events[1] == {"type": "button", "control": 416, "pressed": True}
+    assert events[2] == {"type": "button", "control": 416, "pressed": False, "cancelled": True}
+    assert [e["message"] for e in events if e["type"] == "warning"] == [
+        "The mouse is asleep or out of range; its buttons resume when it wakes.",
+        "The mouse reconnected; configured buttons are active again."]
+    assert not any(e["type"] == "error" for e in events)
+    assert events[-1] == {"type": "stopped", "restored": True}
     assert dev.reporting[416] == (0x104, 416)
+
+
+@pytest.mark.parametrize("trigger", ["heartbeat", "link"])
+def test_firmware_reset_while_awake_is_reapplied_not_a_conflict(trigger):
+    dev, api, commands, events = setup_session()
+    count = 0
+
+    def read(*_args):
+        nonlocal count
+        count += 1
+        if count == 1:
+            dev.reporting[416] = (0x104, 416)
+            if trigger == "link":  # Receiver 0x41: link established for this device number.
+                return (0x10, 255, bytes((0x41, 0x10, 0x00, 0x01, 0x02)))
+        elif count == 3:
+            assert dev.reporting[416][0] & 0x11 == 0x11
+            commands.put({"op": "stop"})
+        return None
+
+    api.base.read.side_effect = read
+    with patch.object(worker, "_HEARTBEAT_SECONDS", -1 if trigger == "heartbeat" else 60):
+        assert run(dev, api, commands, events)
+    assert any(e["type"] == "warning" and "reconnected" in e["message"] for e in events)
+    assert not any(e["type"] == "error" for e in events)
+    assert dev.reporting[416] == (0x104, 416)
+
+
+def test_link_lost_notification_does_not_trigger_reverification():
+    dev, api, commands, events = setup_session()
+    count = 0
+
+    def read(*_args):
+        nonlocal count
+        count += 1
+        if count == 1:
+            return (0x10, 255, bytes((0x41, 0x10, 0x40, 0x01, 0x02)))
+        commands.put({"op": "stop"})
+        return None
+
+    api.base.read.side_effect = read
+    with patch.object(worker, "_HEARTBEAT_SECONDS", 60):
+        assert run(dev, api, commands, events)
+    assert dev.ping.call_count == 1  # Discovery only.
+
+
+def test_configure_after_firmware_reset_reapplies_instead_of_blocking():
+    dev, api, commands, events = setup_session()
+    add_control(dev, 83)
+    count = 0
+
+    def read(*_args):
+        nonlocal count
+        count += 1
+        if count == 1:
+            dev.reporting[416] = (0x104, 416)
+            commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
+        else:
+            assert dev.reporting[416][0] & 0x11 == 0x11 and dev.reporting[83][0] & 1
+            commands.put({"op": "stop"})
+
+    api.base.read.side_effect = read
+    assert run(dev, api, commands, events)
+    assert [e["config_id"] for e in events if e["type"] == "configured"] == [1]
+    assert not any(e["type"] == "error" for e in events)
+
+
+def test_press_during_configure_write_cancels_press_and_keeps_session():
+    dev, api, commands, events = setup_session()
+    add_control(dev, 83)
+    original = dev._feature_request
+    armed = False
+    count = 0
+
+    def request(feature, function, *data):
+        nonlocal armed
+        result = original(feature, function, *data)
+        if armed and function == 0x30:
+            armed = False
+            dev.handle.notifications_hook(notification(data=struct.pack("!4H", 82, 0, 0, 0)))
+        return result
+
+    def read(*_args):
+        nonlocal count, armed
+        count += 1
+        if count == 1:
+            armed = True
+            commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
+        else:
+            assert dev.reporting[83][0] & 1 and not dev.reporting[82][0] & 1
+            commands.put({"op": "stop"})
+
+    dev.feature_request.side_effect = request
+    api.base.read.side_effect = read
+    assert run(dev, api, commands, events, controls=[82, 416])
+    assert {"type": "button", "control": 82, "pressed": False, "cancelled": True} in events
+    assert [e["config_id"] for e in events if e["type"] == "configured"] == [1]
+    assert not any(e["type"] == "error" for e in events)
+
+
+def test_unreachable_cleanup_does_not_mask_listener_error():
+    dev, api, commands, events = setup_session()
+
+    def read(*_args):
+        dev.id = dev.unitId = "deadbeef"  # Cleanup identity check now fails too.
+        raise RuntimeError("Receiver link lost")
+
+    api.base.read.side_effect = read
+    assert not run(dev, api, commands, events)
+    assert events[-2] == {"type": "error", "message": "Receiver link lost"}
+    assert events[-1] == {"type": "stopped", "restored": False}
 
 
 def test_parent_output_closes_without_skipping_reporting_restoration():
@@ -841,6 +970,32 @@ def test_orphan_mapping_conflict_validated_before_any_recovery_write():
     assert dev.writes == []
     assert events[-1]['restored'] is False
     assert Ownership('unit:a1b2c3d4').read()
+
+
+def test_reset_volatile_remap_with_original_flags_clears_journal_without_conflict():
+    from mx4_linux.reporting_state import Ownership
+    dev, api, commands, events = setup_session()
+    with Ownership('unit:a1b2c3d4') as owner:
+        owner.touch(416, 0x104, 86, 17)
+    # The remap target reset to the CID itself, and the owned bits are already original.
+    dev.reporting[416] = (0x104, 416)
+    with Ownership('unit:a1b2c3d4') as owner:
+        worker.recover_reporting(dev, api, owner)
+        assert owner.read() is None
+    assert dev.writes == []
+
+
+def test_reset_remap_still_conflicts_while_an_owned_bit_needs_restoring():
+    from mx4_linux.reporting_state import Ownership, OwnershipConflict
+    dev, api, commands, events = setup_session()
+    with Ownership('unit:a1b2c3d4') as owner:
+        owner.touch(416, 0x104, 86, 17)
+    dev.reporting[416] = (0x105, 416)
+    with Ownership('unit:a1b2c3d4') as owner:
+        with pytest.raises(OwnershipConflict):
+            worker.recover_reporting(dev, api, owner)
+        assert owner.read()
+    assert dev.writes == []
 
 
 def test_reporting_lock_contention_never_writes():

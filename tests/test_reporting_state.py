@@ -13,6 +13,9 @@ def test_identity_prefers_public_unit_and_rejects_non_unit_fallbacks():
     assert stable_identity(Device()) == 'unit:a1b2c3d4'
     Device.id = Device.unitId = '00000000'
     assert stable_identity(Device()) is None
+    # A transient get_ids failure leaves only the pairing serial; never a serial: identity.
+    Device.id, Device.unitId = 'a1b2c3d4', None
+    assert stable_identity(Device()) is None
 
 
 def test_durable_record_and_exclusive_lifetime_lock(tmp_path):

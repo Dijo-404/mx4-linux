@@ -10,9 +10,13 @@ def adjustable():
     return config
 
 
-def test_thumb_assignment_inherits_root_explicit_native_and_adapt_scope():
+def test_thumb_assignment_is_rejected_until_the_listener_reports_it():
+    # The worker never forwards thumb rotation to the controller: an accepted assignment would do nothing.
     config = adjustable()
     config['thumb_wheel'] = {'action': 'zoom', 'sensitivity': 1.0}
+    with pytest.raises(RuntimeError, match='thumb_wheel assignments are not supported'):
+        actions.validate_config(config)
+    config['thumb_wheel'] = None
     config['assignment_profiles'] = {
         'app': {'label': 'App', 'app_id': 'example', 'ring': config['ring'][:], 'button_bindings': {}, 'thumb_wheel': None},
         'general': {'label': 'General', 'app_id': '*', 'ring': config['ring'][:], 'button_bindings': {}},
@@ -20,11 +24,10 @@ def test_thumb_assignment_inherits_root_explicit_native_and_adapt_scope():
     config['active_profiles'] = {'example': 'app', '*': 'general'}
     actions.validate_config(config)
     assert actions.resolve_config(config, 'example')['thumb_wheel'] is None
-    assert actions.resolve_config(config, 'elsewhere')['thumb_wheel'] == config['thumb_wheel']
-    config['adapt_to_app'] = False
-    assert actions.resolve_config(config, 'example')['thumb_wheel'] == config['thumb_wheel']
-    assert actions.resolve_config(config, 'example', for_editing=True)['thumb_wheel'] is None
-    actions.validate_config(actions.resolve_config(config, 'example'))
+    assert actions.resolve_config(config, 'elsewhere')['thumb_wheel'] is None
+    config['assignment_profiles']['app']['thumb_wheel'] = {'action': 'zoom', 'sensitivity': 1.0}
+    with pytest.raises(RuntimeError, match='thumb_wheel assignments are not supported'):
+        actions.validate_config(config)
 
 
 @pytest.mark.parametrize('value', [True, {}, {'action': 'copy', 'sensitivity': 1}, {'action': 'missing', 'sensitivity': 1},

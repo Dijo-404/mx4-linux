@@ -166,7 +166,7 @@ def clipboard_process(argv, check, *, payload=None, limit=0):
                 time.sleep(0.01)
         if process.wait() != 0:
             raise RuntimeError('Clipboard helper failed.')
-        check()
+        # A zero exit has committed; a later check must not kill wl-copy's forked clipboard owner.
         completed = True
         return bytes(output)
     except OSError:

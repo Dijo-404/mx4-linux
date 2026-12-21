@@ -22,6 +22,12 @@ def settle(window):
     assert not window.busy
 
 
+
+def answer(dialog, response):
+    """Answer an AlertDialog (libadwaita 1.5+) or MessageDialog without deprecated APIs."""
+    dialog.emit("response", response)
+    dialog.force_close() if hasattr(dialog, "force_close") else dialog.close()
+
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     if not Gtk.init_check() or Gdk.Display.get_default() is None:
@@ -135,7 +141,7 @@ def test_cancelled_quit_preserves_editor_draft_and_does_not_arm_later_close(wind
     try:
         window.request_quit()
         assert editor.close_dialog is not None
-        editor.close_dialog.response("cancel")
+        answer(editor.close_dialog, "cancel")
         assert editor.dirty and editor.get_visible()
         assert not window.quitting
         wait.assert_not_called()
@@ -158,7 +164,7 @@ def test_discarding_editor_draft_completes_explicit_quit(window, monkeypatch):
     monkeypatch.setattr(window.desktop, "wait_stopped", wait)
     try:
         window.request_quit()
-        editor.close_dialog.response("discard")
+        answer(editor.close_dialog, "discard")
         assert window.quitting
         wait.assert_called_once()
         wait.call_args.args[0](True)
@@ -469,6 +475,117 @@ def test_unknown_physical_identity_prevents_setting_write(window):
     assert 'verify its identity' in window.status.get_text()
 
 
+def requested_integration(window, monkeypatch):
+    window.desktop.requested_enabled = True
+    window.desktop.target_identity = window.current['stable_id']
+    window.desktop.wait_stopped = lambda callback, **_kw: callback(True)
+    monkeypatch.setattr(window.desktop, 'start', Mock())
+    monkeypatch.setattr(window.desktop, '_schedule_reconnect', Mock())
+
+
+@pytest.mark.parametrize('foreign, resumed', [(True, True), (False, False)])
+def test_profile_refresh_ignores_other_devices_diagnostics(window, monkeypatch, foreign, resumed):
+    from copy import deepcopy
+    requested_integration(window, monkeypatch)
+    device = deepcopy(window.current)
+    path = '/dev/hidraw9' if foreign else device['path']
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [device],
+                                             'diagnostics': [{'path': path, 'message': 'Battery: timeout'}]})
+    window.hardware_job(lambda: 1, lambda _count: window.refresh_after_write('Applied.'), 'Applying…')
+    settle(window)
+    assert window.desktop.hardware_paused is False
+    assert window.desktop.start.called is resumed
+    # An unverified target readback still resumes, through the recovering reconnect path.
+    assert window.desktop._schedule_reconnect.called is not resumed
+    assert window.desktop.requested_enabled
+
+
+def test_failed_mapping_write_keeps_integration_requested(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    window.refresh_after_write = Mock()
+    def work():
+        raise BackendError('Write timed out')
+    window.hardware_job(work, Mock(), 'Applying…', failed=window.refresh_after_write)
+    settle(window)
+    assert window.desktop.requested_enabled and window.desktop.hardware_paused is False
+    window.desktop._schedule_reconnect.assert_called_once()
+    window.refresh_after_write.assert_called_once_with('Write timed out')
+
+
+def test_raising_completion_does_not_leave_integration_paused(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    def done(_result):
+        raise RuntimeError('render failed')
+    window.hardware_job(lambda: 1, done, 'Applying…')
+    context = GLib.MainContext.default()
+    deadline = monotonic() + 3
+    while (window.busy or window.desktop.hardware_paused) and monotonic() < deadline:
+        context.iteration(False)
+    assert window.desktop.hardware_paused is False
+    window.desktop.start.assert_called_once_with(automatic=True)
+
+
+def test_cancelling_device_job_keeps_integration_requested(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    window.cancel_hardware()
+    assert window.desktop.requested_enabled and window.desktop.hardware_paused is False
+    window.desktop._schedule_reconnect.assert_called_once()
+
+
+def test_cancelling_reconnect_disables_integration_and_saved_intent(window, monkeypatch):
+    from mx4_linux.desktop import read_integration_intent, save_integration_intent
+    requested_integration(window, monkeypatch)
+    save_integration_intent(True, window.current['stable_id'])
+    window.desktop._reconnect_busy = True
+    window.cancel_hardware()
+    assert not window.desktop.requested_enabled
+    assert read_integration_intent() is None
+
+
+def test_saving_button_assignment_keeps_integration_running(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    monkeypatch.setattr(window.desktop, 'stop', Mock())
+    window.save_button_assignment(83, 'copy')
+    settle(window)
+    window.desktop.stop.assert_not_called()
+    assert window.desktop.requested_enabled
+    assert window.status.get_text() == 'Local assignment saved.'
+
+
+def test_device_change_refresh_waits_for_pending_hardware(window, monkeypatch):
+    monkeypatch.setattr(window, 'reload', Mock())
+    window.pending_hardware = object()
+    assert window.refresh_after_device_change() == GLib.SOURCE_CONTINUE
+    window.pending_hardware = None
+    assert window.refresh_after_device_change() == GLib.SOURCE_REMOVE
+    window.reload.assert_called_once()
+
+
+def test_quit_during_editor_save_retries_after_save(window, monkeypatch):
+    from mx4_linux.desktop_editor import DesktopEditor
+
+    editor = DesktopEditor(window, window.desktop.store, lambda: None)
+    window.desktop.editor = editor
+    editor.present()
+    wait = Mock()
+    monkeypatch.setattr(window.desktop, "wait_stopped", wait)
+    try:
+        editor.saving = True
+        window.request_quit()
+        assert not window.quitting and editor.get_visible()
+        editor.saving = False
+        editor.close()
+        context = GLib.MainContext.default()
+        deadline = monotonic() + 2
+        while not window.quitting and monotonic() < deadline:
+            context.iteration(False)
+        assert window.quitting
+        wait.assert_called_once()
+    finally:
+        editor.destroy()
+        window.desktop.editor = None
+
+
 @pytest.mark.parametrize('refresh_result', ['different-unit', 'diagnostics', 'manual-stop'])
 def test_profile_refresh_never_resumes_on_stale_or_uncertain_result(window, refresh_result):
     from copy import deepcopy
@@ -532,6 +649,38 @@ def test_ownership_conflict_blocks_automatic_gui_recovery_until_explicit_recover
     assert window.desktop.reacquire_blocked is False
 
 
+def test_replay_failure_does_not_hide_successful_recovery(window, monkeypatch):
+    window.desktop.reacquire_blocked = True
+    window.backend.recover = Mock(return_value={'ok': True, 'restored': True})
+    monkeypatch.setattr('mx4_linux.gui.replay_remembered', Mock(side_effect=BackendError('dpi failed')))
+    monkeypatch.setattr(window, 'reload', Mock())
+    window.recover_current(replay=True)
+    settle(window)
+    assert window.desktop.reacquire_blocked is False
+    assert window.desktop.restoration_confirmed is True
+    assert 'dpi failed' in window.status.get_text()
+    window.reload.assert_called_once()
+
+
+def test_battery_answering_again_after_failure_rescans_for_replay(window, monkeypatch):
+    monkeypatch.setattr(window, 'demo', False)
+    monkeypatch.setattr(window, 'reload', Mock())
+    key = (window.current['stable_id'], window.current['id'])
+    window._observed_online = {key}
+    window.backend.battery = Mock(return_value={'ok': True, 'battery': None})
+    window.refresh_battery()
+    settle(window)
+    window.reload.assert_not_called()
+    window.backend.battery = Mock(side_effect=BackendError('asleep'))
+    window.refresh_battery()
+    settle(window)
+    assert key not in window._observed_online
+    window.backend.battery = Mock(return_value={'ok': True, 'battery': None})
+    window.refresh_battery()
+    settle(window)
+    window.reload.assert_called_once()
+
+
 def test_cancel_after_first_confirmed_profile_write_keeps_partial_count_without_stale_callbacks(window):
     import threading
     from mx4_linux.profiles import apply_profile
@@ -586,3 +735,95 @@ def test_stale_success_retains_confirmed_count_without_applying_old_readback(win
     assert window.current is None and window.setting_widgets == {}
     done.assert_not_called()
     failed.assert_not_called()
+
+
+def test_background_start_stays_hidden_once_and_signals_use_explicit_quit(monkeypatch):
+    from types import SimpleNamespace
+    from mx4_linux import gui
+
+    class FakeApp:
+        def __init__(self, **_kwargs):
+            self.handlers, self.options, self.windows, self.argv = {}, [], [], None
+            self.quit = Mock()
+            created.append(self)
+        def connect(self, name, handler):
+            self.handlers[name] = handler
+        def add_main_option(self, name, *_args):
+            self.options.append(name)
+        def get_windows(self):
+            return self.windows
+        def run(self, argv):
+            self.argv = argv
+            return 0
+
+    class FakeWindow:
+        closed = quitting = busy = False
+        def __init__(self, app):
+            app.windows.append(self)
+            self.present, self.reload, self.request_quit = Mock(), Mock(), Mock()
+            self.desktop = SimpleNamespace(requested_enabled=True, session=SimpleNamespace(running=False))
+
+    created, signals = [], {}
+    monkeypatch.setattr(gui.Adw, "Application", FakeApp)
+    monkeypatch.setattr(gui, "ControlWindow", FakeWindow)
+    monkeypatch.setattr(gui, "_control_window", lambda app, demo=False: next(iter(app.windows), None) or FakeWindow(app))
+    monkeypatch.setattr(gui, "_unix_signal_add", lambda signum, handler: signals.setdefault(signum, handler))
+    assert gui.run(background=True) == 0
+    app = created[0]
+    assert "background" in app.options and app.argv == ["mx4-linux", "--background"]
+    import signal
+    assert set(signals) == {signal.SIGTERM, signal.SIGINT}
+    signals[signal.SIGTERM]()
+    app.quit.assert_called_once()  # No window yet: nothing to restore.
+    options = lambda *names: SimpleNamespace(get_options_dict=lambda: SimpleNamespace(contains=lambda name: name in names))
+    app.handlers["command-line"](app, options("background"))
+    window = app.windows[0]
+    window.present.assert_not_called()
+    app.handlers["command-line"](app, options("background"))  # e.g. the login unit after a manual start.
+    window.present.assert_not_called()
+    app.handlers["command-line"](app, options())  # A later plain launch shows the running instance.
+    window.present.assert_called_once()
+    signals[signal.SIGINT]()
+    window.request_quit.assert_called_once_with(force=True)
+
+
+def test_forced_signal_quit_skips_unsaved_editor_prompt(window, monkeypatch):
+    editor = Mock(get_visible=Mock(return_value=True))
+    window.desktop.editor = editor
+    wait = Mock()
+    monkeypatch.setattr(window.desktop, "wait_stopped", wait)
+    window.request_quit(force=True)
+    editor.close.assert_not_called()
+    assert window.quitting
+    wait.assert_called_once()
+    window.desktop.editor = None
+    wait.call_args.args[0](True)
+    assert window.closed
+
+
+def test_ring_only_instance_quits_after_ring_and_action_finish():
+    from types import SimpleNamespace
+    from mx4_linux import gui
+    ring = SimpleNamespace(state=SimpleNamespace(visible=True))
+    desktop = SimpleNamespace(opening=False, action_busy=False, _selection_pending=None, ring=ring,
+                              integration_active=Mock(return_value=False))
+    window = SimpleNamespace(closed=False, quitting=False, busy=False, desktop=desktop,
+                             get_visible=Mock(return_value=False), request_quit=Mock())
+    assert gui._quit_after_ring(window) == gui.GLib.SOURCE_CONTINUE  # Ring still open.
+    ring.state.visible, desktop.action_busy = False, True
+    assert gui._quit_after_ring(window) == gui.GLib.SOURCE_CONTINUE  # Selected action still running.
+    desktop.action_busy = False
+    assert gui._quit_after_ring(window) == gui.GLib.SOURCE_REMOVE
+    window.request_quit.assert_called_once()
+
+
+@pytest.mark.parametrize("shown,integration", [(True, False), (False, True)])
+def test_ring_only_instance_stays_when_shown_or_running_integration(shown, integration):
+    from types import SimpleNamespace
+    from mx4_linux import gui
+    desktop = SimpleNamespace(opening=False, action_busy=False, _selection_pending=None, ring=None,
+                              integration_active=Mock(return_value=integration))
+    window = SimpleNamespace(closed=False, quitting=False, busy=False, desktop=desktop,
+                             get_visible=Mock(return_value=shown), request_quit=Mock())
+    assert gui._quit_after_ring(window) == gui.GLib.SOURCE_REMOVE
+    window.request_quit.assert_not_called()

@@ -5,7 +5,7 @@ These features are Linux implementations using the MX4's HID++ event stream and 
 ## Use the ring
 
 1. Open MX4 Linux and wait for your mouse settings to load.
-2. Open **Actions Ring** and click **Enable** beside **Mouse integration**.
+2. On **Home**, click **Enable** beside **Mouse integration**.
 3. Press the haptic panel once. The ring stays open while you move the pointer and click an action; releasing the panel does not select anything.
 4. Change ring positions or open **Smart Actions** to create routines. Opening the editor keeps mouse integration enabled, and **Save changes** updates the active assignments.
 
@@ -13,17 +13,19 @@ To assign an installed app directly, choose **Add application** in **Actions Rin
 
 The eight circular icon buttons run clockwise from the top. A white label appears on the outward side of the hovered or keyboard-selected button. The center dot closes the ring; it is red while releasing or clicking would choose nothing. The instruction bar below the ring is removed. Pointer clicks target the visible circles, so the gaps do not execute actions. A right click outside the action circles, or on the center dot, closes the ring without choosing anything; a right click on a circle does nothing. Keys **1–8** select them; arrow keys move the selection, Enter confirms, and Escape returns from a group or closes the ring. A second panel press cancels an open ring. **Try the ring** uses the same interface but prints the chosen steps without executing them or playing feedback. The faces burst out of the center when the ring opens and collapse back into it after you choose or cancel; the hovered face turns dark, and the circular hit areas never move. Motion follows the desktop animation preference and stops when the ring settles or closes; the chosen action never waits for the collapse.
 
-In **Edit actions → Actions Ring**, the live diagram shows the assignments with their labels. Click a diagram button to focus its assignment. Expand **Action groups (optional)** to choose up to six different existing routines for a position. Hovering or choosing that position fans its routines out along an outer arc beside it; it does not run the parent routine. Select a child with the pointer, arrows and Enter, or keys **1–6**. The center dot always cancels. Old configurations remain valid, and groups are optional.
+In **Edit actions → Actions Ring**, the live diagram shows the assignments with their labels. Click a diagram button to focus its assignment. Expand **Action groups** to choose up to six different existing routines for a position. Hovering or choosing that position fans its routines out along an outer arc beside it; it does not run the parent routine. Select a child with the pointer, arrows and Enter, or keys **1–6**. The center dot always cancels. Old configurations remain valid, and groups are optional.
 
 ![Native action group with four routines fanned along an outer arc](assets/actions-ring-groups.png)
 
 On supported Wayland desktops, the ring opens at the current pointer on its monitor, centered on the pointer and shifted only as far as needed near screen edges to keep the action circles visible. Groups opened near an edge turn their arc inward. If the compositor cannot provide a pointer location within 100 ms, it opens centered. It captures the original application before opening and restores that focus before executing an action. A vanished target stops the action. Shortcuts and text triggered while an MX4 configuration window is focused are refused; use the panel from the application you want to control.
 
-Closing the settings window keeps enabled mouse integration running in the background by default. Reopening MX4 Linux presents the same window and controller. Application Settings lets you disable this behavior. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected controls' previous diversion/raw-motion flags. Closing a window with integration disabled still exits normally. Background operation does not enable integration or add login autostart.
+Closing the settings window keeps enabled mouse integration running in the background by default. Reopening MX4 Linux presents the same window and controller. Application Settings lets you disable this behavior. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected controls' previous diversion/raw-motion flags. Closing a window with integration disabled still exits normally.
+
+MX4 Linux remembers an explicit **Enable** or **Disable** in `$XDG_STATE_HOME/mx4-linux/integration.json`, keyed by the mouse's stable unit ID. Quit, logout and `SIGTERM` restore the previous reporting flags but keep that choice. Cancelling a reconnect, or another tool taking over button reporting, records Disable. On the next start, MX4 Linux waits for the same mouse and resumes integration, retrying while the receiver, mouse or device access is not ready yet. `mx4-linux gui --background` starts without showing the window; `./scripts/install-desktop.sh --autostart` runs it at login through a systemd user unit. Launching MX4 Linux again shows the running window; a repeated `--background` launch keeps it hidden.
 
 Integration never diverts primary left/right click or scrolling. On unplug or cancellation, synthetic release events cancel the ring instead of committing its selection. The listener's haptic commands and event reads share one retained handle; separate HID++ software IDs prevent replies being confused with one-shot setting requests or Solaar.
 
-Enabled integration automatically recovers when the same mouse reconnects, including when unplugging prevented immediate reporting cleanup. Recovery verifies the mouse identity and restores its previous reporting before restarting integration. Retries continue with a delay capped at 30 seconds until you disable integration or quit. An ownership conflict still requires explicit recovery or Enable. The legacy `resume_integration` configuration field remains accepted but no longer gates recovery of already-enabled integration.
+Enabled integration automatically recovers when the same mouse reconnects, including when unplugging prevented immediate reporting cleanup. Recovery verifies the mouse identity and restores its previous reporting before restarting integration. Retries continue with a delay capped at 5 seconds until you disable integration or quit, and a new hidraw device retries at once. A mouse that sleeps on its receiver keeps its listener: when it wakes, or when firmware resets temporary button reporting, integration re-applies it within a few seconds instead of reporting an ownership conflict. An ownership conflict still requires explicit recovery or Enable. The legacy `resume_integration` configuration field remains accepted but no longer gates recovery of already-enabled integration.
 
 Default assignments are Overview, Screenshot, Terminal, Next workspace, Paste, Copy, Undo and Previous workspace. Niri commands use its public IPC. Other compositor support requires adapters; on unsupported layer-shell desktops the ring can appear as a normal window, and Niri actions will report an error.
 
@@ -72,7 +74,7 @@ Configuration is stored privately in `$XDG_CONFIG_HOME/mx4-linux/desktop.json`, 
 Mod+R { spawn "/absolute/path/to/mx4-linux/.venv/bin/mx4-linux" "ring"; }
 ```
 
-No compositor configuration or login autostart is modified automatically. If importing config through the CLI while the GUI is running, disable and re-enable mouse integration to apply new hardware button assignments.
+No compositor configuration is modified, and login autostart is added only by `install-desktop.sh --autostart`. If importing config through the CLI while the GUI is running, disable and re-enable mouse integration to apply new hardware button assignments.
 
 ## Verification and remaining interactive checks
 

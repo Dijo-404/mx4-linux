@@ -2,6 +2,7 @@
 
 from collections import deque
 from copy import deepcopy
+import json
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -238,6 +239,7 @@ def test_context_profile_becomes_live_only_after_worker_ack(runtime):
 def test_first_ring_press_after_ready_does_not_wait_for_redundant_configuration(runtime):
     runtime.open_ring = Mock()
     runtime.event({'type': 'ready'})
+    assert runtime.notify.call_args_list[0].args[0].startswith('Enabled · press the haptic panel once')
     runtime.session.configure.assert_not_called()
     runtime.event({'type': 'button', 'control': 416, 'pressed': True})
     runtime.open_ring.assert_called_once_with(from_button=True)
@@ -309,8 +311,8 @@ def test_focus_change_with_identical_assignments_keeps_ring_and_shortcuts_ready(
     runtime.event({'type': 'button', 'control': 416, 'pressed': True})
     runtime.open_ring.assert_called_once_with(from_button=True)
     runtime.event({'type': 'button', 'control': 82, 'pressed': True})
-    runtime.execute.assert_called_once_with('copy', target={'app_id': 'browser', 'window_id': 8},
-                                           config=runtime.effective_config)
+    # A hardware binding acts on the current focus instead of restoring a possibly stale window.
+    runtime.execute.assert_called_once_with('copy', config=runtime.effective_config, binding=True)
 
 
 def test_returning_to_acknowledged_assignments_still_waits_for_pending_profile(runtime):
@@ -565,6 +567,18 @@ def test_stop_invalidates_initial_context_query_without_starting_worker(runtime,
     future.set_result({'app_id': 'editor', 'window_id': 7})
     scheduled.pop()()
     runtime.session.start.assert_not_called()
+
+
+def test_explicit_enable_clears_a_leftover_hardware_pause(runtime, monkeypatch):
+    runtime.starting = False
+    runtime.session.running = runtime.session.ready = False
+    runtime.window.busy = False
+    runtime.hardware_paused = True
+    runtime.reload_config = Mock()
+    runtime.executor = SimpleNamespace(submit=Mock(return_value=SimpleNamespace(add_done_callback=Mock())))
+    monkeypatch.setattr(runtime, '_save_intent', Mock())
+    runtime.start()
+    assert runtime.hardware_paused is False and runtime.requested_enabled
 
 
 def test_close_stops_observer_and_rejects_queued_context_callbacks(runtime):
@@ -1068,6 +1082,27 @@ def test_reconnect_same_unit_new_connection_recovers_then_starts_once(runtime, m
     runtime.start.assert_called_once_with(automatic=True)
 
 
+def test_reconnect_replay_failure_still_starts_listener_and_notifies(runtime, monkeypatch):
+    from mx4_linux.backend import BackendError
+    runtime.window.busy = False
+    runtime.requested_enabled = True
+    runtime.hardware_paused = False
+    runtime.target_identity = 'unit:a1b2c3d4'
+    runtime.session.running = runtime.session.stopping = False
+    device = {'id': 'mouse', 'online': True, 'stable_id': 'unit:a1b2c3d4', 'settings': []}
+    runtime.window.backend = SimpleNamespace(scan=Mock(return_value={'devices': [device]}), recover=Mock())
+    runtime.window.render = Mock()
+    runtime.window.job = lambda work, done, _msg, failed: done(work())
+    runtime.start = Mock()
+    runtime.notify = Mock()
+    monkeypatch.setattr('mx4_linux.profiles.replay_remembered',
+                        Mock(side_effect=BackendError("Profile setting 'force-sensing' is unavailable on this mouse.")))
+    runtime._reconnect(runtime._intent_generation)
+    runtime.start.assert_called_once_with(automatic=True)
+    assert runtime.restoration_confirmed is True
+    assert 'force-sensing' in runtime.notify.call_args.args[0]
+
+
 def test_manual_stop_while_reconnect_probe_pending_prevents_recovery_replay_start(runtime, monkeypatch):
     runtime.restoration_confirmed = True
     runtime.window.busy = False
@@ -1084,7 +1119,7 @@ def test_manual_stop_while_reconnect_probe_pending_prevents_recovery_replay_star
     monkeypatch.setattr('mx4_linux.profiles.replay_remembered', replay)
     runtime._reconnect(runtime._intent_generation)
     runtime.stop()
-    with pytest.raises(RuntimeError, match='not awake'):
+    with pytest.raises(RuntimeError, match='cancelled'):
         queued[0][0]()
     queued[0][2]('cancelled')
     runtime.window.backend.recover.assert_not_called()
@@ -1099,7 +1134,7 @@ def test_enabled_integration_reconnects_without_preference_and_caps_backoff(runt
     runtime.requested_enabled = True
     runtime.hardware_paused = False
     monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda delay, fn: scheduled.append((delay, fn)) or len(scheduled))
-    for index, seconds in enumerate((1, 2, 5, 10, 20, 30, 30, 30)):
+    for index, seconds in enumerate((1, 2, 3, 5, 10, 30, 30)):
         runtime.reconnect_source = 0
         runtime.reconnect_attempt = index
         runtime._schedule_reconnect()
@@ -1107,8 +1142,43 @@ def test_enabled_integration_reconnects_without_preference_and_caps_backoff(runt
     runtime.reconnect_source = 0
     runtime.reconnect_attempt = 500
     runtime._schedule_reconnect()
-    assert len(scheduled) == 9
+    assert len(scheduled) == 8
     assert scheduled[-1][0] == 30000
+
+
+def test_fixed_config_resumes_automatic_start_that_stopped_on_config_error(runtime, monkeypatch):
+    runtime.requested_enabled = True
+    runtime.session.running = False
+    runtime.store = SimpleNamespace(read=Mock(return_value=runtime.config))
+    timers = []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda ms, fn: timers.append(ms) or len(timers))
+    runtime.reconcile_config()
+    assert timers == [1000]
+    runtime.reconnect_source = 0
+    runtime.session.running = True
+    runtime.reconcile_config()
+    assert timers == [1000]
+
+
+def test_device_change_reconnects_requested_mouse_without_waiting_for_backoff(runtime, monkeypatch):
+    removed = []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.source_remove', removed.append)
+    runtime.requested_enabled = True
+    runtime.session.running = runtime.session.stopping = False
+    runtime.reconnect_source, runtime.reconnect_attempt = 7, 4
+    runtime._reconnect = Mock()
+    assert runtime.reconnect_now()
+    assert removed == [7] and runtime.reconnect_attempt == 0
+    runtime._reconnect.assert_called_once_with(runtime._intent_generation)
+    for blocked in ('reacquire_blocked', '_reconnect_busy'):
+        setattr(runtime, blocked, True)
+        assert not runtime.reconnect_now()
+        setattr(runtime, blocked, False)
+    runtime.session.running = True
+    assert not runtime.reconnect_now()
+    runtime.session.running, runtime.requested_enabled = False, False
+    assert not runtime.reconnect_now()
+    assert runtime._reconnect.call_count == 1
 
 
 def test_explicit_recovery_can_clear_prior_unknown_stop_for_next_operation(runtime):
@@ -1187,6 +1257,8 @@ def test_reconnect_keeps_waiting_for_original_mouse_after_long_disconnect(runtim
     runtime.window.busy = False
     other = {'id': 'other-mouse', 'online': True, 'stable_id': 'unit:d1e2f3a4', 'settings': []}
     runtime.window.backend = SimpleNamespace(scan=Mock(return_value={'devices': [other]}), recover=Mock())
+    runtime.window.devices = [runtime.window.current]  # The original mouse is gone from this scan.
+    runtime.window.render = Mock()
     def job(work, done, _message, failed):
         try:
             result = work()
@@ -1203,6 +1275,11 @@ def test_reconnect_keeps_waiting_for_original_mouse_after_long_disconnect(runtim
     runtime.start.assert_not_called()
     assert runtime.target_identity == 'unit:a1b2c3d4'
     assert [ms for ms, _fn in timers] == [30000]
+    runtime.window.render.assert_called_once_with({'devices': [other]})
+    assert runtime.window.devices == [other]
+    runtime.reconnect_source = 0
+    runtime._reconnect(runtime._intent_generation)  # An unchanged scan does not rebuild the window.
+    runtime.window.render.assert_called_once()
 
 
 @pytest.mark.parametrize('disconnected_during_focus_query', [False, True])
@@ -1236,7 +1313,9 @@ def test_automatic_start_failure_keeps_reconnecting(runtime, monkeypatch, discon
 def test_worker_conflict_followed_by_confirmed_cleanup_inhibits_auto_acquisition(runtime, monkeypatch, tmp_path):
     from test_event_worker import setup_session, TARGET
     from mx4_linux import event_worker
+    from mx4_linux.desktop import save_integration_intent
     monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
+    save_integration_intent(True, 'unit:a1b2c3d4')
     dev, api, commands, events = setup_session()
     def emit(event):
         events.append(event)
@@ -1262,6 +1341,11 @@ def test_worker_conflict_followed_by_confirmed_cleanup_inhibits_auto_acquisition
     runtime.window.job.assert_not_called()
     runtime.start.assert_not_called()
     assert runtime.reacquire_blocked is True
+    # The UI offers Enable, and the next login does not take reporting back either.
+    assert not runtime.requested_enabled and not runtime.integration_active()
+    from mx4_linux.desktop import read_integration_intent
+    assert read_integration_intent() is None
+    assert runtime.restore_intent() is False
 
 
 def test_explicit_valid_enable_clears_ownership_conflict_latch(runtime, monkeypatch):
@@ -1991,3 +2075,168 @@ def test_old_ring_cycle_token_survives_delayed_dispatch_without_advancing_future
         assert 'test' not in state
     else:
         assert state['test'] is newer_entry
+
+
+def _intent():
+    from mx4_linux.desktop import integration_intent_path
+    return json.loads(integration_intent_path().read_text())
+
+
+def test_explicit_enable_and_disable_persist_intent_but_internal_stops_do_not(runtime, monkeypatch):
+    from concurrent.futures import Future
+    from mx4_linux.desktop import integration_intent_path, read_integration_intent
+    runtime.session.running = runtime.session.ready = False
+    runtime.window.busy = False
+    runtime.reload_config = Mock()
+    runtime.executor = SimpleNamespace(submit=Mock(return_value=Future()))
+    runtime.start()
+    assert _intent() == {'enabled': True, 'stable_id': 'unit:a1b2c3d4'}
+    assert integration_intent_path().stat().st_mode & 0o777 == 0o600
+    runtime.stop()  # Device switch, button save, hardware failure and Quit keep the login intent.
+    runtime.stop(preserve_intent=True)
+    assert read_integration_intent() == 'unit:a1b2c3d4'
+    runtime.disable()
+    assert _intent()['enabled'] is False
+    assert read_integration_intent() is None
+    assert runtime.requested_enabled is False
+
+
+@pytest.mark.parametrize('document', [{'enabled': True, 'stable_id': '/dev/hidraw3'},
+                                      {'enabled': True, 'stable_id': 'demo:a1b2c3d4'},
+                                      {'enabled': 'yes', 'stable_id': 'unit:a1b2c3d4'}, ['unit:a1b2c3d4']])
+def test_invalid_saved_intent_is_ignored(document):
+    from mx4_linux.desktop import integration_intent_path, read_integration_intent
+    assert read_integration_intent() is None  # Missing file.
+    integration_intent_path().parent.mkdir(parents=True)
+    integration_intent_path().write_text(json.dumps(document))
+    assert read_integration_intent() is None
+    integration_intent_path().write_text('{not json')
+    assert read_integration_intent() is None
+
+
+def test_restore_intent_requests_saved_mouse_and_waits_through_reconnect(runtime, monkeypatch):
+    from mx4_linux.desktop import save_integration_intent
+    timers = []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda ms, fn: timers.append(ms) or len(timers))
+    assert runtime.restore_intent() is False and not timers
+    save_integration_intent(True, 'unit:cafe0001')
+    runtime.window.demo = True
+    assert runtime.restore_intent() is False
+    runtime.window.demo = False
+    assert runtime.restore_intent() is True
+    assert runtime.requested_enabled and runtime.target_identity == 'unit:cafe0001'
+    assert runtime.integration_active()
+    assert timers == [1000]
+
+
+@pytest.mark.parametrize('state', ['busy', 'offline', 'no-identity'])
+def test_automatic_start_that_bails_early_keeps_reconnecting(runtime, monkeypatch, state):
+    runtime.requested_enabled = True
+    runtime.target_identity = 'unit:a1b2c3d4'
+    runtime.session.running = False
+    runtime.window.busy = state == 'busy'
+    runtime.reload_config = Mock()
+    if state == 'offline':
+        runtime.window.current = {'id': 'mouse', 'online': False, 'stable_id': 'unit:a1b2c3d4'}
+    elif state == 'no-identity':
+        runtime.window.current = {'id': 'mouse', 'online': True, 'stable_id': None}
+    timers = []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda ms, fn: timers.append(ms) or len(timers))
+    runtime.start(automatic=True)
+    assert timers == [1000]
+    assert not runtime.starting
+
+
+def test_manual_enable_interrupted_by_device_job_retries_instead_of_dying(runtime, monkeypatch):
+    from concurrent.futures import Future
+    future, callbacks, timers = Future(), [], []
+    runtime.session.running = runtime.session.ready = False
+    runtime.session.start = Mock()
+    runtime.window.busy = False
+    runtime.reload_config = Mock()
+    runtime.executor = SimpleNamespace(submit=Mock(return_value=future))
+    monkeypatch.setattr('mx4_linux.desktop.GLib.idle_add', lambda fn: callbacks.append(fn))
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda ms, fn: timers.append(ms) or len(timers))
+    runtime.start()
+    runtime.window.busy = True  # Battery poll starts during the focus query.
+    future.set_result(None)
+    callbacks.pop()()
+    runtime.session.start.assert_not_called()
+    assert runtime.requested_enabled and timers == [1000]
+
+
+@pytest.mark.parametrize('context,binding,allowed', [
+    (None, True, True),  # Empty workspace or unreachable niri: a hardware button still sends input.
+    ({'app_id': 'io.github.mx4linux.Control', 'window_id': 3}, True, False),
+    (None, False, False),  # Ring paths keep requiring a known target.
+])
+def test_button_binding_input_needs_no_focused_window_but_never_targets_mx4(runtime, monkeypatch, context, binding, allowed):
+    cfg = default_config()
+    cfg['actions']['test'] = {'label': 'Keys', 'steps': [{'type': 'shortcut', 'keys': ['CTRL', 'C']}]}
+    callbacks, futures = utility_execution(runtime, monkeypatch, cfg, context)
+    monkeypatch.setattr('mx4_linux.desktop.restore_focus', Mock(side_effect=AssertionError('bindings never move focus')))
+    sent = Mock()
+    monkeypatch.setattr('mx4_linux.actions.DesktopActions._shortcut', sent)
+    runtime.execute('test', binding=binding)
+    callbacks.pop()()
+    assert (futures[-1].exception() is None) == allowed
+    assert sent.called == allowed
+
+
+def test_failed_focus_query_does_not_cancel_guarded_utility(runtime, monkeypatch):
+    cfg = default_config()
+    cfg['actions']['test'] = {'label': 'Utility', 'steps': [{'type': 'clipboard', 'operation': 'plain'}]}
+    origin = {'app_id': 'editor', 'window_id': 7}
+    callbacks, futures = utility_execution(runtime, monkeypatch, cfg, origin)
+    monkeypatch.setattr('mx4_linux.desktop.focused_context', lambda: None)
+    done = Mock()
+    monkeypatch.setattr('mx4_linux.actions.clipboard_operation', lambda _op, check: (check(), done()))
+    runtime.execute('test', target=origin)
+    callbacks.pop()()
+    assert futures[-1].exception() is None
+    done.assert_called_once()
+
+
+def test_press_awaiting_profile_ack_runs_under_new_assignments(runtime):
+    runtime.event({'type': 'context', 'context': {'app_id': 'editor', 'window_id': 7}, 'context_token': 0})
+    runtime.event({'type': 'button', 'control': 83, 'pressed': True})
+    runtime.execute.assert_not_called()
+    runtime.event({'type': 'configured', 'config_id': 1})
+    runtime.execute.assert_called_once_with('paste', config=runtime.effective_config, binding=True)
+
+
+def test_stale_or_stopped_pending_press_is_dropped(runtime, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr('mx4_linux.desktop.time.monotonic', lambda: clock[0])
+    runtime.event({'type': 'context', 'context': {'app_id': 'editor', 'window_id': 7}, 'context_token': 0})
+    runtime.event({'type': 'button', 'control': 83, 'pressed': True})
+    clock[0] += 3
+    runtime.event({'type': 'configured', 'config_id': 1})
+    runtime.execute.assert_not_called()
+    runtime.session.configure.return_value = 2
+    runtime.event({'type': 'context', 'context': {'app_id': 'browser', 'window_id': 8}, 'context_token': 0})
+    runtime.event({'type': 'button', 'control': 82, 'pressed': True})
+    runtime._stop_context()
+    runtime.event({'type': 'configured', 'config_id': 2})
+    runtime.execute.assert_not_called()
+
+
+def test_dead_focus_observer_restarts_with_backoff(runtime, monkeypatch):
+    scheduled, removed = [], []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add_seconds',
+                        lambda delay, fn: scheduled.append((delay, fn)) or len(scheduled))
+    monkeypatch.setattr('mx4_linux.desktop.GLib.source_remove', removed.append)
+    observer = runtime.observer = Mock()
+    runtime.event({'type': 'context-unavailable', 'context_token': 0, 'message': 'General fallback'})
+    runtime.event({'type': 'context-unavailable', 'context_token': 0, 'message': 'General fallback'})
+    assert [delay for delay, _ in scheduled] == [1]  # One pending retry at a time.
+    assert runtime.notify.call_count == 1  # Repeated failures do not overwrite the status line.
+    scheduled[0][1]()
+    observer.stop.assert_called_once()
+    observer.start.assert_called_once()
+    runtime.event({'type': 'context-unavailable', 'context_token': 0})
+    assert scheduled[-1][0] == 2
+    runtime._stop_context()
+    assert removed == [2]
+    scheduled[-1][1]()  # A retry after stop cannot respawn the old observer.
+    observer.start.assert_called_once()

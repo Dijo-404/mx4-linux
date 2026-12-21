@@ -16,7 +16,7 @@ except ValueError as exc:
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk
 
-from mx4_linux.actions import default_config, validate_config
+from mx4_linux.actions import BUTTON_NAMES, default_config, validate_config
 from mx4_linux.desktop_editor import ApplicationPicker, DesktopEditor, _DraftError, _step_values, _values_step
 
 
@@ -47,6 +47,11 @@ def editor(request):
         def save(self, value):
             self.saved = deepcopy(validate_config(value))
 
+        def update(self, mutate):
+            document = self.read() if self.saved is None else deepcopy(self.saved)
+            mutate(document)
+            self.save(document)
+
     store = Store()
     window = DesktopEditor(None, store, lambda: None)
     yield window
@@ -63,6 +68,13 @@ def iterate_until(predicate, timeout=2):
             context.iteration(False)
         sleep(0.001)
     assert predicate(), "GTK callback did not complete in time"
+
+
+
+def answer(dialog, response):
+    """Answer an AlertDialog (libadwaita 1.5+) or MessageDialog without deprecated APIs."""
+    dialog.emit("response", response)
+    dialog.force_close() if hasattr(dialog, "force_close") else dialog.close()
 
 
 def select(editor, action_id):
@@ -189,9 +201,7 @@ def test_deleting_routine_removes_group_references_and_empty_groups(editor):
     editor.config["button_bindings"] = {"83": "copy"}
     select(editor, "copy")
     editor._delete_selected()
-    dialog = next(window for window in Gtk.Window.list_toplevels()
-                  if isinstance(window, Adw.MessageDialog) and window.get_transient_for() is editor)
-    dialog.response("delete")
+    answer(editor.delete_dialog, "delete")
     candidate = validate_config(editor._candidate())
     assert candidate["ring_groups"] == {"0": ["paste"]}
     assert "copy" not in candidate["actions"]
@@ -287,6 +297,18 @@ def test_failed_background_save_keeps_draft_and_allows_retry(editor, monkeypatch
     assert notifications == [True]
 
 
+def test_save_merges_edits_onto_concurrent_config_changes(editor, monkeypatch):
+    select(editor, "copy")
+    editor.name_entry.set_text("Copy selection")
+    # A bound routine or the CLI changed another field after the editor opened.
+    latest = {**default_config(), "adapt_to_app": False}
+    monkeypatch.setattr(editor.store, "read", lambda: deepcopy(latest))
+    editor._save()
+    iterate_until(lambda: not editor.saving)
+    assert editor.store.saved["adapt_to_app"] is False
+    assert editor.store.saved["actions"]["copy"]["label"] == "Copy selection"
+
+
 def test_keyboard_save_validates_the_current_draft_before_writing(editor):
     select(editor, "copy")
     editor.name_entry.set_text("")
@@ -367,9 +389,13 @@ def test_manual_trigger_and_all_six_button_rows_preserve_overrides_and_adjustmen
     choice.set_selected(editor.choice_ids.index('copy') + 2)
     assert editor.config['ring_button'] is None
     assert editor.config['button_bindings']['416'] == 'copy'
-    assert 'Manual' in editor.trigger_row.get_subtitle() and 'None' not in editor.trigger_row.get_subtitle()
+    assert editor.trigger_row.get_subtitle() == 'No button · set one in Button shortcuts'
+    assert 'Show Actions Ring under Button shortcuts' in editor.ring_intro.get_text()
     dict(editor.binding_choices)[83].set_selected(1)
     assert editor.config['ring_button'] == 83
+    name = BUTTON_NAMES[83]
+    assert editor.trigger_row.get_subtitle().startswith(name)
+    assert f'Press the {name.lower()} once' in editor.ring_intro.get_text()
     assert '83' not in editor.config['button_bindings']
     assert editor.config['button_bindings']['416'] == 'copy'
     assert SHOW_RING not in editor.config.values()
@@ -470,10 +496,13 @@ def test_escape_dismisses_application_picker_before_leaving_editor(editor, monke
     monkeypatch.setattr(module, "installed_applications", lambda: [])
     closed = []
     monkeypatch.setattr(editor, "close", lambda: closed.append(True))
+    row = editor.ring_application_box.get_ancestor(Adw.PreferencesRow)
+    assert not row.get_visible()
     editor._open_ring_application_picker()
-    assert editor.ring_application_box.get_visible()
+    assert editor.ring_application_box.get_visible() and row.get_visible()
     assert editor._key_pressed(None, Gdk.KEY_Escape, 0, 0)
     assert not editor.ring_application_box.get_visible() and closed == []
+    assert not row.get_visible()
     assert editor._key_pressed(None, Gdk.KEY_Escape, 0, 0)
     assert closed == [True]
 
@@ -522,21 +551,26 @@ def test_application_picker_is_cancelled_when_json_replaces_the_step_draft(edito
     assert editor.drafts == before and not editor.dirty
 
 
-@pytest.mark.parametrize("running,busy,online,enabled", [(False, False, True, True),
-                                                         (True, True, False, True),
-                                                         (False, True, True, False),
-                                                         (False, False, False, False)])
-def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled):
+@pytest.mark.parametrize("running,busy,online,enabled,requested", [(False, False, True, True, False),
+                                                                   (True, True, False, True, False),
+                                                                   (False, True, True, False, False),
+                                                                   (False, False, False, False, False),
+                                                                   (False, True, False, True, True)])
+def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled,
+                                                                                 requested):
     from types import SimpleNamespace
+    from mx4_linux.desktop import DesktopController
     editor.integration = SimpleNamespace(
         message="Disconnected; wake the mouse and retry", error="Read failed", starting=False,
-        session=SimpleNamespace(running=running, stopping=False),
+        requested_enabled=requested, session=SimpleNamespace(running=running, stopping=False),
         window=SimpleNamespace(demo=False, busy=busy, pending_hardware=False, current={"online": online}))
+    editor.integration.integration_active = lambda: DesktopController.integration_active(editor.integration)
     editor.integration_status = Adw.ActionRow()
     editor.integration_toggle = Gtk.Button()
     editor.update_integration_status()
     assert editor.integration_toggle.get_sensitive() is enabled
-    assert editor.integration_toggle.get_label() == ("Disable" if running else "Enable")
+    # A pending reconnect is still enabled: Disable must stay visible to cancel it.
+    assert editor.integration_toggle.get_label() == ("Disable" if running or requested else "Enable")
 
 
 def test_new_routine_can_be_assigned_to_a_button_before_first_save(editor):
@@ -559,9 +593,7 @@ def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
     editor._refresh_choices()
     select(editor, "extra-0")
     editor._delete_selected()
-    dialog = next(window for window in Gtk.Window.list_toplevels()
-                  if isinstance(window, Adw.MessageDialog) and window.get_transient_for() is editor)
-    dialog.response("delete")
+    answer(editor.delete_dialog, "delete")
     editor._add_application({"name": "Editor", "desktop_id": "editor.desktop"}, ring_index=0)
     candidate = validate_config(editor._candidate())
     assert len(candidate["actions"]) == MAX_ACTIONS

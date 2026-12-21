@@ -14,6 +14,11 @@ try:
 except (ImportError, ValueError) as exc:
     raise SystemExit(f'Install Python GObject with Cairo support, GTK 4 and Libadwaita first (see README): {exc}')
 PY
+# A Python minor upgrade leaves .venv pointing at an interpreter that no longer reads its site-packages.
+if [[ -e .venv ]] && ! .venv/bin/python -c 'import os, sys, sysconfig; sys.exit(not os.path.isdir(sysconfig.get_path("purelib")))' 2>/dev/null; then
+    printf 'Recreating .venv: it no longer matches the installed Python.\n' >&2
+    rm -rf -- .venv
+fi
 if [[ ! -x .venv/bin/python ]]; then
     "$python_bin" -m venv --system-site-packages .venv
 fi
@@ -29,3 +34,7 @@ if [[ -n "${WAYLAND_DISPLAY:-}" ]] && ! command -v wtype >/dev/null 2>&1; then
 fi
 printf '\nReady. Launch with: %s/.venv/bin/mx4-linux\n' "$project_dir"
 printf 'Check hardware access with: %s/.venv/bin/mx4-linux doctor\n' "$project_dir"
+if [[ ! -e /etc/udev/rules.d/70-mx4-linux.rules && ! -e /usr/lib/udev/rules.d/70-mx4-linux.rules ]]; then
+    printf '\nWarning: the MX4 device access rule is not installed. Access granted by hand is lost after reboot.\n' >&2
+    printf 'Install it with: %s/scripts/install-udev-rule.sh\n' "$project_dir" >&2
+fi

@@ -72,7 +72,7 @@ cd mx4-linux
 ./scripts/setup.sh
 ```
 
-Setup creates `.venv` with system site packages, installs MX4 Linux and pinned Solaar 1.1.20, and attempts to build the optional Wayland keyboard helper when needed. It installs no system service or autostart entry.
+Setup creates `.venv` with system site packages, installs MX4 Linux and pinned Solaar 1.1.20, and attempts to build the optional Wayland keyboard helper when needed. It installs no system service or autostart entry, recreates `.venv` after a Python minor upgrade, and warns when the device access rule is missing.
 
 ### Launch with npm
 
@@ -103,7 +103,7 @@ If `doctor` reports denied device access, install the device rule:
 ./scripts/install-udev-rule.sh
 ```
 
-The second command uses `sudo`, reloads udev rules and reapplies them to matching connected interfaces. An existing Solaar rule may already provide access. To add a user desktop launcher, run `./scripts/install-desktop.sh` after setup.
+The second command uses `sudo`, reloads udev rules and reapplies them to matching connected interfaces. Without the rule, access granted by hand is lost after a reboot. To add a user desktop launcher, run `./scripts/install-desktop.sh` after setup. Add `--autostart` to also start MX4 Linux hidden at login, so enabled mouse integration resumes after a reboot; `--remove-autostart` undoes it.
 
 ### Updating
 
@@ -114,13 +114,14 @@ git pull --ff-only
 ./scripts/setup.sh
 ```
 
-Recreate `.venv` after a system Python version upgrade. Rerun `./scripts/install-desktop.sh` if you move the checkout.
+Setup recreates `.venv` after a system Python version upgrade. Rerun `./scripts/install-desktop.sh` (with `--autostart` if you use it) if you move the checkout.
 
 ### Uninstalling
 
 Choose **Quit MX4 Linux** from the application menu, then remove its environment and optional launcher from the checkout:
 
 ```bash
+./scripts/install-desktop.sh --remove-autostart
 rm -rf -- .venv .tools
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
@@ -139,7 +140,7 @@ Saved settings remain in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [co
 .venv/bin/mx4-linux                 # open the control panel
 ```
 
-Open **Actions Ring** and click **Enable** beside **Mouse integration**, then use the haptic panel from the application you want to control. Opening the editor keeps integration enabled; saved changes update its assignments. Closing the settings window keeps enabled integration running in the background by default. Reopen MX4 Linux from your launcher to return to it. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected buttons' prior reporting flags. Application Settings lets you turn off background operation.
+On **Home**, click **Enable** beside **Mouse integration**, then use the haptic panel from the application you want to control. Opening the editor keeps integration enabled; saved changes update its assignments. Closing the settings window keeps enabled integration running in the background by default. Reopen MX4 Linux from your launcher to return to it. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected buttons' prior reporting flags. Application Settings lets you turn off background operation.
 
 To launch an installed app from the ring, choose **Add application**, select the position under **Replace the action at**, search for the app and select it, then **Save changes**. Choosing or saving an application does not launch it. **Smart Actions** also offers an **Open application** step for longer routines.
 
@@ -161,7 +162,7 @@ Use `.venv/bin/mx4-linux` in this checkout, or activate `.venv` before using `mx
 | `mx4-linux profile list` | List saved hardware profiles. |
 | `mx4-linux profile save NAME [--device DEVICE]` | Save the selected mouse's current settings. |
 | `mx4-linux profile apply NAME [--device DEVICE]` | Validate and apply a profile manually. |
-| `mx4-linux ring [--preview]` | Show the ring; preview prints steps without execution or feedback. |
+| `mx4-linux ring [--preview]` | Show the ring; preview prints steps without execution or feedback. Without a running instance, the process exits after the ring closes unless integration resumes. |
 | `mx4-linux actions list` / `actions show [ID]` | Inspect routines or export the complete desktop configuration. |
 | `mx4-linux actions run ID [--dry-run]` | Execute a routine, or validate and print its steps. |
 | `mx4-linux actions validate FILE` / `actions import FILE` | Check or save a complete desktop JSON configuration. |
@@ -369,8 +370,8 @@ The optional shortcut fallback rule is installed with `./scripts/install-input-a
 
 - Flow is deferred for a later Linux, Windows and macOS implementation. Options+ plugins and automatic per-application hardware profiles are not implemented.
 - Desktop integration targets Niri on Wayland. Other compositors are unverified; the ring may fall back to a normal window and Niri actions require Niri.
-- The ring opens at the pointer on supported Wayland desktops and stays inside screen edges, with a centered fallback if pointer location is unavailable. Ring/button-triggered input requires a valid target and refuses shortcuts/text when an MX4 configuration window is focused; direct CLI routine execution uses the current focus without this GUI guard.
-- Hardware settings may reset after power loss or reconnect. Profiles apply manually; no daemon or automatic reapplication is installed.
+- The ring opens at the pointer on supported Wayland desktops and stays inside screen edges, with a centered fallback if pointer location is unavailable. Ring-triggered input requires a valid target. Button shortcuts act on the current focus, even on an empty workspace. Both refuse shortcuts/text when an MX4 configuration window is focused; direct CLI routine execution uses the current focus without this GUI guard.
+- Hardware settings may reset after power loss or reconnect. Hardware profiles apply manually. While integration is enabled, remembered settings are replayed when the same mouse reconnects; `install-desktop.sh --autostart` adds an opt-in user service that keeps this running from login.
 - Physical DPI, wheel, button and haptic changes, panel press/move/release, feedback ticks, reconnect while holding and Bluetooth still need interactive validation.
 
 ## Roadmap

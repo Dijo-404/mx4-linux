@@ -12,7 +12,7 @@ MX4 Linux separates hardware profiles from desktop actions. Both use `$XDG_CONFI
 .venv/bin/mx4-linux actions import desktop.json
 ```
 
-`validate` checks without saving or executing. `import` validates then replaces the saved document. Disable and re-enable mouse integration after importing changed button bindings while the GUI is running. Saving explicit button/ring assignments in the GUI stops mouse integration; enable it again afterwards. Local preferences, including Adapt to App, reconcile future assignments without stopping an open invocation.
+`validate` checks without saving or executing. `import` validates then replaces the saved document. Disable and re-enable mouse integration after importing changed button bindings while the GUI is running. Saving button/ring assignments in the GUI keeps mouse integration running and updates its assignments. Local preferences, including Adapt to App, reconcile future assignments without stopping an open invocation.
 
 The required top-level fields are `version`, `ring`, `actions`, `button_bindings`, `ring_button` and `haptic_feedback`. Additional fields described below are optional. Unknown fields are rejected. The file and its serialized configuration are limited to 1 MiB.
 
@@ -29,7 +29,7 @@ The required top-level fields are `version`, `ring`, `actions`, `button_bindings
 
 `button_bindings` cannot assign the selected `ring_button`. Supported IDs are a configuration allowlist; the listener also verifies that the connected device supports each selected control. Primary left/right click and scrolling are excluded from diversion.
 
-The ring trigger opens with a single press and stays open for pointer or keyboard selection. Release never commits an action. A second press closes the ring. Enabled integration automatically recovers the same mouse after disconnecting; Disable or Quit cancels retries. The optional legacy `resume_integration` boolean is accepted for existing files but no longer controls recovery of enabled integration.
+The ring trigger opens with a single press and stays open for pointer or keyboard selection. Release never commits an action. A second press closes the ring. Enabled integration automatically recovers the same mouse after disconnecting; Disable or Quit cancels retries. The optional legacy `resume_integration` and `autostart` booleans are accepted for existing files but control nothing; the Enable/Disable choice is remembered separately in `$XDG_STATE_HOME/mx4-linux/integration.json`.
 
 ### Application assignments and ring trigger
 
@@ -39,7 +39,7 @@ A profile without `ring_button` inherits the persisted root trigger. Explicit `n
 
 With `adapt_to_app` enabled (the default), the active exact-app profile wins, then active General, then root assignments. Disabled adaptation uses General/root while retaining the actual focused app and window for action conditions and focus safety. Changing this preference preserves an already-open ring and running routine; future assignments become live after the listener acknowledges its safe control transition.
 
-The device page's context selector edits the selected exact-app/General scope even when adaptation is disabled. Every local button menu offers **Default**, **Show Actions Ring**, and existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The earlier full-window editor labels its default/root scope explicitly; shared routine definitions remain shared.
+The device page's context selector edits the selected exact-app/General scope even when adaptation is disabled. Every local button menu offers **Default**, **Show Actions Ring**, and existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The full-window editor labels its scope General; shared routine definitions remain shared.
 
 Built-in mouse functions are global hardware settings. Replacing a local assignment with a built-in function first waits for confirmed reporting restoration, then saves the local clear before attempting the hardware write. If the hardware request fails, the local clear remains saved and the status reports both results.
 
@@ -49,7 +49,7 @@ An action may have an `adjustment` object with nonempty `increase` and `decrease
 
 ### Action groups
 
-Expand **Action groups (optional)** in the Actions Ring editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
+Expand **Action groups** in the Actions Ring editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
 
 For example, this optional fragment puts three routines behind the right-hand position (position `"2"`):
 

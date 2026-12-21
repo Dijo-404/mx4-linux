@@ -78,18 +78,20 @@ def test_adjustable_presets(preset, main, increase, decrease):
     ("command", ["printf", "a; b"], {"type": "command", "argv": ["printf", "a; b"]}),
     ("file", "/tmp/a file.pdf", {"type": "command", "argv": ["xdg-open", "/tmp/a file.pdf"]}),
     ("folder", "/tmp/my folder", {"type": "command", "argv": ["xdg-open", "/tmp/my folder"]}),
-    ("file", "relative.txt", {"type": "command", "argv": ["xdg-open", "./relative.txt"]}),
-    ("file", "--help", {"type": "command", "argv": ["xdg-open", "./--help"]}),
-    ("file", "notes:2026.txt", {"type": "command", "argv": ["xdg-open", "./notes:2026.txt"]}),
-    ("folder", "archive:2026", {"type": "command", "argv": ["xdg-open", "./archive:2026"]}),
-    ("file", "file:///tmp/a", {"type": "command", "argv": ["xdg-open", "./file:///tmp/a"]}),
-    ("folder", "https://example.com", {"type": "command", "argv": ["xdg-open", "./https://example.com"]}),
+    ("file", "relative.txt", {"type": "command", "argv": ["xdg-open", "/home/tester/relative.txt"]}),
+    ("file", "--help", {"type": "command", "argv": ["xdg-open", "/home/tester/--help"]}),
+    ("file", "notes:2026.txt", {"type": "command", "argv": ["xdg-open", "/home/tester/notes:2026.txt"]}),
+    ("folder", "archive:2026", {"type": "command", "argv": ["xdg-open", "/home/tester/archive:2026"]}),
+    ("file", "file:///tmp/a", {"type": "command", "argv": ["xdg-open", "/home/tester/file:/tmp/a"]}),
+    ("folder", "https://example.com", {"type": "command", "argv": ["xdg-open", "/home/tester/https:/example.com"]}),
+    ("folder", "~/Documents/../notes", {"type": "command", "argv": ["xdg-open", "/home/tester/notes"]}),
     ("url", "https://example.com/a?q=b#c", {"type": "command", "argv": ["xdg-open", "https://example.com/a?q=b#c"]}),
     ("url", "http://localhost:8080/", {"type": "command", "argv": ["xdg-open", "http://localhost:8080/"]}),
     ("shortcut", ["CTRL", "SHIFT", "P"], {"type": "shortcut", "keys": ["CTRL", "SHIFT", "P"]}),
     ("text", "Unicode ✓\ntext", {"type": "text", "text": "Unicode ✓\ntext"}),
 ])
-def test_templates_validate_and_detach_inputs(preset, value, step):
+def test_templates_validate_and_detach_inputs(preset, value, step, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/tester")  # Relative paths resolve against home, never the process cwd.
     before = deepcopy(value)
     action = catalog_action(preset, value)
     assert action["steps"] == [step]

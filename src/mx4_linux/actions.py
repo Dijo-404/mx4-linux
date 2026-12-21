@@ -24,7 +24,7 @@ import tempfile
 import threading
 import time
 
-from .action_utilities import DATE_FORMATS, CLIPBOARD_OPERATIONS, clipboard_operation, date_text
+from .action_utilities import DATE_FORMATS, CLIPBOARD_OPERATIONS, clipboard_operation, clipboard_process, date_text
 from .applications import launch_application, valid_desktop_id
 from .pointer import pointer_operation, validate_pointer
 
@@ -38,6 +38,8 @@ MAX_DELAY_MS = 30_000
 MAX_TOTAL_DELAY_MS = 60_000
 MAX_RUN_SECONDS = 120
 BUTTON_IDS = frozenset({82, 83, 86, 195, 196, 416})
+BUTTON_NAMES = {82: "Middle button", 83: "Back button", 86: "Forward button",
+                195: "Gesture button", 196: "Wheel mode button", 416: "Haptic panel"}
 ACTION_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 THEME_ICON = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 SHOW_RING = object()  # UI-only choice; never persisted as an action ID.
@@ -362,14 +364,8 @@ def _validate_trigger(value):
 
 def _validate_assignments(config, actions, ring_button):
     if config.get("thumb_wheel") is not None:
-        thumb = config["thumb_wheel"]
-        _fields(thumb, ("action", "sensitivity"), location="thumb_wheel")
-        action = thumb["action"]
-        if not isinstance(action, str) or action not in actions or "adjustment" not in actions[action]:
-            _fail("thumb_wheel needs an existing action with increase and decrease branches.")
-        sensitivity = thumb["sensitivity"]
-        if type(sensitivity) not in (int, float) or not math.isfinite(sensitivity) or not 0.25 <= sensitivity <= 4:
-            _fail("thumb_wheel software sensitivity must be finite from 0.25 to 4.")
+        # The listener never reports thumb rotation to the controller, so an assignment would silently do nothing.
+        _fail("thumb_wheel assignments are not supported yet; set thumb_wheel to null or remove it.")
     ring = config["ring"]
     if not isinstance(ring, list) or len(ring) != 8 or any(not isinstance(value, str) or value not in actions for value in ring):
         _fail("ring must contain exactly eight existing action IDs.")
@@ -649,7 +645,8 @@ def restore_focus(window_id):
 
 
 class DesktopActions:
-    def __init__(self, config=None, dry_run=False, *, local_handler=None, local_preflight=None, toggle_state=None):
+    def __init__(self, config=None, dry_run=False, *, local_handler=None, local_preflight=None, toggle_state=None,
+                 keyboard_owner=None):
         self.config = deepcopy(config) if config is not None else DesktopConfigStore().read()
         validate_config(self.config)
         self.dry_run = bool(dry_run)
@@ -658,6 +655,8 @@ class DesktopActions:
         self.toggle_state = toggle_state if toggle_state is not None else ToggleState()
         self._toggle_lock = getattr(self.toggle_state, "lock", threading.RLock())
         self._keyboard = None
+        # A long-lived owner keeps one uinput keyboard: a new device per press can lose its first key.
+        self._keyboard_owner = keyboard_owner or self
         self._lock = threading.RLock()
 
     def close(self):
@@ -748,11 +747,12 @@ class DesktopActions:
             self._check(cancelled, deadline)
             return
         from evdev import UInput, ecodes
-        if self._keyboard is None:
+        owner = self._keyboard_owner
+        if owner._keyboard is None:
             try:
                 capabilities = sorted({code for name, code in vars(ecodes).items()
                                        if name.startswith("KEY_") and isinstance(code, int) and 0 < code < ecodes.KEY_MAX})
-                self._keyboard = UInput({ecodes.EV_KEY: capabilities}, name="MX4 Linux Smart Actions Keyboard")
+                owner._keyboard = UInput({ecodes.EV_KEY: capabilities}, name="MX4 Linux Smart Actions Keyboard")
             except OSError as exc:
                 raise RuntimeError("Keyboard shortcuts need wtype on a supported Wayland desktop or access to /dev/uinput. "
                                    "Run scripts/setup-wtype.sh (or install wtype), or install the bundled input-access rule and refresh the app.") from exc
@@ -763,19 +763,19 @@ class DesktopActions:
             for code in codes:
                 self._check(cancelled, deadline)
                 pressed.append(code)
-                self._keyboard.write(ecodes.EV_KEY, code, 1)
-                self._keyboard.syn()
+                owner._keyboard.write(ecodes.EV_KEY, code, 1)
+                owner._keyboard.syn()
             self._delay(0.025, cancelled, deadline)
         finally:
             failures = []
             for code in reversed(pressed):
                 try:
-                    self._keyboard.write(ecodes.EV_KEY, code, 0)
-                    self._keyboard.syn()
+                    owner._keyboard.write(ecodes.EV_KEY, code, 0)
+                    owner._keyboard.syn()
                 except OSError as exc:
                     failures.append(exc)
             if failures:
-                self.close()  # Removing the virtual device clears any stuck keys.
+                owner.close()  # Removing the virtual device clears any stuck keys.
                 raise RuntimeError("The virtual keyboard disconnected while releasing keys.") from failures[0]
 
     def _step(self, step, cancelled, deadline):
@@ -801,10 +801,13 @@ class DesktopActions:
         elif kind == "text":
             self._text(step["text"], cancelled, deadline)
         elif kind == "date":
+            text = date_text(step["format"])
             try:
-                self._text(date_text(step["format"]), cancelled, deadline)
-            except (RuntimeError, OSError):
-                raise RuntimeError("Date text could not be inserted; input may be partial.") from None
+                self._text(text, cancelled, deadline)
+            except (RuntimeError, OSError) as exc:
+                # Keep the cause for diagnosis, but never echo the generated text from helper output.
+                reason = str(exc).replace(text, "<date>")
+                raise RuntimeError(f"Date text could not be inserted; input may be partial: {reason}") from exc
         elif kind == "clipboard":
             clipboard_operation(step["operation"], lambda: self._check(cancelled, deadline))
         elif kind == "pointer":
@@ -833,6 +836,8 @@ class DesktopActions:
                      timeout=min(5, max(0.1, deadline - time.monotonic())))
             self._check(cancelled, deadline)
         else:
-            _run(["wl-copy", "--type", "text/plain;charset=utf-8"], timeout=3, input=value)
+            # wl-copy's forked owner keeps inherited pipes open; clipboard_process does not wait on them.
+            clipboard_process(["wl-copy", "--type", "text/plain;charset=utf-8"],
+                              lambda: self._check(cancelled, deadline), payload=value.encode())
             self._check(cancelled, deadline)
             self._shortcut(["CTRL", "V"], cancelled, deadline)

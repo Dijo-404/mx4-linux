@@ -97,7 +97,7 @@ This leaves saved actions/profiles and any explicitly installed desktop launcher
 
 ## Device access
 
-The application needs read/write access to the relevant `/dev/hidraw*` interfaces. If your installed Solaar rules already provide it, no additional rule is needed. Otherwise:
+The application needs read/write access to the relevant `/dev/hidraw*` interfaces after every boot. Install the project rule; `setup.sh` warns and `mx4-linux doctor` reports when it is missing. A distribution Solaar package also grants access, but it starts Solaar at login, which competes for the same buttons. Preview and install the rule:
 
 ```bash
 ./scripts/install-udev-rule.sh --dry-run
@@ -127,7 +127,16 @@ The installer loads `uinput`, installs `/etc/udev/rules.d/71-mx4-input.rules`, r
 ./scripts/install-desktop.sh
 ```
 
-This writes `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop`, defaulting to `~/.local/share/applications/`, and installs the application SVG under `$XDG_DATA_HOME/icons/hicolor/scalable/apps/`. It refreshes an existing icon cache when `gtk-update-icon-cache` is available. The launcher points directly to this checkout's `.venv/bin/mx4-linux`. Keep the checkout in place, or rerun the script after moving it. The script overwrites its named launcher and icon without backups. It does not add login autostart.
+This writes `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop`, defaulting to `~/.local/share/applications/`, and installs the application SVG under `$XDG_DATA_HOME/icons/hicolor/scalable/apps/`. It refreshes an existing icon cache when `gtk-update-icon-cache` is available. The launcher points directly to this checkout's `.venv/bin/mx4-linux`. Keep the checkout in place, or rerun the script after moving it. The script overwrites its named launcher and icon without backups.
+
+Login autostart is opt-in:
+
+```bash
+./scripts/install-desktop.sh --autostart
+./scripts/install-desktop.sh --remove-autostart
+```
+
+`--autostart` also writes the systemd user unit `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service`, which runs `mx4-linux gui --background` with the graphical session, restarts it after a failure, and enables it with `systemctl --user enable --now`. MX4 Linux then resumes integration you enabled before the reboot. It needs a session that starts `graphical-session.target` and imports `WAYLAND_DISPLAY`, such as `niri-session` or `niri.service`; with plain `niri`, use `spawn-at-startup` instead. The project path must not contain quotes or backslashes. If MX4 Linux is already running when you enable autostart, the service takes over from the next login; quit the running instance to hand over sooner. Stopping the service does not close applications that Smart Actions opened.
 
 ## Updating
 
@@ -138,20 +147,16 @@ git pull --ff-only
 ./scripts/setup.sh
 ```
 
-On a rolling distribution, recreate `.venv` after a Python version upgrade so it uses the current interpreter and GObject bindings:
-
-```bash
-rm -rf -- .venv
-./scripts/setup.sh
-```
+After a Python minor-version upgrade, `./scripts/setup.sh` detects the stale `.venv` and recreates it with the current interpreter and GObject bindings.
 
 Profiles and desktop configuration are stored separately and survive environment recreation. If you change rule files, rerun the corresponding access installer to replace the installed copy.
 
 ## Uninstalling
 
-Choose **Quit MX4 Linux** from the application menu first so an active listener can restore the mouse's previous reporting state. From the project directory, remove generated environments and the optional launcher:
+Choose **Quit MX4 Linux** from the application menu first so an active listener can restore the mouse's previous reporting state. From the project directory, remove the optional autostart unit, generated environments and the launcher:
 
 ```bash
+./scripts/install-desktop.sh --remove-autostart
 rm -rf -- .venv .tools
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
@@ -179,9 +184,10 @@ These removal steps do not undo hardware settings already written to the mouse o
 - **Missing GTK / Adwaita imports:** install the system packages and recreate `.venv` with that system Python. A pip-only PyGObject installation is not the documented setup path.
 - **Missing interface font:** install the `fontconfig` package and run `scripts/setup-font.sh`; use `--check` to verify the family without changing files. For a global npm install, rerun `mx4-linux setup`.
 - **Mouse absent:** wake it, inspect `doctor --json`, verify access, and refresh. A receiver's presence alone does not establish an online MX Master 4.
-- **Intermittent discovery or writes:** close other mouse configuration tools, including Solaar's UI, to avoid competing settings. Device operations can wait up to 90 seconds before reporting a timeout.
+- **Intermittent discovery or writes:** quit other mouse configuration tools fully. Solaar keeps running from its tray icon and starts at login from `/etc/xdg/autostart/solaar.desktop`; `doctor` warns while it runs. Device operations can wait up to 90 seconds before reporting a timeout.
 - **Helper build failure:** install system wtype, or install the missing build tools printed by `setup-wtype.sh` and rerun it.
 - **npm says setup is required or Python cannot start:** run `mx4-linux setup` again with the current system Python. An npm installation alone does not create the native runtime.
-- **Settings reset after reconnect:** apply a saved profile manually. There is no automatic hardware-profile reapplication.
+- **Nothing works after a reboot:** run `doctor`. Install the access rule it reports missing, and install login autostart with `./scripts/install-desktop.sh --autostart`.
+- **Settings reset after reconnect:** hardware profiles apply manually. While integration is enabled, remembered settings are replayed when the same mouse reconnects.
 
 See [recorded validation](validation.md) for tested behavior and remaining physical checks.

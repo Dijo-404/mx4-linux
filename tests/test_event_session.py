@@ -76,7 +76,7 @@ class Process:
         self.reader_waiting = threading.Event()
         self.cleanup_release = threading.Event()
         self.cleanup_release.set()
-        self.terminated = 0
+        self.terminated = self.killed = 0
         self.wait_timeouts = []
         self.force_timeouts = False
 
@@ -96,6 +96,9 @@ class Process:
 
     def terminate(self):
         self.terminated += 1
+
+    def kill(self):
+        self.killed += 1
 
     def exit(self, code=0):
         if not self.exited.is_set():
@@ -260,7 +263,7 @@ def test_stop_captures_old_process_without_stopping_replacement(processes):
     assert session.running and not session.stopping
 
 
-def test_stop_timeout_uses_sigterm_then_reports_without_sigkill(processes):
+def test_stop_timeout_uses_sigterm_then_reports_and_kills_hung_worker(processes):
     events = []
     session = EventSession(events.append)
     session.start("fake", default_config())
@@ -268,8 +271,9 @@ def test_stop_timeout_uses_sigterm_then_reports_without_sigkill(processes):
     process.force_timeouts = True
     session.stop()
     wait_for(lambda: any("30 seconds" in e.get("message", "") for e in events))
+    wait_for(lambda: process.killed == 1)
     assert process.terminated == 1
-    assert process.wait_timeouts[:2] == [20, 10]
+    wait_for(lambda: process.wait_timeouts[:3] == [20, 10, 5])
     assert session.running and session.stopping
     assert not any(e["type"] == "stopped" for e in events)
 

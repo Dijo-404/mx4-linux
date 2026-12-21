@@ -294,10 +294,10 @@ def test_right_click_outside_cancels_captured_primary_press(preview):
 
 def test_native_faces_have_the_same_diameter_as_pointer_hit_geometry(preview):
     for button in preview.window.buttons:
-        assert button.get_allocated_width() == BUTTON_RADIUS * 2
-        assert button.get_allocated_height() == BUTTON_RADIUS * 2
-    assert preview.window.close_button.get_allocated_width() == ring.CENTER_RADIUS * 2
-    assert preview.window.close_button.get_allocated_height() == ring.CENTER_RADIUS * 2
+        assert button.get_width() == BUTTON_RADIUS * 2
+        assert button.get_height() == BUTTON_RADIUS * 2
+    assert preview.window.close_button.get_width() == ring.CENTER_RADIUS * 2
+    assert preview.window.close_button.get_height() == ring.CENTER_RADIUS * 2
 
 
 def test_open_group_fans_children_on_an_outer_arc_and_leaves_them_unlabeled(preview):
@@ -581,7 +581,7 @@ def test_scaled_faces_hit_geometry_and_motion_share_logical_space(preview, scale
     settle(window)
     window.allocate(round(ring.WIDTH * scale / 100), round(ring.HEIGHT * scale / 100), -1, None)
     for button in window.buttons:
-        assert button.get_allocated_width() == round(BUTTON_RADIUS * 2 * scale / 100)
+        assert button.get_width() == round(BUTTON_RADIUS * 2 * scale / 100)
     x, y = window.geometry.point(ring.CENTER_X, ring.CENTER_Y - ORBIT_RADIUS)
     window.pointer_motion(None, x, y)
     assert window.state.selected == 0
@@ -663,10 +663,10 @@ def test_scaled_group_heading_and_faces_fit_allocation(preview, scale):
     width, height = window.geometry.size(ring.WIDTH), window.geometry.size(ring.HEIGHT)
     window.allocate(width, height, -1, None)
     for child in [window.callout, window.close_button] + window.child_buttons:
-        allocation = child.get_allocation()
-        assert allocation.x >= 0 and allocation.y >= 0
-        assert allocation.x + allocation.width <= width
-        assert allocation.y + allocation.height <= height
+        ok, bounds = child.compute_bounds(child.get_parent())
+        assert ok and bounds.get_x() >= 0 and bounds.get_y() >= 0
+        assert bounds.get_x() + bounds.get_width() <= width
+        assert bounds.get_y() + bounds.get_height() <= height
 
 def test_emerging_child_face_cannot_scroll_an_underlying_root(preview):
     window = preview.window

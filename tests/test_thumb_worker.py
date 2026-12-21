@@ -138,3 +138,22 @@ def test_thumb_and_buttons_restore_failure_keeps_combined_pending_journal():
     record = Ownership('unit:a1b2c3d4').read()
     assert record['controls'] and record['thumb']
     assert events[-1]['restored'] is False
+
+
+def test_thumb_firmware_reset_is_reapplied_by_heartbeat_not_blocked():
+    from unittest.mock import patch
+    dev, api, commands, events = thumb_session()
+    count = 0
+    def read(*_):
+        nonlocal count
+        count += 1
+        if count == 1:
+            dev.thumb = b'\x00\x81'  # Reconnected firmware returned the wheel to native.
+        elif count == 3:
+            assert dev.thumb[0] & 1
+            commands.put({'op': 'stop'})
+    api.base.read.side_effect = read
+    with patch.object(worker, '_HEARTBEAT_SECONDS', -1):
+        assert run(dev, api, commands, events, thumb_wheel=True)
+    assert not any(e['type'] == 'error' for e in events)
+    assert dev.thumb == b'\x00\x81'

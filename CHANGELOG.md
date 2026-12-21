@@ -13,6 +13,8 @@ User-visible changes are recorded here. This project follows semantic versioning
 - Finite ring transitions and selection feedback that honor the desktop's reduced-motion preference.
 - GitHub CI for Python 3.11/3.14, Node 22/24, package installation and native GTK smoke checks; validated release archives and checksums.
 - Development checks, contribution conventions and issue/PR templates.
+- Opt-in login autostart: `scripts/install-desktop.sh --autostart` installs and enables a systemd user unit running `mx4-linux gui --background`; `--remove-autostart` removes it.
+- `doctor` reports whether a persistent device access rule is installed, prints the installer's absolute path and warns while Solaar is running.
 - Home mouse model presentation: an entrance turn, a slow idle sway, pointer-follow lean and coasting after a released drag; all pause with the animation toggle and honor reduced motion.
 
 ### Improved
@@ -30,6 +32,7 @@ User-visible changes are recorded here. This project follows semantic versioning
 - Product-studio rendering of the 3D mouse: environment reflections, specular occlusion, the emissive status LED and a soft contact shadow that follows the real silhouette.
 - Home card restyled as a status surface with key hints; paired primary/secondary actions, uniform 36 px controls and aligned sidebar, footer and inspector controls.
 - No-device, access-denied and asleep states show the live model, a status line, numbered next steps, Check again / Setup guide and collapsible diagnostics; device-only header controls hide while no mouse is awake.
+- `setup.sh` recreates `.venv` after a Python minor upgrade and warns, with the installer's absolute path, when the device access rule is missing.
 - Bounded optional paired-node discovery removes repeated one-second waits; event bursts share a GTK dispatch while preserving movement and release order.
 
 ## [0.2.0] — unreleased baseline

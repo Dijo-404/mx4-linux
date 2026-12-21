@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip('gi')
 from mx4_linux.gtk_support import Adw, Gdk, Gio, GLib, Gtk
+from mx4_linux.cli import install_script
 from mx4_linux.gui import ControlWindow
 
 
@@ -132,7 +133,7 @@ def _texts(widget):
 
 
 @pytest.mark.parametrize('kind, heading, step', [('missing', 'Connect your\nMX Master 4', 'Pair it'),
-                                                 ('denied', 'Allow access to\nyour mouse', './scripts/install-udev-rule.sh'),
+                                                 ('denied', 'Allow access to\nyour mouse', install_script('install-udev-rule.sh')),
                                                  ('offline', 'Wake your\nmouse', 'Charge it')])
 def test_disconnected_states_explain_next_steps_and_hide_device_context(window, kind, heading, step):
     shell = window.shell
@@ -262,6 +263,29 @@ def test_restoration_or_ownership_warning_remains_visible_on_other_pages(window)
     window.navigate('point')
     window.select_target('pointer')
     assert window.integration_warning.get_revealed()
+
+
+def test_integration_toggle_lives_on_home_and_drives_desktop(window):
+    toggle = window.desktop_toggle
+    home = window.shell.stack.get_child_by_name('home')
+    assert toggle.is_ancestor(home)
+    assert not toggle.is_ancestor(window.shell.stack.get_child_by_name('actions'))
+    window.desktop.message = 'Enable mouse integration to use configured button assignments.'
+    window.update_desktop_status()
+    assert window.desktop_status.get_text() == window.desktop.message
+    assert toggle.get_label() == 'Enable' and not toggle.get_sensitive()  # Demo never takes over reporting.
+    window.desktop.start, window.desktop.disable = Mock(), Mock()
+    toggle.emit('clicked')
+    window.desktop.start.assert_called_once_with()
+    window.desktop.requested_enabled = True
+    window.update_desktop_status()
+    assert toggle.get_label() == 'Disable'
+    toggle.emit('clicked')
+    window.desktop.disable.assert_called_once_with()
+    window.desktop.requested_enabled = False
+    window.navigate('point')
+    window.integration_warning.emit('button-clicked')
+    assert window.route == 'home'
 
 
 def test_range_edits_are_drafts_until_explicit_apply(window):
@@ -828,3 +852,26 @@ def test_adapt_preference_does_not_stop_or_dismiss_pinned_ring(window):
     window.desktop.ring.dismiss.assert_not_called()
     assert window.desktop._ring_config is snapshot and window.desktop.target is target
     window.desktop.ring = None
+
+
+def test_settings_link_rows_and_guide_links_navigate(window):
+    def find(widget, predicate):
+        if predicate(widget):
+            return widget
+        child = widget.get_first_child()
+        while child:
+            result = find(child, predicate)
+            if result:
+                return result
+            child = child.get_next_sibling()
+    window.navigate('settings')
+    row = find(window.shell.device_body, lambda w: isinstance(w, Adw.ActionRow) and w.get_title() == 'Feature guide')
+    assert row.get_activatable()
+    row.activate()
+    assert window.route == 'guide'
+    guide = window.shell.stack.get_child_by_name('guide')
+    link = find(guide, lambda w: isinstance(w, Gtk.Button) and w.has_css_class('mx4-quick-link'))
+    assert find(link, lambda w: isinstance(w, Gtk.Label) and w.get_label() == 'Make each button yours')
+    link.emit('clicked')
+    assert window.route == 'buttons'
+    window.backend.scan.assert_not_called()
