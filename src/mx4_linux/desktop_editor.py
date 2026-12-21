@@ -204,6 +204,7 @@ class DesktopEditor(Adw.Window):
         self.store = store
         self.on_saved = on_saved
         self.config = deepcopy(store.read())
+        self.opened_config = deepcopy(self.config)
         self.drafts = {
             action_id: {"id": action_id, "label": action["label"],
                         "app_id": action.get("app_id", ""),
@@ -409,7 +410,10 @@ class DesktopEditor(Adw.Window):
         self.groups_expander.set_child(groups)
         page.append(self.groups_expander)
 
-        behavior = Adw.PreferencesGroup(title="Default assignments", description="These are the default/root assignments. Edit application-specific buttons using the device page context selector.")
+        behavior = Adw.PreferencesGroup(title="Default assignments", description=(
+            "A General assignment profile is active, so the ring and buttons edited here take effect only after it is cleared."
+            if self.config.get("active_profiles", {}).get("*") else
+            "These are the default/root assignments. Edit application-specific buttons using the device page context selector."))
         ring_button = self.config["ring_button"]
         self.trigger_row = Adw.ActionRow(use_markup=False, title="Open Actions Ring",
                                         subtitle=BUTTON_NAMES.get(ring_button, "Manual only · use Open Actions Ring"))
@@ -584,7 +588,7 @@ class DesktopEditor(Adw.Window):
             return
         desktop = self.integration
         self.integration_status.set_subtitle(desktop.message)
-        active = desktop.session.running
+        active = desktop.integration_active()
         self.integration_toggle.set_label("Disable" if active else "Enable")
         self.integration_toggle.set_sensitive(
             not desktop.window.demo and not desktop.session.stopping
@@ -595,8 +599,8 @@ class DesktopEditor(Adw.Window):
                                                  else "Restore the mouse's previous button behavior")
 
     def _toggle_integration(self, *_):
-        if self.integration.session.running:
-            self.integration.stop()
+        if self.integration.integration_active():
+            self.integration.disable()
         else:
             self.integration.start()
         self.update_integration_status()
@@ -1172,13 +1176,24 @@ class DesktopEditor(Adw.Window):
         self.window_title.set_subtitle("Saving changes…")
         self.error.set_visible(False)
 
+        opened = self.opened_config
+        def merge(document):
+            # Apply only fields edited here onto the latest file: bound routines
+            # and the CLI may have changed other fields since the editor opened.
+            for key in set(candidate) | set(opened):
+                if key not in candidate:
+                    document.pop(key, None)
+                elif candidate[key] != opened.get(key):
+                    document[key] = deepcopy(candidate[key])
+
         def persist():
             try:
-                self.store.save(candidate)
+                self.store.update(merge)
             except Exception as exc:
                 error = str(exc) or type(exc).__name__
             else:
                 error = None
+                self.opened_config = candidate  # Later saves diff against what this one wrote.
             GLib.idle_add(self._save_finished, error)
 
         # File locks and fsync can wait indefinitely on a slow filesystem.

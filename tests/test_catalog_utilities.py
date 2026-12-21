@@ -347,10 +347,11 @@ def test_oversized_html_numeric_escape_has_static_runtime_failure():
 def test_generated_date_does_not_appear_in_helper_failure(monkeypatch):
     monkeypatch.setattr(actions, 'date_text', lambda _: '2099-12-31')
     monkeypatch.setattr(actions, '_native_wtype', lambda: None)
-    monkeypatch.setattr(actions, '_run', Mock(side_effect=RuntimeError('private helper output 2099-12-31')))
+    monkeypatch.setattr(actions, 'clipboard_process', Mock(side_effect=RuntimeError('private helper output 2099-12-31')))
     with pytest.raises(RuntimeError) as exc:
         actions.DesktopActions(document([{'type': 'date', 'format': 'iso-date'}])).execute('test')
     assert '2099' not in str(exc.value)
+    assert 'private helper output <date>' in str(exc.value)  # The cause stays diagnosable.
 
 
 def test_toggle_skipped_condition_and_removed_toggle_do_not_resume_old_cycle(monkeypatch):

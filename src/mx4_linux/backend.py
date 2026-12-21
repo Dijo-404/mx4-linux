@@ -42,7 +42,8 @@ class Backend:
         if expected_stable_id is not None:
             payload["expected_stable_id"] = expected_stable_id
         response = self.request(payload)
-        if remember and expected_stable_id and setting != "haptic-play" and not response.get("refresh_required"):
+        # The primary value is confirmed by readback; "values" holds only related reads that succeeded.
+        if remember and expected_stable_id and setting != "haptic-play":
             from .profiles import RememberedSettingsStore
             confirmed = {setting: response["value"], **response.get("values", {})}
             RememberedSettingsStore().update_confirmed(expected_stable_id, confirmed, key=key)

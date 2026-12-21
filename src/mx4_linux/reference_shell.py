@@ -6,6 +6,7 @@ This module only builds and routes widgets; no animation performs device I/O.
 from pathlib import Path
 
 from .actions import SHOW_RING, resolve_config
+from .cli import install_script
 from .gtk_support import Adw, Gdk, Gtk
 from .mouse_view import ASSETS, BUTTONS, ModelPicture, MouseView
 from gi.repository import Pango
@@ -428,7 +429,7 @@ class ReferenceShell:
             'denied': ('Allow access to\nyour mouse', '[ access needed ]',
                        'The mouse is connected, but this account cannot open its device node yet.',
                        'Device access denied', '○ no access',
-                       [('Install access', './scripts/install-udev-rule.sh'),
+                       [('Install access', install_script('install-udev-rule.sh')),
                         ('Reconnect', 'Replug the receiver or toggle Bluetooth so the rule applies.'),
                         ('Check again', 'Settings are read only; nothing is written.')]),
             'offline': ('Wake your\nmouse', '[ asleep ]',
@@ -603,9 +604,11 @@ class ReferenceShell:
             self.update_battery()
         self.device_selector.set_sensitive(len(self.window.devices) > 1 and not self.window.busy and not self.window.pending_hardware)
         running = self.window.desktop.session.running
-        self.home_integration.set_text('● integration on' if running else '○ integration off')
+        waiting = not running and self.window.desktop.requested_enabled
+        self.home_integration.set_text('● integration on' if running else '◐ waiting for mouse' if waiting else '○ integration off')
         self.home_integration.update_property([Gtk.AccessibleProperty.LABEL],
-                                              ['Integration enabled' if running else 'Integration off'])
+                                              ['Integration enabled' if running else 'Integration waiting for the mouse' if waiting
+                                               else 'Integration off'])
         if running:
             self.home_integration.add_css_class('on')
         else:

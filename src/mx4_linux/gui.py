@@ -95,6 +95,8 @@ class ControlWindow(Adw.ApplicationWindow):
         keys.connect("key-pressed", self._key_pressed)
         self.add_controller(keys)
         self.reload()
+        if not demo:
+            self.desktop.restore_intent()
         self.battery_source = GLib.timeout_add_seconds(30, self.refresh_battery)
 
     def on_close(self, *_):
@@ -113,12 +115,16 @@ class ControlWindow(Adw.ApplicationWindow):
             self.request_quit()
         return True
 
-    def request_quit(self, *_):
+    def request_quit(self, *_, force=False):
         """Explicit Quit waits for reporting restoration before ending GTK."""
         if self.closed or self.quitting:
             return
         editor = self.desktop.editor
-        if editor is not None and editor.get_visible():
+        if not force and editor is not None and editor.get_visible():
+            if editor.saving:
+                # The editor refuses to close mid-save; retry Quit once it finishes.
+                GLib.timeout_add(100, lambda: (self.request_quit(), GLib.SOURCE_REMOVE)[1])
+                return
             editor.close()
             if editor.get_visible():
                 # Reuse the editor's existing unsaved-changes decision; a
@@ -182,9 +188,11 @@ class ControlWindow(Adw.ApplicationWindow):
         if self.closed:
             self.device_refresh_source = 0
             return GLib.SOURCE_REMOVE
-        if self.busy:
-            return GLib.SOURCE_CONTINUE
+        if self.busy or self.pending_hardware:
+            return GLib.SOURCE_CONTINUE  # job() would drop the rescan while a hardware wait is pending.
         self.device_refresh_source = 0
+        if not self.demo and self.desktop.reconnect_now():
+            return GLib.SOURCE_REMOVE  # The reconnect job scans and renders the devices itself.
         self.reload()
         return GLib.SOURCE_REMOVE
 
@@ -253,19 +261,28 @@ class ControlWindow(Adw.ApplicationWindow):
 
     def reload(self, notice=None):
         def loaded(result):
-            self.devices = result["devices"]
-            self.render(result)
-            online = {(d.get("stable_id"), d["id"]) for d in self.devices if d.get("online") and valid_identity(d.get("stable_id"))}
-            new_connection = bool(self.current and (self.current.get("stable_id"), self.current["id"]) in online - self._observed_online)
-            self._observed_online = online
-            if new_connection and not self.demo and not self.desktop.session.running and not self.desktop._reconnect_busy:
-                epoch = self.operation_epoch
-                GLib.idle_add(lambda: self.recover_current(replay=self.current and self.current.get("stable_id") != self.replay_suppressed_identity, automatic=True) if not self.closed and epoch == self.operation_epoch else GLib.SOURCE_REMOVE)
-            if notice:
-                self.status.set_text(notice)
+            # Consume a paused hardware job's resume even if rendering raises,
+            # so hardware_paused cannot stick and block every reconnect.
             resume, self._hardware_resume = self._hardware_resume, None
-            if resume:
-                resume(not result.get("diagnostics"))
+            try:
+                self.devices = result["devices"]
+                self.render(result)
+                online = {(d.get("stable_id"), d["id"]) for d in self.devices if d.get("online") and valid_identity(d.get("stable_id"))}
+                new_connection = bool(self.current and (self.current.get("stable_id"), self.current["id"]) in online - self._observed_online)
+                self._observed_online = online
+                if new_connection and not self.demo and not self.desktop.session.running and not self.desktop._reconnect_busy:
+                    epoch = self.operation_epoch
+                    GLib.idle_add(lambda: self.recover_current(replay=self.current and self.current.get("stable_id") != self.replay_suppressed_identity, automatic=True) if not self.closed and epoch == self.operation_epoch else GLib.SOURCE_REMOVE)
+                if notice:
+                    self.status.set_text(notice)
+            finally:
+                if resume:
+                    # Only the target unit's own readback matters; other
+                    # receivers' or devices' diagnostics must not block resume.
+                    target = next((d for d in result.get("devices", []) if d.get("online")
+                                   and d.get("stable_id") == self.desktop.target_identity), None)
+                    resume(target is not None and not any(d.get("path") in (None, target.get("path"))
+                                                          for d in result.get("diagnostics", [])))
         def failed(error):
             resume, self._hardware_resume = self._hardware_resume, None
             if resume:
@@ -375,11 +392,12 @@ class ControlWindow(Adw.ApplicationWindow):
             return
         if self.busy or self.pending_hardware or self.closed:
             return
-        self.desktop.stop()
+        # A running listener takes the new assignment through reconcile_config.
         def mutate(document):
             set_button_assignment(document, cid, action_id, app_id)
         def saved(_result):
-            self.local_config_finished("Local assignment saved. Enable mouse integration to use it.")
+            self.local_config_finished("Local assignment saved." if self.desktop.integration_active()
+                                       else "Local assignment saved. Enable mouse integration to use it.")
         def failed(error):
             self.local_config_finished(error)
             if self.current and self.current.get("online"):
@@ -457,7 +475,7 @@ class ControlWindow(Adw.ApplicationWindow):
         self.desktop_status = Adw.ActionRow(use_markup=False, title="Mouse integration", subtitle=self.desktop.message)
         self.desktop_status.set_subtitle_lines(5)
         self.desktop_toggle = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.desktop_toggle.connect("clicked", lambda *_: self.desktop.stop() if self.desktop.session.running else self.desktop.start())
+        self.desktop_toggle.connect("clicked", lambda *_: self.desktop.disable() if self.desktop.integration_active() else self.desktop.start())
         self.desktop_status.add_suffix(self.desktop_toggle)
         group.add(self.desktop_status)
         ring_row = Adw.ActionRow(use_markup=False, title="Actions Ring", subtitle="Press the haptic panel once, then click an action. Escape closes the ring.")
@@ -497,7 +515,7 @@ class ControlWindow(Adw.ApplicationWindow):
         if self.desktop_status:
             self.desktop_status.set_subtitle(self.desktop.message)
         if self.desktop_toggle:
-            active = self.desktop.session.running
+            active = self.desktop.integration_active()
             self.desktop_toggle.set_label("Disable" if active else "Enable")
             self.desktop_toggle.set_sensitive(not self.demo and not self.desktop.session.stopping
                                                 and (active or (not self.busy and not self.pending_hardware and bool(self.current and self.current.get("online")))))
@@ -726,7 +744,12 @@ class ControlWindow(Adw.ApplicationWindow):
         self.set_hardware_wait(None)
         self.hardware_cancelled.set()
         self.operation_epoch += 1
-        self.desktop.stop()
+        if self.desktop._reconnect_busy:
+            self.desktop.disable()  # Cancelling the reconnect ends the retry loop, also for the next login.
+        else:
+            # Cancelling a device operation must not revoke requested integration.
+            self.desktop.hardware_paused = False
+            self.desktop._schedule_reconnect()
         self.desktop._reconnect_busy = False
         self.status.set_text("Cancelling device operation after the current request…")
 
@@ -748,28 +771,38 @@ class ControlWindow(Adw.ApplicationWindow):
                 return
             if restored is not True:
                 self.desktop.hardware_paused = False
+                if wanted:
+                    self.desktop._schedule_reconnect()  # Reconnect recovers this unit before restarting.
                 self.status.set_text("Button restoration was not confirmed. Recover this mouse before changing its mappings or computer.")
                 return
             def resume_after_readback(confirmed):
                 if epoch != self.operation_epoch or generation != self.desktop._intent_generation:
                     return
                 self.desktop.hardware_paused = False
-                if (wanted and confirmed and not self.busy and not self.closed
-                        and self.desktop.requested_enabled and self.current and self.current.get("online")
+                if not wanted or self.closed or not self.desktop.requested_enabled:
+                    return
+                if (confirmed and not self.busy and self.current and self.current.get("online")
                         and self.current.get("stable_id") == identity):
                     self.desktop.start(automatic=True)
+                else:
+                    # Unverified readback: the reconnect path rescans, recovers and
+                    # revalidates this unit before it restarts the listener.
+                    self.desktop._schedule_reconnect()
             def completed(result):
                 # The completion may request a fresh scan after a whole profile.
                 # Keep the pause until that matching readback resolves.
                 self._hardware_resume = resume_after_readback
-                done(result)
-                if not self.busy and self._hardware_resume is resume_after_readback:
-                    self._hardware_resume = None
-                    resume_after_readback(True)
+                try:
+                    done(result)
+                finally:
+                    if not self.busy and self._hardware_resume is resume_after_readback:
+                        self._hardware_resume = None
+                        resume_after_readback(True)
             def failure(error):
                 self._hardware_resume = None
                 self.desktop.hardware_paused = False
-                self.desktop.stop()
+                if wanted:
+                    self.desktop._schedule_reconnect()  # Keep the intent; the listener was stopped only for the write.
                 (failed or self.status.set_text)(error)
             self.job(work, completed, message, failed=failure)
         self.desktop.wait_stopped(stopped, preserve_intent=True)
@@ -786,7 +819,12 @@ class ControlWindow(Adw.ApplicationWindow):
                 for name in ("battery", "battery_percent", "battery_observed_at"):
                     self.current[name] = result.get(name)
                 self.shell.update_battery()
+                # A Bolt link loss keeps the hidraw node, so a poll that answers
+                # again after failing is the only wake signal; rescan to replay.
+                if result.get("ok") and not self.demo and (identity, device_id) not in self._observed_online:
+                    self.reload()
         def failed(_message):
+            self._observed_online.discard((identity, device_id))
             loaded({})
         # The battery labels already display the result. Periodic reads must not
         # replace the last operation notice with a status that never completes.
@@ -816,16 +854,21 @@ class ControlWindow(Adw.ApplicationWindow):
                 raise RuntimeError("Recovery cancelled")
             result = self.backend.recover(device["id"], identity)
             if replay and not cancelled():
-                result["changes"] = replay_remembered(self.backend, device, store=self.remembered,
-                                                      demo=self.demo, cancelled=cancelled)
+                # A replay failure must not hide the recovery that already succeeded.
+                try:
+                    result["changes"] = replay_remembered(self.backend, device, store=self.remembered,
+                                                          demo=self.demo, cancelled=cancelled)
+                except Exception as exc:
+                    result["replay_error"] = str(exc)
             return result
         def loaded(result):
             if cancelled():
                 return
             self.desktop.restoration_confirmed = True
             self.desktop.reacquire_blocked = False
-            self.status.set_text("Previous button reporting restored." + (f" Remembered settings applied · {result['changes']} changes." if result.get('changes') else ""))
-            if result.get("changes"):
+            self.status.set_text("Previous button reporting restored." + (f" Remembered settings applied · {result['changes']} changes." if result.get('changes') else "")
+                                 + (f" Remembered settings were not fully applied: {result['replay_error']}" if result.get("replay_error") else ""))
+            if result.get("changes") or result.get("replay_error"):
                 self.reload()
         self.job(work, loaded, "Recovering this mouse's previous button reporting…")
         return GLib.SOURCE_REMOVE
@@ -998,7 +1041,29 @@ def _control_window(application, *, demo=False):
     return window if window is not None else ControlWindow(application, demo=demo)
 
 
-def run(demo=False, show_ring=False, preview_ring=False):
+def _quit_after_ring(window):
+    """Exit a process that `mx4-linux ring` started once its ring and action finish."""
+    desktop = window.desktop
+    if window.closed or window.quitting or window.get_visible() or desktop.integration_active():
+        return GLib.SOURCE_REMOVE  # Already quitting, or now the shown or integration instance.
+    if (window.busy or desktop.opening or desktop.action_busy or getattr(desktop, "_selection_pending", None)
+            or (desktop.ring and desktop.ring.state.visible)):
+        return GLib.SOURCE_CONTINUE
+    window.request_quit()
+    return GLib.SOURCE_REMOVE
+
+
+def _unix_signal_add(signum, handler):
+    try:
+        import gi
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        return GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signum, handler)
+    except (ImportError, ValueError, AttributeError):
+        return GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, handler)
+
+
+def run(demo=False, show_ring=False, preview_ring=False, background=False):
     app = Adw.Application(application_id="io.github.mx4linux.Control" + (".Demo" if demo else ""),
                           flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
     def startup(_application):
@@ -1010,18 +1075,35 @@ def run(demo=False, show_ring=False, preview_ring=False):
         app.add_action(quit_action)
         app.set_accels_for_action("app.quit", ["<Primary>q"])
     app.connect("startup", startup)
+    def terminate():
+        # systemd stop and logout: restore reporting flags like Quit, keeping the saved intent.
+        window = next((w for w in app.get_windows() if isinstance(w, ControlWindow) and not w.closed), None)
+        if window is not None:
+            window.request_quit(force=True)
+        else:
+            app.quit()
+        return GLib.SOURCE_CONTINUE
+    import signal
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        _unix_signal_add(signum, terminate)
     app.add_main_option("ring", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Open Actions Ring", None)
     app.add_main_option("preview-ring", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Preview without executing actions", None)
+    app.add_main_option("background", 0, GLib.OptionFlags.NONE, GLib.OptionArg.NONE, "Start without showing the window", None)
     def activate(application):
         window = _control_window(application, demo=demo)
         window.present()
     def command_line(application, command):
+        created = not any(isinstance(w, ControlWindow) and not w.closed for w in application.get_windows())
         window = _control_window(application, demo=demo)
         if window.quitting:
             return 0
         options = command.get_options_dict()
         if options.contains("ring"):
             window.desktop.open_ring(preview=options.contains("preview-ring"))
+            if created and not options.contains("background"):
+                GLib.timeout_add(500, lambda: _quit_after_ring(window))
+        elif options.contains("background"):
+            pass  # The registered hidden window keeps GTK and the saved integration running; a repeat stays hidden.
         else:
             if not window.busy and not (window.desktop.requested_enabled or window.desktop.session.running):
                 window.reload()
@@ -1039,4 +1121,6 @@ def run(demo=False, show_ring=False, preview_ring=False):
         argv.append("--ring")
     if preview_ring:
         argv.append("--preview-ring")
+    if background:
+        argv.append("--background")
     return app.run(argv)

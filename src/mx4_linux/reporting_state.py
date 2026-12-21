@@ -35,7 +35,11 @@ def stable_identity(dev):
         if not isinstance(value, str):
             return None
         value = value.strip().lower()
-        result = ('unit:' if unit and str(unit).strip().lower() == value else 'serial:') + value
+        # Solaar falls back to the pairing serial when get_ids fails transiently;
+        # require_identity only ever confirms unit IDs, so report unavailable instead.
+        if not unit or str(unit).strip().lower() != value:
+            return None
+        result = 'unit:' + value
         return result if valid_identity(result) else None
     except Exception:
         return None

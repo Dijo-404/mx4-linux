@@ -8,6 +8,29 @@ from .backend import Backend, BackendError
 from .profiles import ProfileStore, apply_profile
 from . import __version__
 
+SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
+DOCS_URL = "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access"
+# Solaar's distro package ships the second rule; either grants hidraw access at every boot.
+UDEV_RULES = tuple(Path(directory, name) for directory in ("/etc/udev/rules.d", "/usr/lib/udev/rules.d")
+                   for name in ("70-mx4-linux.rules", "42-logitech-unify-permissions.rules"))
+
+
+def install_script(name):
+    """Absolute path of a bundled installer, or the docs when not running from a checkout or npm package."""
+    path = SCRIPTS_DIR / name
+    return str(path) if path.is_file() else DOCS_URL
+
+
+def solaar_running(proc=Path("/proc")):
+    for path in proc.glob("[0-9]*/cmdline"):
+        try:
+            args = path.read_bytes().split(b"\0")[:2]  # covers /usr/bin/solaar and python3 /usr/bin/solaar
+        except OSError:
+            continue
+        if any(Path(os.fsdecode(arg)).name == "solaar" for arg in args):
+            return True
+    return False
+
 
 def doctor():
     nodes = []
@@ -23,7 +46,9 @@ def doctor():
                       "accessible": os.access(node, os.R_OK | os.W_OK)})
     return {"session": os.environ.get("XDG_SESSION_TYPE", "unknown"),
             "desktop": os.environ.get("XDG_CURRENT_DESKTOP", "unknown"), "logitech_nodes": nodes,
-            "permission_help": "Run ./scripts/install-udev-rule.sh, then refresh the app."}
+            "udev_rule": next((str(rule) for rule in UDEV_RULES if rule.exists()), None),
+            "solaar_running": solaar_running(),
+            "permission_help": f"Run {install_script('install-udev-rule.sh')}, then refresh the app."}
 
 
 def select_device(scan, device_id=None):
@@ -41,6 +66,8 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command")
     gui = commands.add_parser("gui", help="Open the native GTK 4 control panel (default)")
     gui.add_argument("--demo", action="store_true", help="Preview without accessing hardware")
+    gui.add_argument("--background", action="store_true",
+                     help="Start hidden and resume integration saved by Enable (for login autostart)")
     ring = commands.add_parser("ring", help="Open Actions Ring for the focused application (also usable in a desktop key binding)")
     ring.add_argument("--preview", action="store_true", help="Select actions without executing them")
     actions = commands.add_parser("actions", help="Configure, inspect and run Smart Actions")
@@ -71,7 +98,7 @@ def main(argv=None):
         if args.command in (None, "gui", "ring"):
             from .gui import run
             return run(demo=getattr(args, "demo", False), show_ring=args.command == "ring",
-                       preview_ring=getattr(args, "preview", False))
+                       preview_ring=getattr(args, "preview", False), background=getattr(args, "background", False))
         if args.command == "doctor":
             result = doctor()
         elif args.command == "devices":
@@ -136,8 +163,12 @@ def main(argv=None):
                 print(f"{node['path']} · {node['name']} · {'accessible' if node['accessible'] else 'permission denied'}")
             if not result["logitech_nodes"]:
                 print("No Logitech hidraw devices found.")
-            if any(not n["accessible"] for n in result["logitech_nodes"]):
+            print(f"Persistent access rule: {result['udev_rule'] or 'not installed; manual access is lost after reboot or replug'}")
+            if not result["udev_rule"] or any(not n["accessible"] for n in result["logitech_nodes"]):
                 print(result["permission_help"])
+            if result["solaar_running"]:
+                print("Warning: Solaar is running and may change button reporting. Quit it fully, "
+                      "including its tray icon, and disable its login autostart.")
         else:
             for device in result["devices"]:
                 print(f"{device['name']} [{device['id']}] · {'online' if device['online'] else 'offline'}")

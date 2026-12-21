@@ -233,6 +233,13 @@ class EventSession:
                     self._emit(process, session_id, {"type": "error", "message":
                         "The mouse listener is still restoring device reporting after 30 seconds. "
                         "Reconnect the mouse or receiver if its buttons remain unavailable."})
+                    # A wedged HID call ignores SIGTERM. Its journal survives a kill,
+                    # so the next reconnect recovers the mouse before starting again.
+                    try:
+                        process.kill()
+                        process.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
                 except (OSError, ProcessLookupError):
                     pass  # It exited between timeout and terminate.
 

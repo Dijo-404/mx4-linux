@@ -47,6 +47,11 @@ def editor(request):
         def save(self, value):
             self.saved = deepcopy(validate_config(value))
 
+        def update(self, mutate):
+            document = self.read() if self.saved is None else deepcopy(self.saved)
+            mutate(document)
+            self.save(document)
+
     store = Store()
     window = DesktopEditor(None, store, lambda: None)
     yield window
@@ -287,6 +292,18 @@ def test_failed_background_save_keeps_draft_and_allows_retry(editor, monkeypatch
     assert notifications == [True]
 
 
+def test_save_merges_edits_onto_concurrent_config_changes(editor, monkeypatch):
+    select(editor, "copy")
+    editor.name_entry.set_text("Copy selection")
+    # A bound routine or the CLI changed another field after the editor opened.
+    latest = {**default_config(), "adapt_to_app": False}
+    monkeypatch.setattr(editor.store, "read", lambda: deepcopy(latest))
+    editor._save()
+    iterate_until(lambda: not editor.saving)
+    assert editor.store.saved["adapt_to_app"] is False
+    assert editor.store.saved["actions"]["copy"]["label"] == "Copy selection"
+
+
 def test_keyboard_save_validates_the_current_draft_before_writing(editor):
     select(editor, "copy")
     editor.name_entry.set_text("")
@@ -522,21 +539,26 @@ def test_application_picker_is_cancelled_when_json_replaces_the_step_draft(edito
     assert editor.drafts == before and not editor.dirty
 
 
-@pytest.mark.parametrize("running,busy,online,enabled", [(False, False, True, True),
-                                                         (True, True, False, True),
-                                                         (False, True, True, False),
-                                                         (False, False, False, False)])
-def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled):
+@pytest.mark.parametrize("running,busy,online,enabled,requested", [(False, False, True, True, False),
+                                                                   (True, True, False, True, False),
+                                                                   (False, True, True, False, False),
+                                                                   (False, False, False, False, False),
+                                                                   (False, True, False, True, True)])
+def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled,
+                                                                                 requested):
     from types import SimpleNamespace
+    from mx4_linux.desktop import DesktopController
     editor.integration = SimpleNamespace(
         message="Disconnected; wake the mouse and retry", error="Read failed", starting=False,
-        session=SimpleNamespace(running=running, stopping=False),
+        requested_enabled=requested, session=SimpleNamespace(running=running, stopping=False),
         window=SimpleNamespace(demo=False, busy=busy, pending_hardware=False, current={"online": online}))
+    editor.integration.integration_active = lambda: DesktopController.integration_active(editor.integration)
     editor.integration_status = Adw.ActionRow()
     editor.integration_toggle = Gtk.Button()
     editor.update_integration_status()
     assert editor.integration_toggle.get_sensitive() is enabled
-    assert editor.integration_toggle.get_label() == ("Disable" if running else "Enable")
+    # A pending reconnect is still enabled: Disable must stay visible to cancel it.
+    assert editor.integration_toggle.get_label() == ("Disable" if running or requested else "Enable")
 
 
 def test_new_routine_can_be_assigned_to_a_button_before_first_save(editor):

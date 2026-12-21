@@ -1,3 +1,4 @@
+import json
 import subprocess
 from types import SimpleNamespace
 
@@ -19,6 +20,16 @@ def test_worker_malformed_response_surfaces_stderr(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr="missing Solaar"))
     with pytest.raises(BackendError, match="missing Solaar"):
         Backend().scan()
+
+
+def test_confirmed_write_is_remembered_even_when_a_related_read_failed(monkeypatch, tmp_path):
+    from mx4_linux.profiles import RememberedSettingsStore
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setattr(Backend, "request", lambda _self, _payload: {"ok": True, "value": 25, "refresh_required": True})
+    seen = []
+    monkeypatch.setattr(RememberedSettingsStore, "update_confirmed", lambda _self, *args, **kw: seen.append((args, kw)))
+    Backend().write("id", "smart-shift", 25, expected_stable_id="unit:a1b2c3d4")
+    assert seen == [(("unit:a1b2c3d4", {"smart-shift": 25}), {"key": None})]
 
 
 def test_device_selection_requires_exact_unambiguous_target():
@@ -62,3 +73,43 @@ def test_actions_cli_rejects_bad_import_without_overwriting_config(monkeypatch, 
     assert main(["actions", "import", str(bad)]) == 1
     assert "Invalid desktop configuration" in capsys.readouterr().err
     assert store.path.read_bytes() == before
+
+
+def test_gui_background_flag_reaches_application(monkeypatch):
+    calls = []
+    monkeypatch.setattr("mx4_linux.gui.run", lambda **kwargs: calls.append(kwargs) or 0)
+    assert main(["gui", "--background"]) == 0
+    assert main(["gui"]) == 0
+    assert [call["background"] for call in calls] == [True, False]
+
+
+def test_doctor_reports_missing_persistent_rule_and_running_solaar(monkeypatch, tmp_path, capsys):
+    from mx4_linux import cli
+    proc = tmp_path / "proc"
+    for pid, cmdline in [("10", b"python3\0-m\0mx4_linux.event_worker\0"), ("11", b"python3\0/usr/bin/solaar\0--window=hide\0")]:
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "cmdline").write_bytes(cmdline)
+    assert cli.solaar_running(proc)
+    (proc / "11" / "cmdline").unlink()
+    assert not cli.solaar_running(proc)
+    monkeypatch.setattr(cli, "UDEV_RULES", (tmp_path / "absent.rules",))
+    monkeypatch.setattr(cli, "solaar_running", lambda: True)
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    script = cli.SCRIPTS_DIR / "install-udev-rule.sh"
+    assert "Persistent access rule: not installed" in out
+    assert f"Run {script}, then refresh the app." in out and script.is_absolute() and script.is_file()
+    assert "Solaar is running" in out
+
+
+def test_doctor_reports_installed_rule_and_docs_fallback(monkeypatch, tmp_path, capsys):
+    from mx4_linux import cli
+    rule = tmp_path / "70-mx4-linux.rules"
+    rule.write_text("")
+    monkeypatch.setattr(cli, "UDEV_RULES", (tmp_path / "absent.rules", rule))
+    monkeypatch.setattr(cli, "SCRIPTS_DIR", tmp_path / "no-scripts")
+    monkeypatch.setattr(cli, "solaar_running", lambda: False)
+    assert main(["doctor", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["udev_rule"] == str(rule) and result["solaar_running"] is False
+    assert cli.DOCS_URL in result["permission_help"]

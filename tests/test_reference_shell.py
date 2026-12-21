@@ -8,6 +8,7 @@ import pytest
 
 pytest.importorskip('gi')
 from mx4_linux.gtk_support import Adw, Gdk, Gio, GLib, Gtk
+from mx4_linux.cli import install_script
 from mx4_linux.gui import ControlWindow
 
 
@@ -132,7 +133,7 @@ def _texts(widget):
 
 
 @pytest.mark.parametrize('kind, heading, step', [('missing', 'Connect your\nMX Master 4', 'Pair it'),
-                                                 ('denied', 'Allow access to\nyour mouse', './scripts/install-udev-rule.sh'),
+                                                 ('denied', 'Allow access to\nyour mouse', install_script('install-udev-rule.sh')),
                                                  ('offline', 'Wake your\nmouse', 'Charge it')])
 def test_disconnected_states_explain_next_steps_and_hide_device_context(window, kind, heading, step):
     shell = window.shell

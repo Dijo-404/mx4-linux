@@ -440,6 +440,22 @@ def test_keyboard_is_lazy_persistent_and_releases_keys(monkeypatch):
     assert executor._keyboard is None
 
 
+def test_per_run_executors_share_the_owner_keyboard(monkeypatch):
+    import evdev
+    keyboards = []
+    monkeypatch.setattr(evdev, "UInput", lambda *a, **kw: keyboards.append(FakeKeyboard(*a, **kw)) or keyboards[-1])
+    monkeypatch.setattr(actions.time, "sleep", lambda *_args: None)
+    config = routine([{"type": "shortcut", "keys": ["CTRL", "C"]}])
+    owner = DesktopActions(config)
+    for _ in range(2):
+        runner = DesktopActions(config, keyboard_owner=owner)
+        assert runner.execute("test")["ok"]
+        runner.close()  # A per-run executor must not remove the shared device.
+    assert len(keyboards) == 1 and not keyboards[0].closed
+    owner.close()
+    assert keyboards[0].closed
+
+
 def test_injection_failure_releases_already_pressed_modifiers(monkeypatch):
     import evdev
     class FailingKeyboard(FakeKeyboard):
@@ -484,20 +500,21 @@ def test_keyboard_permission_error_explains_setup(monkeypatch):
 
 def test_text_uses_clipboard_then_paste_in_order(monkeypatch):
     calls = []
-    monkeypatch.setattr(actions, "_run", lambda argv, **kwargs: calls.append((argv, kwargs)))
+    # clipboard_process does not wait for wl-copy's forked owner to close inherited pipes.
+    monkeypatch.setattr(actions, "clipboard_process", lambda argv, check, **kwargs: (check(), calls.append((argv, kwargs))))
     executor = DesktopActions(routine([{"type": "text", "text": "Unicode ✓\n"}]))
     monkeypatch.setattr(executor, "_shortcut", lambda keys, *_args: calls.append(keys))
     assert executor.execute("test")["ok"]
-    assert calls == [(["wl-copy", "--type", "text/plain;charset=utf-8"], {"timeout": 3, "input": "Unicode ✓\n"}), ["CTRL", "V"]]
+    assert calls == [(["wl-copy", "--type", "text/plain;charset=utf-8"], {"payload": "Unicode ✓\n".encode()}), ["CTRL", "V"]]
 
 
 def test_missing_clipboard_tool_prevents_keyboard_injection(monkeypatch):
     def missing(*_args, **_kwargs):
         raise FileNotFoundError("wl-copy")
-    monkeypatch.setattr(actions.subprocess, "run", missing)
+    monkeypatch.setattr(actions.subprocess, "Popen", missing)
     executor = DesktopActions(routine([{"type": "text", "text": "hello"}]))
     monkeypatch.setattr(executor, "_shortcut", lambda *_args: pytest.fail("No clipboard means no paste"))
-    with pytest.raises(RuntimeError, match="wl-copy is not installed"):
+    with pytest.raises(RuntimeError, match="Clipboard helper is unavailable"):
         executor.execute("test")
 
 

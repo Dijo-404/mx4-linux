@@ -5,6 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 import math
+import os
+from pathlib import Path
 import threading
 import time
 
@@ -13,7 +15,28 @@ from .actions import (BUTTON_IDS, DesktopActions, DesktopConfigStore, apply_loca
 from .context import NiriFocusObserver
 from .event_session import EventSession
 from .gtk_support import GLib
-from .reporting_state import valid_identity
+from .reporting_state import atomic_json, private_dir, read_json, valid_identity
+
+
+def integration_intent_path():
+    return Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "mx4-linux/integration.json"
+
+
+def read_integration_intent():
+    """Return the stable ID the user last explicitly enabled, or None."""
+    try:
+        data = read_json(integration_intent_path(), 4096)
+    except (OSError, ValueError):
+        return None
+    identity = data.get("stable_id") if isinstance(data, dict) and data.get("enabled") is True else None
+    return identity if valid_identity(identity) and not identity.startswith("demo:") else None
+
+
+def save_integration_intent(enabled, stable_id=None):
+    # Keyed on the unit's stable ID only: device IDs embed a /dev/hidrawN path.
+    path = integration_intent_path()
+    private_dir(path.parent)
+    atomic_json(path, {"enabled": bool(enabled), "stable_id": stable_id or ""})
 
 
 class DesktopController:
@@ -57,6 +80,8 @@ class DesktopController:
         self._adjustment_token = 0
         self._adjustment_yield = None
         self._selection_pending = None
+        self._pending_binding = None
+        self._observer_source = self._observer_attempt = 0
         self._ring_observer = None
         self._ring_context_token = 0
         self._ring_focus_lost = threading.Event()
@@ -147,6 +172,8 @@ class DesktopController:
                     self._configure_context()
                 else:
                     self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
+            if not (self.session.running or self.starting):
+                self._schedule_reconnect()  # An automatic start stopped on the now-fixed config error.
         except RuntimeError as exc:
             self.error = str(exc)
 
@@ -161,6 +188,8 @@ class DesktopController:
             return
         if self.window.busy:
             self.notify("Wait for the device operation to finish.")
+            if automatic:
+                self._schedule_reconnect()
             return
         if self.starting or self.session.running:
             self.notify("Mouse integration is already starting or running.")
@@ -171,21 +200,27 @@ class DesktopController:
             return
         if not self.window.current or not self.window.current.get("online"):
             self.notify("Wake and refresh the mouse before enabling integration.")
+            if automatic:
+                self._schedule_reconnect()
             return
         identity = self.window.current.get("stable_id")
         if not valid_identity(identity) or identity.startswith("demo:"):
             self.notify("Wake and refresh this mouse to read its identity before enabling integration.")
+            if automatic:
+                self._schedule_reconnect()
             return
         if automatic and (self.reacquire_blocked or not self.requested_enabled or identity != self.target_identity):
             return
         if not automatic:
             self.reacquire_blocked = False
+            self.hardware_paused = False  # An explicit Enable supersedes any leftover device-job pause.
             self.window.replay_suppressed_identity = None
             self._cancel_reconnect()
             self._intent_generation += 1
             self.requested_enabled = True
             self.target_identity = identity
             self.reconnect_attempt = 0
+            self._save_intent(True)
         self.starting = True
         self._context_token += 1
         token = self._context_token
@@ -198,9 +233,10 @@ class DesktopController:
             self.starting = False
             if (self.window.busy or not self.window.current or not self.window.current.get("online")
                     or self.window.current["id"] != device_id or self.window.current.get("stable_id") != identity):
-                self.notify("The selected mouse changed; refresh and enable integration again.")
-                if automatic:
-                    self._schedule_reconnect()
+                # Integration stays requested: retry through the reconnect path,
+                # which waits for the device job and revalidates this unit.
+                self.notify("The mouse was busy or changed; retrying mouse integration…")
+                self._schedule_reconnect()
                 return GLib.SOURCE_REMOVE
             try:
                 self.context = future.result()
@@ -217,15 +253,52 @@ class DesktopController:
                 self.notify("Enabling configured mouse assignments…")
             except (RuntimeError, OSError) as exc:
                 self.notify(str(exc))
-                if automatic:
-                    self._schedule_reconnect()
+                self._schedule_reconnect()
             return GLib.SOURCE_REMOVE
         future.add_done_callback(lambda _: GLib.idle_add(begin))
+
+    def _save_intent(self, enabled):
+        """Remember only explicit Enable/Disable, for the next login."""
+        try:
+            save_integration_intent(enabled, self.target_identity)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.notify(f"Cannot remember mouse integration for the next login: {exc}")
+
+    def integration_active(self):
+        """Running, starting, or requested while waiting to reconnect the mouse."""
+        return bool(self.session.running or self.starting or self.requested_enabled)
+
+    def disable(self):
+        """Explicit user Disable; internal stop() calls keep the saved intent."""
+        self._save_intent(False)
+        self.stop()
+
+    def restore_intent(self):
+        """Re-request integration saved by an explicit Enable and wait for that mouse."""
+        identity = read_integration_intent()
+        if identity is None or self.window.demo or self.requested_enabled:
+            return False
+        self.requested_enabled = True
+        self.target_identity = identity
+        self.reconnect_attempt = 0
+        self.notify("Waiting for the mouse to resume mouse integration…")
+        self._schedule_reconnect()
+        return True
 
     def _cancel_reconnect(self):
         if getattr(self, "reconnect_source", 0):
             GLib.source_remove(self.reconnect_source)
             self.reconnect_source = 0
+
+    def reconnect_now(self):
+        """A hidraw change may be the requested mouse returning: skip the backoff wait."""
+        if (self.closed or not self.requested_enabled or self.reacquire_blocked or self.hardware_paused
+                or self._reconnect_busy or self.starting or self.session.running or self.session.stopping):
+            return False
+        self._cancel_reconnect()
+        self.reconnect_attempt = 0
+        self._reconnect(self._intent_generation)
+        return True
 
     def stop(self, preserve_intent=False):
         self.cancelled.set()
@@ -254,9 +327,41 @@ class DesktopController:
         self._context_token += 1
         self._context_revision += 1
         self._pending_configs.clear()
+        self._pending_binding = None
+        if getattr(self, "_observer_source", 0):
+            GLib.source_remove(self._observer_source)
+            self._observer_source = 0
         if self.observer:
             self.observer.stop()
             self.observer = None
+
+    def _schedule_observer_restart(self):
+        """Respawn a dead niri event stream, e.g. after a niri restart or an early login start."""
+        observer = self.observer
+        if observer is None or getattr(self, "_observer_source", 0):
+            return
+        delays = (1, 2, 5, 10, 30)
+        attempt = getattr(self, "_observer_attempt", 0)
+        self._observer_attempt = attempt + 1
+        token = self._context_token
+        def retry():
+            self._observer_source = 0
+            if not self.closed and token == self._context_token and self.observer is observer:
+                observer.stop()  # Its reader may still hold the exited process; start() would no-op.
+                observer.start()
+            return GLib.SOURCE_REMOVE
+        self._observer_source = GLib.timeout_add_seconds(delays[min(attempt, len(delays) - 1)], retry)
+
+    def _run_pending_binding(self):
+        """Run a press that arrived while the worker had not yet acknowledged a profile change."""
+        pending = getattr(self, "_pending_binding", None)
+        if pending is None or self._active_revision != self._context_revision:
+            return
+        self._pending_binding = None
+        cid, pressed_at = pending
+        active = self.effective_config or self.config
+        if time.monotonic() - pressed_at <= 2 and cid != active["ring_button"] and str(cid) in active["button_bindings"]:
+            self.execute(active["button_bindings"][str(cid)], config=active, binding=True)
 
     def _configure_context(self):
         if not self.config or not self.session.ready or self.session.stopping:
@@ -268,6 +373,7 @@ class DesktopController:
             # suppress the next press and could interrupt reporting mid-click.
             # A pending different profile must still reach a worker boundary.
             self._active_revision = self._context_revision
+            self._run_pending_binding()
             return
         config_id = self.session.configure(resolved)
         if config_id is not None:
@@ -278,14 +384,17 @@ class DesktopController:
             return
         context = event.get("context")
         if event["type"] == "context-unavailable":
+            if self.context_available is not False:
+                self.notify(event.get("message", "Application profiles unavailable; General assignments remain active."))
             self.context_available = False
             context = None
-            self.notify(event.get("message", "Application profiles unavailable; General assignments remain active."))
+            self._schedule_observer_restart()
         elif (self.opening or (self.ring and self.ring.state.visible)) and (
                 not context or self._is_ring_context(context)):
             return  # Only this popup may preserve its original application.
         else:
             self.context_available = True
+            self._observer_attempt = 0
         if context == self.context and event["type"] != "context-unavailable":
             return
         if (self.ring and self.ring.state.visible and context != self.target):
@@ -314,6 +423,7 @@ class DesktopController:
                 self.effective_config, self._active_revision = update
                 self._pending_configs = {key: value for key, value in self._pending_configs.items()
                                          if key > event["config_id"]}
+                self._run_pending_binding()
         elif kind == "ready":
             self._cancel_reconnect()
             self.reconnect_attempt = 0
@@ -326,8 +436,12 @@ class DesktopController:
             self._configure_context()
         elif kind == "error":
             if event.get("reason") == "ownership-conflict":
+                # Only an explicit Enable may take reporting back, now or after a restart.
                 self.reacquire_blocked = True
+                self.requested_enabled = False
+                self._intent_generation += 1
                 self._cancel_reconnect()
+                self._save_intent(False)
             self._cancel_adjustments()
             self._open_token += 1
             self._dispatch_token += 1
@@ -396,9 +510,11 @@ class DesktopController:
                             self.ring.dismiss()
                     else:
                         self.open_ring(from_button=True)
-            elif (pressed and self._active_revision == self._context_revision
-                  and str(cid) in active["button_bindings"]):
-                self.execute(active["button_bindings"][str(cid)], target=deepcopy(self.context), config=active)
+            elif pressed and self._active_revision != self._context_revision:
+                self._pending_binding = (cid, time.monotonic())  # Kept until the worker acknowledges.
+            elif pressed and str(cid) in active["button_bindings"]:
+                # Hardware buttons never move focus: act on the current focus, not a possibly stale self.context.
+                self.execute(active["button_bindings"][str(cid)], config=active, binding=True)
         elif kind == "motion" and self.session.ready and not self.session.stopping:
             dx, dy = event.get("dx"), event.get("dy")
             if type(dx) is int and type(dy) is int:
@@ -434,7 +550,8 @@ class DesktopController:
                 or self.reacquire_blocked
                 or getattr(self, "hardware_paused", False) or self.reconnect_source or self._reconnect_busy):
             return
-        delays = (1, 2, 5, 10, 20, 30)
+        # Fast retries cover a quick wake; hidraw changes call reconnect_now() for an immediate retry.
+        delays = (1, 2, 3, 5, 10, 30)
         generation = self._intent_generation
         delay = delays[min(self.reconnect_attempt, len(delays) - 1)]
         self.reconnect_source = GLib.timeout_add(delay * 1000,
@@ -460,21 +577,33 @@ class DesktopController:
             from .profiles import replay_remembered
             result = self.window.backend.scan()
             device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
-            if device is None or cancelled():
-                raise RuntimeError("The same mouse is not awake yet")
+            if cancelled():
+                raise RuntimeError("Reconnect cancelled")
+            if device is None:
+                return result  # loaded() keeps the device list current while it waits.
             self.window.backend.recover(device["id"], identity)
             if cancelled():
                 raise RuntimeError("Reconnect cancelled")
-            replay_remembered(self.window.backend, device, cancelled=cancelled)
+            # Remembered settings are optional; their failure must not keep the listener off.
+            replay_error = None
+            try:
+                replay_remembered(self.window.backend, device, cancelled=cancelled)
+            except Exception as exc:
+                replay_error = str(exc)
             if cancelled():
                 raise RuntimeError("Reconnect cancelled")
-            return self.window.backend.scan()
+            return {**self.window.backend.scan(), "replay_error": replay_error}
         def loaded(result):
             self._reconnect_busy = False
             if cancelled():
                 return
             device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
             if device is None:
+                if result["devices"] != self.window.devices:
+                    # A receiver or device came or went: drop stale rows and selection.
+                    self.window.devices = result["devices"]
+                    self.window.render(result)
+                self.notify("The same mouse is not awake yet.")
                 self._schedule_reconnect()
                 return
             self.window.selected_id = device["id"]
@@ -482,6 +611,8 @@ class DesktopController:
             self.window.render(result)
             self.restoration_confirmed = True
             self.start(automatic=True)
+            if result.get("replay_error"):
+                self.notify("Remembered settings were not fully applied: " + result["replay_error"])
         def failed(message):
             self._reconnect_busy = False
             if not cancelled():
@@ -611,8 +742,8 @@ class DesktopController:
         app_id = (getattr(ring, "context_app_id", None) if ring
                   and not getattr(ring, "overlay_supported", True) else None)
         self._ring_identity = identity = {"app_id": app_id, "window_id": None}
-        if self.observer is not None:
-            return  # Integration already owns an observer; action boundaries also verify focus.
+        if self.observer is not None and self.context_available is not False:
+            return  # Integration already owns a live observer; action boundaries also verify focus.
         token, target, lost = self._ring_context_token, deepcopy(self.target), self._ring_focus_lost
         def receive(event):
             context = event.get("context")
@@ -820,7 +951,8 @@ class DesktopController:
             abandoned.set()
             raise
 
-    def execute(self, action_id, target=None, preview=False, config=None, adjustment=None, completed=None, cycle_token=None):
+    def execute(self, action_id, target=None, preview=False, config=None, adjustment=None, completed=None, cycle_token=None,
+                binding=False):
         if self.closed:
             return
         if (self.action_busy or self.opening
@@ -851,7 +983,7 @@ class DesktopController:
             if self.closed or dispatch_token != self._dispatch_token or self.cancelled.is_set():
                 raise RuntimeError("Action cancelled before dispatch.")
             origin = None
-            runner = DesktopActions(snapshot, dry_run=preview, toggle_state=self._toggle_state,
+            runner = DesktopActions(snapshot, dry_run=preview, toggle_state=self._toggle_state, keyboard_owner=self.actions,
                                     local_handler=lambda step, check: self._local_step(step, check, origin),
                                     local_preflight=lambda steps: self._preflight_local(steps, origin))
             try:
@@ -869,7 +1001,11 @@ class DesktopController:
                     if guarded_utility and not origin:
                         raise RuntimeError("The originating application context is unavailable; the utility was cancelled.")
                     if sends_input:
-                        if (not context or context["app_id"].startswith("io.github.mx4linux")
+                        if binding:
+                            # No focused window (an empty workspace, or niri unreachable) is fine for a button.
+                            if context and context["app_id"].startswith("io.github.mx4linux"):
+                                raise RuntimeError("Focus another application first: MX4 Linux windows do not receive button shortcuts or text.")
+                        elif (not context or context["app_id"].startswith("io.github.mx4linux")
                                 or (adjustment and not target)):
                             raise RuntimeError("Open the ring from another application using the haptic panel or mx4-linux ring before sending shortcuts or text.")
                 if self.cancelled.is_set() or dispatch_token != self._dispatch_token:
@@ -878,8 +1014,10 @@ class DesktopController:
                     if (self.cancelled.is_set() or dispatch_token != self._dispatch_token or self.closed
                             or (adjustment and focus_lost.is_set())):
                         return True
-                    if guarded_utility and focused_context() != origin:
-                        return True
+                    if guarded_utility:
+                        now = focused_context()
+                        if now is not None and now != origin:  # None is a failed niri query, not a focus change.
+                            return True
                     # This runs on the action worker at every step/delay/input boundary.
                     if adjustment and target and focused_context() != target:
                         focus_lost.set()
