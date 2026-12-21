@@ -69,7 +69,7 @@ class ControlWindow(Adw.ApplicationWindow):
         self.shell.header.pack_end(self.refresh)
         self.add_desktop_controls()
         self.integration_warning = Adw.Banner(button_label="Review integration", revealed=False)
-        self.integration_warning.connect("button-clicked", lambda *_: self.navigate("actions"))
+        self.integration_warning.connect("button-clicked", lambda *_: self.navigate("home"))
         toolbar.add_top_bar(self.integration_warning)
 
         status_bar = Gtk.Box(spacing=12, margin_start=18, margin_end=18,
@@ -470,14 +470,8 @@ class ControlWindow(Adw.ApplicationWindow):
 
     def add_desktop_controls(self):
         group = Adw.PreferencesGroup(title="Actions Ring and Smart Actions",
-                                     description="Start with a preview. Enable mouse integration when you're ready to use the haptic panel.")
+                                     description="Start with a preview. Enable mouse integration on Home when you're ready to use the haptic panel.")
         self.actions_box.append(group)
-        self.desktop_status = Adw.ActionRow(use_markup=False, title="Mouse integration", subtitle=self.desktop.message)
-        self.desktop_status.set_subtitle_lines(5)
-        self.desktop_toggle = Gtk.Button(valign=Gtk.Align.CENTER)
-        self.desktop_toggle.connect("clicked", lambda *_: self.desktop.disable() if self.desktop.integration_active() else self.desktop.start())
-        self.desktop_status.add_suffix(self.desktop_toggle)
-        group.add(self.desktop_status)
         ring_row = Adw.ActionRow(use_markup=False, title="Actions Ring", subtitle="Press the haptic panel once, then click an action. Escape closes the ring.")
         preview = Gtk.Button(label="Try the ring", valign=Gtk.Align.CENTER,
                               tooltip_text="Explore the ring without running actions")
@@ -513,10 +507,12 @@ class ControlWindow(Adw.ApplicationWindow):
             self.integration_warning.set_title(f"[!]  {self.desktop.message}")
             self.integration_warning.set_revealed(blocked)
         if self.desktop_status:
-            self.desktop_status.set_subtitle(self.desktop.message)
+            self.desktop_status.set_text(self.desktop.message)
         if self.desktop_toggle:
             active = self.desktop.integration_active()
             self.desktop_toggle.set_label("Disable" if active else "Enable")
+            self.desktop_toggle.update_property([Gtk.AccessibleProperty.LABEL],
+                                                ["Disable mouse integration" if active else "Enable mouse integration"])
             self.desktop_toggle.set_sensitive(not self.demo and not self.desktop.session.stopping
                                                 and (active or (not self.busy and not self.pending_hardware and bool(self.current and self.current.get("online")))))
         if self.cancel_action:

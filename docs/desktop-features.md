@@ -5,7 +5,7 @@ These features are Linux implementations using the MX4's HID++ event stream and 
 ## Use the ring
 
 1. Open MX4 Linux and wait for your mouse settings to load.
-2. Open **Actions Ring** and click **Enable** beside **Mouse integration**.
+2. On **Home**, click **Enable** beside **Mouse integration**.
 3. Press the haptic panel once. The ring stays open while you move the pointer and click an action; releasing the panel does not select anything.
 4. Change ring positions or open **Smart Actions** to create routines. Opening the editor keeps mouse integration enabled, and **Save changes** updates the active assignments.
 

@@ -140,7 +140,7 @@ Saved settings remain in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [co
 .venv/bin/mx4-linux                 # open the control panel
 ```
 
-Open **Actions Ring** and click **Enable** beside **Mouse integration**, then use the haptic panel from the application you want to control. Opening the editor keeps integration enabled; saved changes update its assignments. Closing the settings window keeps enabled integration running in the background by default. Reopen MX4 Linux from your launcher to return to it. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected buttons' prior reporting flags. Application Settings lets you turn off background operation.
+On **Home**, click **Enable** beside **Mouse integration**, then use the haptic panel from the application you want to control. Opening the editor keeps integration enabled; saved changes update its assignments. Closing the settings window keeps enabled integration running in the background by default. Reopen MX4 Linux from your launcher to return to it. **Disable** stops integration; **Quit** (Ctrl+Q) exits the application and restores the selected buttons' prior reporting flags. Application Settings lets you turn off background operation.
 
 To launch an installed app from the ring, choose **Add application**, select the position under **Replace the action at**, search for the app and select it, then **Save changes**. Choosing or saving an application does not launch it. **Smart Actions** also offers an **Open application** step for longer routines.
 

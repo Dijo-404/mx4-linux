@@ -297,7 +297,8 @@ class ReferenceShell:
         image = ModelPicture(interactive=True)
         self.home_picture = image
         image.set_filename(str(ASSETS / 'overview.png'))
-        image.set_size_request(380, 330)
+        # 400px keeps the card wide enough for its status line once the note column grows taller.
+        image.set_size_request(400, 330)
         self.device_card.append(image)
         status = Gtk.Box(spacing=12)
         status.add_css_class('mx4-prompt')
@@ -332,6 +333,24 @@ class ReferenceShell:
         detail = label('Fine-tune the feel. Personalize each button. Bring your everyday actions closer.', 'mx4-lede')
         detail.set_max_width_chars(38)
         note.append(detail)
+        # Every local action depends on mouse integration, so its switch lives on Home.
+        integration = Gtk.Box(spacing=12)
+        integration.add_css_class('mx4-prompt')
+        integration.add_css_class('mx4-integration')
+        copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True, valign=Gtk.Align.CENTER)
+        copy.append(label('Mouse integration', 'mx4-prompt-text'))
+        status = label('', 'mx4-prompt-token')
+        status.set_max_width_chars(24)  # Natural width must not widen the home column.
+        copy.append(status)
+        integration.append(copy)
+        toggle = Gtk.Button(label='Enable', valign=Gtk.Align.CENTER)
+        toggle.add_css_class('mx4-secondary')
+        toggle.connect('clicked', lambda *_: self.window.desktop.disable() if self.window.desktop.integration_active()
+                       else self.window.desktop.start())
+        integration.append(toggle)
+        self.window.desktop_status = status
+        self.window.desktop_toggle = toggle
+        note.append(integration)
         # Equal halves keep both edges flush with the shortcut list below.
         actions = Gtk.Box(spacing=12, homogeneous=True)
         start = button('Customize mouse', lambda: self.window.navigate('buttons'))
@@ -1023,7 +1042,7 @@ class ReferenceShell:
         if hasattr(self, "home_grid"):
             self.home_grid.set_orientation(Gtk.Orientation.VERTICAL if narrow else Gtk.Orientation.HORIZONTAL)
             self.home_grid.set_spacing(32 if narrow else 48)
-            self.home_picture.set_size_request(280 if narrow else 380, 260 if narrow else 330)
+            self.home_picture.set_size_request(280 if narrow else 400, 260 if narrow else 330)
         if hasattr(self, "home_note"):
             self.home_note.set_visible(True)
         for item in self.utility_buttons:

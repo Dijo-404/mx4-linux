@@ -265,6 +265,29 @@ def test_restoration_or_ownership_warning_remains_visible_on_other_pages(window)
     assert window.integration_warning.get_revealed()
 
 
+def test_integration_toggle_lives_on_home_and_drives_desktop(window):
+    toggle = window.desktop_toggle
+    home = window.shell.stack.get_child_by_name('home')
+    assert toggle.is_ancestor(home)
+    assert not toggle.is_ancestor(window.shell.stack.get_child_by_name('actions'))
+    window.desktop.message = 'Enable mouse integration to use configured button assignments.'
+    window.update_desktop_status()
+    assert window.desktop_status.get_text() == window.desktop.message
+    assert toggle.get_label() == 'Enable' and not toggle.get_sensitive()  # Demo never takes over reporting.
+    window.desktop.start, window.desktop.disable = Mock(), Mock()
+    toggle.emit('clicked')
+    window.desktop.start.assert_called_once_with()
+    window.desktop.requested_enabled = True
+    window.update_desktop_status()
+    assert toggle.get_label() == 'Disable'
+    toggle.emit('clicked')
+    window.desktop.disable.assert_called_once_with()
+    window.desktop.requested_enabled = False
+    window.navigate('point')
+    window.integration_warning.emit('button-clicked')
+    assert window.route == 'home'
+
+
 def test_range_edits_are_drafts_until_explicit_apply(window):
     window.navigate('haptics')
     window.select_target('haptics')
