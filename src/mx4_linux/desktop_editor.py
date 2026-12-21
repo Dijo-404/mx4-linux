@@ -217,7 +217,7 @@ class DesktopEditor(Adw.Window):
         self.loading = True
         self.syncing_steps = False
         self.allow_close = False
-        self.close_dialog = None
+        self.close_dialog = self.delete_dialog = None
         self.ring_choices = []
         self.group_choices = []
         self.binding_choices = []
@@ -1091,14 +1091,6 @@ class DesktopEditor(Adw.Window):
         fallback = next(key for key in self.drafts if key != action_id)
         label = self.drafts[action_id]["label"] or action_id
         replacement = self.drafts[fallback]["label"] or fallback
-        dialog = Adw.MessageDialog(transient_for=self, modal=True, heading=f"Delete {label}?",
-                                   body=f"Its ring positions will use {replacement}. Its button shortcuts and group entries will be removed. Changes apply when you save.")
-        dialog.add_response("cancel", "Cancel")
-        dialog.add_response("delete", "Delete routine")
-        dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-
         def answered(_dialog, response):
             if response != "delete":
                 return
@@ -1117,8 +1109,10 @@ class DesktopEditor(Adw.Window):
             self._refresh_choices()
             self._load_selected()
 
-        dialog.connect("response", answered)
-        dialog.present()
+        self.delete_dialog = confirm_dialog(
+            self, f"Delete {label}?",
+            f"Its ring positions will use {replacement}. Its button shortcuts and group entries will be removed. Changes apply when you save.",
+            "Cancel", "delete", "Delete routine", answered)
 
     def _candidate(self):
         candidate = deepcopy(self.config)
@@ -1232,16 +1226,9 @@ class DesktopEditor(Adw.Window):
         if self.allow_close or not self.dirty:
             return False
         if self.close_dialog is not None:
-            self.close_dialog.present()
+            if isinstance(self.close_dialog, Gtk.Window):
+                self.close_dialog.present()  # AlertDialog already sits on top of the editor.
             return True
-        dialog = Adw.MessageDialog(transient_for=self, modal=True, heading="Discard unsaved changes?",
-                                   body="Your ring assignments and routines have not been saved.")
-        dialog.add_response("cancel", "Keep editing")
-        dialog.add_response("discard", "Discard changes")
-        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
-        dialog.set_default_response("cancel")
-        dialog.set_close_response("cancel")
-        self.close_dialog = dialog
 
         def answered(_dialog, response):
             self.close_dialog = None
@@ -1249,9 +1236,25 @@ class DesktopEditor(Adw.Window):
                 self.allow_close = True
                 self.close()
 
-        dialog.connect("response", answered)
-        dialog.present()
+        self.close_dialog = confirm_dialog(self, "Discard unsaved changes?",
+                                           "Your ring assignments and routines have not been saved.",
+                                           "Keep editing", "discard", "Discard changes", answered)
         return True
+
+
+def confirm_dialog(parent, heading, body, cancel_label, response, response_label, answered):
+    """Ask before a destructive step; Adw.AlertDialog needs libadwaita 1.5, so 1.4 keeps MessageDialog."""
+    alert = hasattr(Adw, "AlertDialog")
+    dialog = (Adw.AlertDialog(heading=heading, body=body) if alert
+              else Adw.MessageDialog(transient_for=parent, modal=True, heading=heading, body=body))
+    dialog.add_response("cancel", cancel_label)
+    dialog.add_response(response, response_label)
+    dialog.set_response_appearance(response, Adw.ResponseAppearance.DESTRUCTIVE)
+    dialog.set_default_response("cancel")
+    dialog.set_close_response("cancel")
+    dialog.connect("response", answered)
+    dialog.present(parent) if alert else dialog.present()
+    return dialog
 
 
 def present_desktop_editor(parent, store, on_saved, cid=None, page="ring"):

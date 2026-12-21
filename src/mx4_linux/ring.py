@@ -165,7 +165,12 @@ class ActionsRing(Gtk.Window):
             """)
             Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             self._style_providers[display] = css
+        # Per-window scale rules live on the display, scoped to this window's class
+        # (per-widget style contexts are deprecated since GTK 4.10).
         self.scale_css = Gtk.CssProvider()
+        self.scale_class = f"ring-scale-{uuid4().hex}"
+        Gtk.StyleContext.add_provider_for_display(display, self.scale_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.connect("destroy", lambda *_: Gtk.StyleContext.remove_provider_for_display(display, self.scale_css))
         self.canvas = Gtk.DrawingArea(content_width=WIDTH, content_height=HEIGHT, focusable=True)
         self.canvas.update_property([Gtk.AccessibleProperty.LABEL],
                                     ["Actions Ring. Arrow keys select, Enter opens or runs, keys 1 through 8 choose, Escape goes back or closes. Scroll or drag horizontally on adjustable actions."])
@@ -215,8 +220,7 @@ class ActionsRing(Gtk.Window):
         self.callout_label = Gtk.Label(single_line_mode=True, ellipsize=Pango.EllipsizeMode.END, max_width_chars=26)
         self.callout.append(self.callout_label)
         self.labels.put(self.callout, 0, 0)
-        for widget in (self.callout, self.callout_label):
-            widget.get_style_context().add_provider(self.scale_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.callout.add_css_class(self.scale_class)
         self.set_child(self.surface)
         motion = Gtk.EventControllerMotion()
         motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -309,8 +313,8 @@ class ActionsRing(Gtk.Window):
         self.dot_icon.set_pixel_size(geometry.size(DOT_ICON_SIZE))
         scale = geometry.scale
         self.scale_css.load_from_string(f"""
-            .ring-callout {{ padding: {4 * scale}px {11 * scale}px; }}
-            .ring-callout label {{ font-size: {12 * scale}px; }}
+            .ring-callout.{self.scale_class} {{ padding: {4 * scale}px {11 * scale}px; }}
+            .ring-callout.{self.scale_class} label {{ font-size: {12 * scale}px; }}
         """)
         self.position_faces()
         self.close_group()

@@ -22,6 +22,12 @@ def settle(window):
     assert not window.busy
 
 
+
+def answer(dialog, response):
+    """Answer an AlertDialog (libadwaita 1.5+) or MessageDialog without deprecated APIs."""
+    dialog.emit("response", response)
+    dialog.force_close() if hasattr(dialog, "force_close") else dialog.close()
+
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     if not Gtk.init_check() or Gdk.Display.get_default() is None:
@@ -135,7 +141,7 @@ def test_cancelled_quit_preserves_editor_draft_and_does_not_arm_later_close(wind
     try:
         window.request_quit()
         assert editor.close_dialog is not None
-        editor.close_dialog.response("cancel")
+        answer(editor.close_dialog, "cancel")
         assert editor.dirty and editor.get_visible()
         assert not window.quitting
         wait.assert_not_called()
@@ -158,7 +164,7 @@ def test_discarding_editor_draft_completes_explicit_quit(window, monkeypatch):
     monkeypatch.setattr(window.desktop, "wait_stopped", wait)
     try:
         window.request_quit()
-        editor.close_dialog.response("discard")
+        answer(editor.close_dialog, "discard")
         assert window.quitting
         wait.assert_called_once()
         wait.call_args.args[0](True)

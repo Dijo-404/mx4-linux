@@ -70,6 +70,13 @@ def iterate_until(predicate, timeout=2):
     assert predicate(), "GTK callback did not complete in time"
 
 
+
+def answer(dialog, response):
+    """Answer an AlertDialog (libadwaita 1.5+) or MessageDialog without deprecated APIs."""
+    dialog.emit("response", response)
+    dialog.force_close() if hasattr(dialog, "force_close") else dialog.close()
+
+
 def select(editor, action_id):
     editor.action_choice.set_selected(editor.choice_ids.index(action_id))
 
@@ -194,9 +201,7 @@ def test_deleting_routine_removes_group_references_and_empty_groups(editor):
     editor.config["button_bindings"] = {"83": "copy"}
     select(editor, "copy")
     editor._delete_selected()
-    dialog = next(window for window in Gtk.Window.list_toplevels()
-                  if isinstance(window, Adw.MessageDialog) and window.get_transient_for() is editor)
-    dialog.response("delete")
+    answer(editor.delete_dialog, "delete")
     candidate = validate_config(editor._candidate())
     assert candidate["ring_groups"] == {"0": ["paste"]}
     assert "copy" not in candidate["actions"]
@@ -581,9 +586,7 @@ def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
     editor._refresh_choices()
     select(editor, "extra-0")
     editor._delete_selected()
-    dialog = next(window for window in Gtk.Window.list_toplevels()
-                  if isinstance(window, Adw.MessageDialog) and window.get_transient_for() is editor)
-    dialog.response("delete")
+    answer(editor.delete_dialog, "delete")
     editor._add_application({"name": "Editor", "desktop_id": "editor.desktop"}, ring_index=0)
     candidate = validate_config(editor._candidate())
     assert len(candidate["actions"]) == MAX_ACTIONS

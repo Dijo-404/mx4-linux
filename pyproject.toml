@@ -30,6 +30,11 @@ mx4_linux = ["icons/*.svg", "assets/*.css", "assets/mouse/*.png", "assets/mouse/
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    # PyGObject 3.58 wraps asyncio policy calls in catch_warnings() without ignoring them, so every
+    # GLib main-loop iteration warns on Python 3.14. Upstream code, not ours; drop once PyGObject fixes it.
+    "ignore:'asyncio\\.(get_event_loop_policy|AbstractEventLoopPolicy)' is deprecated:DeprecationWarning:gi.events",
+]
 
 [tool.ruff]
 target-version = "py311"
