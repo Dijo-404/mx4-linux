@@ -29,7 +29,7 @@ The required top-level fields are `version`, `ring`, `actions`, `button_bindings
 
 `button_bindings` cannot assign the selected `ring_button`. Supported IDs are a configuration allowlist; the listener also verifies that the connected device supports each selected control. Primary left/right click and scrolling are excluded from diversion.
 
-The ring trigger opens with a single press and stays open for pointer or keyboard selection. Release never commits an action. A second press closes the ring. Enabled integration automatically recovers the same mouse after disconnecting; Disable or Quit cancels retries. The optional legacy `resume_integration` boolean is accepted for existing files but no longer controls recovery of enabled integration.
+The ring trigger opens with a single press and stays open for pointer or keyboard selection. Release never commits an action. A second press closes the ring. Enabled integration automatically recovers the same mouse after disconnecting; Disable or Quit cancels retries. The optional legacy `resume_integration` and `autostart` booleans are accepted for existing files but control nothing; the Enable/Disable choice is remembered separately in `$XDG_STATE_HOME/mx4-linux/integration.json`.
 
 ### Application assignments and ring trigger
 
