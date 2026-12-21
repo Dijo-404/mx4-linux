@@ -126,7 +126,26 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell row.expander list.nested { background: transparent; }
 .mx4-shell list.boxed-list row > box.header { margin-left: 4px; margin-right: 4px; }
 .mx4-shell row.expander list.nested > row > box.header { margin-left: 20px; }
+/* Entry rows pad their text 6px more than action rows; pull them in so nested text lines up. */
+.mx4-shell row.expander list.nested > row.entry > box.header { margin-left: 14px; }
+/* Custom nested rows (choices, nested expanders, help) indent like nested action rows. */
+.mx4-shell.mx4-editor row.expander list.nested > row > box:not(.header) { margin-left: 16px; }
+.mx4-shell row.expander list.nested > row.expander { border-bottom: none; }
+/* Disclosure chevrons stay ink; #77acdf is reserved for focus and selection. */
+.mx4-shell row.expander image.expander-row-arrow, .mx4-shell row.expander:checked image.expander-row-arrow:not(:disabled) { color: #b9b5b5; opacity: 1; }
+/* Adwaita's "row.expander:checked image" also flips collapsed rows nested in an open one.
+ * Relies on libadwaita's internal expander node path and its 0.5turn arrow rotation: recheck on Adw 1.4. */
+.mx4-shell row.expander:not(:checked) > box > list > row.header image.expander-row-arrow:dir(ltr) { -gtk-icon-transform: rotate(0.5turn); }
+.mx4-shell row.expander:not(:checked) > box > list > row.header image.expander-row-arrow:dir(rtl) { -gtk-icon-transform: rotate(-0.5turn); }
+/* Mono check box (editor JSON row); stock check is accent blue and faint in light. */
+.mx4-shell.mx4-editor checkbutton > check { background: transparent; border: 1px solid #787474; border-radius: 4px; box-shadow: none; }
+.mx4-shell.mx4-editor checkbutton:hover > check { border-color: #b9b5b5; }
+.mx4-shell.mx4-editor checkbutton > check:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
+.mx4-shell.mx4-editor checkbutton:focus-visible > check { outline: 2px solid #77acdf; outline-offset: 2px; }
 .mx4-shell list.boxed-list > row.activatable:hover, .mx4-shell row.expander list.nested > row.activatable:hover { background: #2a2626; }
+/* Routine delete: a quiet outlined icon like the other editor controls; red only on hover or focus. */
+.mx4-shell .mx4-editor-page button.mx4-delete { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; min-width: 34px; }
+.mx4-shell .mx4-editor-page button.mx4-delete:hover, .mx4-shell .mx4-editor-page button.mx4-delete:focus-visible { background: #302c2c; color: #ffb4a5; border-color: #ffb4a5; }
 .mx4-shell list.boxed-list > row.activatable:active { background: #302c2c; }
 .mx4-shell list.boxed-list > row:focus-visible, .mx4-shell row.entry:focus-within { outline: 2px solid #77acdf; outline-offset: -2px; }
 .mx4-shell row label.subtitle { color: #b9b5b5; opacity: 1; font-size: 12px; }
@@ -225,9 +244,14 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-light row.expander list.nested > row { border-color: #0f00001f; }
 .mx4-shell.mx4-light list.boxed-list > row.activatable:hover, .mx4-shell.mx4-light row.expander list.nested > row.activatable:hover { background: #f8f7f7; }
 .mx4-shell.mx4-light list.boxed-list > row.activatable:active { background: #f1eeee; }
+.mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:hover, .mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:focus-visible { background: #f1eeee; color: #a32524; border-color: #a32524; }
 .mx4-shell.mx4-light list.boxed-list > row:focus-visible, .mx4-shell.mx4-light row.entry:focus-within,
 .mx4-shell.mx4-light spinbutton:focus-within, .mx4-shell.mx4-light switch:focus-visible { outline-color: #0056b3; }
 .mx4-shell.mx4-light row label.subtitle { color: #646262; }
+.mx4-shell.mx4-light row.expander image.expander-row-arrow, .mx4-shell.mx4-light row.expander:checked image.expander-row-arrow:not(:disabled) { color: #646262; }
+.mx4-shell.mx4-light.mx4-editor checkbutton:hover > check { border-color: #201d1d; }
+.mx4-shell.mx4-light.mx4-editor checkbutton > check:checked { background: #201d1d; color: #fdfcfc; border-color: #201d1d; }
+.mx4-shell.mx4-light.mx4-editor checkbutton:focus-visible > check { outline-color: #0056b3; }
 .mx4-shell.mx4-light list.boxed-list button.text-button:not(.suggested-action):not(.destructive-action):hover,
 .mx4-shell.mx4-light .mx4-inspector button.text-button:not(.suggested-action):not(.destructive-action):hover,
 .mx4-shell.mx4-light .mx4-editor-page button.text-button:not(.suggested-action):not(.destructive-action):hover { background: #f1eeee; border-color: #201d1d; }

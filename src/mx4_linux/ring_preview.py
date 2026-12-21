@@ -11,6 +11,10 @@ from .ring_model import RingGeometry
 
 # The editor diagram keeps its roomier labeled layout; the popup ring is compact.
 ORBIT_RADIUS, BUTTON_RADIUS, CENTER_RADIUS = 116, 26, 16
+# Clears the selection halo (radius + 4) by about 6px around the selected pill.
+LABEL_GAP = 12
+# Top/bottom pills have 6px less padding toward their face than side pills (2px vs 8px).
+CAPTION_LIFT = 6
 
 
 def button_center(index):
@@ -27,6 +31,7 @@ class RingPreview(Gtk.Box):
         super().__init__(hexpand=True)
         self.set_layout_manager(None)
         self._positions = {}
+        self._widths = {}  # caption widths; GTK's natural width ignores ellipsizing
         self.on_selected = on_selected
         self.selected = None
         self.tick_id = 0
@@ -35,6 +40,7 @@ class RingPreview(Gtk.Box):
         self.settings = Gtk.Settings.get_default()
         self._settings_handler = 0
         self._preview_scale = 1
+        self._cy = 190
         self.add_css_class("mx4-ring-preview")
         self.update_property([Gtk.AccessibleProperty.LABEL], [
             "Actions Ring assignment preview. Arrow keys or numbers 1 through 8 select; Enter or Space edits the assignment."])
@@ -54,7 +60,7 @@ class RingPreview(Gtk.Box):
                     transition: background-color 120ms ease-out, color 120ms ease-out, border-color 140ms ease-out;
                 }
                 .mx4-ring-preview button.preview-ring-action:hover {
-                    background: #424040; border-color: #aaa5a5;
+                    background: #302c2c; border-color: #b9b5b5;
                 }
                 .mx4-ring-preview button.preview-ring-action > image {
                     transform: scale(1);
@@ -63,32 +69,57 @@ class RingPreview(Gtk.Box):
                 .mx4-ring-preview button.preview-ring-action:hover > image {
                     transform: scale(1.12);
                 }
+                /* Like the main window's mouse callouts: a light fill and a focus-blue border. */
                 .mx4-ring-preview button.preview-ring-action.selected {
-                    background: #dce7f3; color: #243d59; border-color: #7f9ebc;
+                    background: #f1eeee; color: #201d1d; border-color: #77acdf;
                 }
                 .mx4-ring-preview button.preview-ring-action:focus-visible {
-                    outline: 2px solid #6b8aab; outline-offset: 3px;
+                    outline: 2px solid #77acdf; outline-offset: 3px;
                 }
+                /* Captions are quiet text beside their face; only the edited one gets a pill,
+                 * bordered in the same blue as the selected face and the main window's callouts. */
                 .mx4-ring-preview label.preview-ring-label {
-                    background: #201d1d; color: #fdfcfc; border: 1px solid #646262;
-                    border-radius: 4px; padding: 6px 8px; font-size: 12px;
-                    transition: border-color 140ms ease-out;
+                    background: transparent; color: #b9b5b5;
+                    border: 1px solid transparent; border-radius: 9999px;
+                    padding: 2px 8px; font-size: 12px;
+                    transition: color 120ms ease-out, background-color 120ms ease-out, border-color 140ms ease-out;
+                }
+                /* Each caption is its face's next sibling, so hover/focus lifts the matching name. */
+                .mx4-ring-preview button.preview-ring-action:hover + label.preview-ring-label,
+                .mx4-ring-preview button.preview-ring-action:focus-visible + label.preview-ring-label {
+                    color: #fdfcfc;
                 }
                 .mx4-ring-preview label.preview-ring-label.selected {
-                    border-color: #6b8aab;
+                    background: #302c2c; color: #fdfcfc; border-color: #77acdf;
                 }
-                .mx4-ring-preview label.preview-ring-center {
-                    background: #302c2c; color: #d9d5d5;
-                    border-radius: 9999px;
+                .mx4-ring-preview .preview-ring-center {
+                    background: transparent; color: #9a9898;
+                    border: 1px solid #fdfcfc1f; border-radius: 9999px;
+                }
+                .mx4-light .mx4-ring-preview button.preview-ring-action {
+                    background: #fdfcfc; color: #201d1d; border-color: #787474;
+                }
+                .mx4-light .mx4-ring-preview button.preview-ring-action:hover {
+                    background: #f1eeee; border-color: #201d1d;
+                }
+                .mx4-light .mx4-ring-preview button.preview-ring-action.selected {
+                    background: #201d1d; color: #fdfcfc; border-color: #0056b3;
+                }
+                .mx4-light .mx4-ring-preview button.preview-ring-action:focus-visible {
+                    outline-color: #0056b3;
                 }
                 .mx4-light .mx4-ring-preview label.preview-ring-label {
-                    background: #fdfcfc; color: #201d1d; border-color: alpha(#0f0000, .12);
+                    color: #646262;
+                }
+                .mx4-light .mx4-ring-preview button.preview-ring-action:hover + label.preview-ring-label,
+                .mx4-light .mx4-ring-preview button.preview-ring-action:focus-visible + label.preview-ring-label {
+                    color: #201d1d;
                 }
                 .mx4-light .mx4-ring-preview label.preview-ring-label.selected {
-                    border-color: #6b8aab;
+                    background: #f1eeee; color: #201d1d; border-color: #0056b3;
                 }
-                .mx4-light .mx4-ring-preview label.preview-ring-center {
-                    background: #f1eeee; color: #646262;
+                .mx4-light .mx4-ring-preview .preview-ring-center {
+                    color: #646262; border-color: #0f00001f;
                 }
                 .mx4-ring-preview.reduced-motion button, .mx4-ring-preview.reduced-motion label,
                 .mx4-ring-preview.reduced-motion image {
@@ -116,16 +147,16 @@ class RingPreview(Gtk.Box):
             button.set_child(icon)
             button.connect("clicked", self._clicked, index)
             self.put(button, 320 + x - BUTTON_RADIUS, 190 + y - BUTTON_RADIUS)
-            label = Gtk.Label(width_request=140, wrap=True, wrap_mode=Pango.WrapMode.WORD,
-                              max_width_chars=1, lines=2, ellipsize=Pango.EllipsizeMode.END,
-                              justify=Gtk.Justification.CENTER)
+            label = Gtk.Label(single_line_mode=True, ellipsize=Pango.EllipsizeMode.END, max_width_chars=22,
+                              xalign=0 if 0 < index < 4 else 1 if index > 4 else .5)
             label.add_css_class("preview-ring-label")
             label.set_can_target(False)
             self.put(label, 0, 0)
             self.buttons.append(button)
             self.icons.append(icon)
             self.labels.append(label)
-        self.center = center = Gtk.Label(label="×", width_request=CENTER_RADIUS * 2, height_request=CENTER_RADIUS * 2)
+        self.center = center = Gtk.Image(icon_name="window-close-symbolic", pixel_size=12,
+                                         width_request=CENTER_RADIUS * 2, height_request=CENTER_RADIUS * 2)
         center.add_css_class("preview-ring-center")
         center.set_can_target(False)
         center.update_state([Gtk.AccessibleState.HIDDEN], [True])
@@ -255,7 +286,7 @@ class RingPreview(Gtk.Box):
 
     def draw(self, _area, cr, width, height):
         scale = self._preview_scale
-        cx, cy = width / 2, 190 * scale
+        cx, cy = width / 2, self._cy
         cr.set_line_width(1)
         cr.set_source_rgba(.49, .47, .47, .25)
         cr.arc(cx, cy, 116 * scale, 0, math.tau)
@@ -263,35 +294,56 @@ class RingPreview(Gtk.Box):
         if self.selected is not None:
             x, y = button_center(self.selected)
             progress = self.selection_reveal.value()
-            cr.set_source_rgba(.42, .54, .67, .35 + .35 * progress)
+            cr.set_source_rgba(.467, .675, .875, .35 + .35 * progress)
             cr.set_line_width(1.5)
             cr.arc(cx + x * scale, cy + y * scale,
-                   (BUTTON_RADIUS + 4 + 6 * (1 - progress)) * scale, 0, math.tau)
+                   # Grows outward to radius + 4 so it never crosses the selected caption.
+                   BUTTON_RADIUS * scale + 2 + 2 * progress, 0, math.tau)
             cr.stroke()
 
-    def layout_preview(self, width):
+    def _scene(self, width):
+        """Scale and vertical centre for a width, without side effects (safe to call while measuring)."""
         # Fit the entire scaled scene; keep text readable rather than scaling fonts.
         saved_scale = self.geometry.scale
-        fit = min(1, max(1, width) / (640 * saved_scale))
-        scale = saved_scale * fit
+        scale = saved_scale * min(1, max(1, width) / (640 * saved_scale))
+        outward = BUTTON_RADIUS * scale + LABEL_GAP
+        # Room above the top caption; the scene is symmetric, so the bottom gets the same.
+        caption = self.labels[0].measure(Gtk.Orientation.VERTICAL, -1).natural
+        return scale, max(190 * scale, ORBIT_RADIUS * scale + outward + CAPTION_LIFT + caption)
+
+    def layout_preview(self, width):
+        scale, cy = self._scene(width)
         self._preview_scale = scale
-        cx, cy = width / 2, 190 * scale
-        self._preview_height = round(390 * scale)
+        radius = BUTTON_RADIUS * scale
+        outward = radius + LABEL_GAP
+        cx = width / 2
+        self._cy = cy
+        self._preview_height = round(2 * cy)
         self.canvas.set_size_request(width, self._preview_height)
-        label_positions = [(0, -190), (196, -102), (226, -18), (196, 96),
-                           (0, 156), (-196, 96), (-226, -18), (-196, -102)]
         for index, (button, icon, label) in enumerate(zip(self.buttons, self.icons, self.labels)):
             x, y = button_center(index)
-            diameter = round(BUTTON_RADIUS * 2 * scale)
+            fx, fy = cx + x * scale, cy + y * scale
+            diameter = round(radius * 2)
             button.set_size_request(diameter, diameter)
             icon.set_pixel_size(round(24 * scale))
-            self.move(button, cx + x * scale - diameter / 2, cy + y * scale - diameter / 2)
-            # Keep names readable in compact editors; only the radial geometry
-            # scales. Reserve room at the two widest label anchors.
-            label_width = round(min(140, max(40, width - 452 * scale - 8)))
-            label.set_size_request(label_width, -1)
-            lx, ly = label_positions[index]
-            self.move(label, cx + lx * scale - label_width / 2, cy + ly * scale)
+            self.move(button, fx - diameter / 2, fy - diameter / 2)
+            # Like the overlay callout: captions sit on the face's outward side at a
+            # fixed gap, keep their font size and ellipsize rather than wrap.
+            minimum, natural, _, _ = label.measure(Gtk.Orientation.HORIZONTAL, -1)
+            if index % 4 == 0:
+                w = max(minimum, min(natural, round(width) - 4))
+                lx = fx - w / 2
+            elif index < 4:
+                w = max(minimum, min(natural, round(width - fx - outward - 2)))
+                lx = fx + outward
+            else:
+                w = max(minimum, min(natural, round(fx - outward - 2)))
+                lx = fx - outward - w
+            h = label.measure(Gtk.Orientation.VERTICAL, w).natural
+            ly = (fy - outward - CAPTION_LIFT - h if index == 0 else fy + outward + CAPTION_LIFT if index == 4
+                  else fy - h / 2)
+            self._widths[label] = w
+            self.move(label, lx, max(0, min(ly, self._preview_height - h)))
         diameter = round(CENTER_RADIUS * 2 * scale)
         self.center.set_size_request(diameter, diameter)
         self.move(self.center, cx - diameter / 2, cy - diameter / 2)
@@ -306,15 +358,20 @@ class RingPreview(Gtk.Box):
     def get_child_position(self, child):
         return self._positions[child]
 
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
     def do_measure(self, orientation, for_size):
         if orientation == Gtk.Orientation.HORIZONTAL:
             return 0, 620, -1, -1
-        return self._preview_height, self._preview_height, -1, -1
+        # The height follows the scale the offered width gives; layout itself waits for size_allocate.
+        height = round(2 * self._scene(for_size)[1]) if for_size > 0 else self._preview_height
+        return height, height, -1, -1
 
     def do_size_allocate(self, width, height, baseline):
         self.layout_preview(width)
         for child, (x, y) in self._positions.items():
-            cw = child.measure(Gtk.Orientation.HORIZONTAL, -1).natural
+            cw = self._widths.get(child) or child.measure(Gtk.Orientation.HORIZONTAL, -1).natural
             ch = child.measure(Gtk.Orientation.VERTICAL, cw).natural
             child.allocate(cw, ch, -1, Gsk.Transform().translate(Graphene.Point().init(x, y)))
 

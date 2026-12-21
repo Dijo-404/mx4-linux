@@ -14,7 +14,7 @@ except ValueError as exc:
 from mx4_linux.actions import default_config
 from mx4_linux.gtk_support import Adw, Gdk, Gtk
 from mx4_linux.ring_icons import action_icon
-from mx4_linux.ring_preview import BUTTON_RADIUS, button_center
+from mx4_linux.ring_preview import BUTTON_RADIUS, CAPTION_LIFT, LABEL_GAP, button_center
 from mx4_linux.ring_preview import RingPreview
 
 
@@ -91,6 +91,31 @@ def test_narrow_preview_actual_label_allocations_fit_even_long_native_text(previ
         x, _ = widget.get_child_position(label)
         assert x >= 0
         assert x + label.get_width() <= 320
+
+
+def test_captions_sit_beside_their_faces_on_one_line(preview):
+    widget, _ = preview
+    config = deepcopy(widget.config)
+    config['actions'][config['ring'][2]]['label'] = 'A very long action name that must never wrap'
+    widget.update_config(config)
+    widget.allocate(640, 390, -1, None)
+    for index, (button, label) in enumerate(zip(widget.buttons, widget.labels)):
+        # Border boxes: get_width() excludes the caption's padding and border.
+        face, caption = button.compute_bounds(widget)[1], label.compute_bounds(widget)[1]
+        assert label.get_single_line_mode() and not label.get_wrap()
+        if 0 < index < 4:
+            assert caption.get_x() == pytest.approx(face.get_x() + face.get_width() + LABEL_GAP)
+        elif index > 4:
+            assert caption.get_x() + caption.get_width() == pytest.approx(face.get_x() - LABEL_GAP)
+        elif index == 0:
+            assert caption.get_y() + caption.get_height() == pytest.approx(face.get_y() - LABEL_GAP - CAPTION_LIFT)
+        else:
+            assert caption.get_y() == pytest.approx(face.get_y() + face.get_height() + LABEL_GAP + CAPTION_LIFT)
+        assert 0 <= caption.get_x() and caption.get_x() + caption.get_width() <= 640
+    # Equal room above the top caption and below the bottom one.
+    top, bottom = widget.labels[0].compute_bounds(widget)[1], widget.labels[4].compute_bounds(widget)[1]
+    height = widget.measure(Gtk.Orientation.VERTICAL, 640).natural
+    assert top.get_y() == pytest.approx(height - bottom.get_y() - bottom.get_height(), abs=1)
 
 
 def test_preview_keyboard_selects_assignments_and_preserves_modified_shortcuts(preview):

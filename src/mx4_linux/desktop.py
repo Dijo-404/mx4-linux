@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 import time
 
-from .actions import (BUTTON_IDS, DesktopActions, DesktopConfigStore, apply_local_assignment, ExecutionSelection, ToggleState,
+from .actions import (BUTTON_IDS, BUTTON_NAMES, DesktopActions, DesktopConfigStore, apply_local_assignment, ExecutionSelection, ToggleState,
                       focused_context, resolve_config, restore_focus, steps_send_input)
 from .context import NiriFocusObserver
 from .event_session import EventSession
@@ -430,7 +430,7 @@ class DesktopController:
             self.error = None
             trigger = (self.effective_config or self.config)["ring_button"]
             self.notify("Enabled · manual Actions Ring and configured button shortcuts." if trigger is None else
-                        f"Enabled · press button {trigger} once, then click an action.")
+                        f"Enabled · press the {BUTTON_NAMES.get(trigger, f'button {trigger}').lower()} once, then click an action.")
             if self.context_available is False:
                 self.notify(self.message + " Application profiles unavailable; General assignments remain active.")
             self._configure_context()

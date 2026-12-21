@@ -39,7 +39,7 @@ A profile without `ring_button` inherits the persisted root trigger. Explicit `n
 
 With `adapt_to_app` enabled (the default), the active exact-app profile wins, then active General, then root assignments. Disabled adaptation uses General/root while retaining the actual focused app and window for action conditions and focus safety. Changing this preference preserves an already-open ring and running routine; future assignments become live after the listener acknowledges its safe control transition.
 
-The device page's context selector edits the selected exact-app/General scope even when adaptation is disabled. Every local button menu offers **Default**, **Show Actions Ring**, and existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The earlier full-window editor labels its default/root scope explicitly; shared routine definitions remain shared.
+The device page's context selector edits the selected exact-app/General scope even when adaptation is disabled. Every local button menu offers **Default**, **Show Actions Ring**, and existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The full-window editor labels its scope General; shared routine definitions remain shared.
 
 Built-in mouse functions are global hardware settings. Replacing a local assignment with a built-in function first waits for confirmed reporting restoration, then saves the local clear before attempting the hardware write. If the hardware request fails, the local clear remains saved and the status reports both results.
 
@@ -49,7 +49,7 @@ An action may have an `adjustment` object with nonempty `increase` and `decrease
 
 ### Action groups
 
-Expand **Action groups (optional)** in the Actions Ring editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
+Expand **Action groups** in the Actions Ring editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
 
 For example, this optional fragment puts three routines behind the right-hand position (position `"2"`):
 

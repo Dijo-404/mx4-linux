@@ -16,7 +16,7 @@ except ValueError as exc:
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk
 
-from mx4_linux.actions import default_config, validate_config
+from mx4_linux.actions import BUTTON_NAMES, default_config, validate_config
 from mx4_linux.desktop_editor import ApplicationPicker, DesktopEditor, _DraftError, _step_values, _values_step
 
 
@@ -389,9 +389,13 @@ def test_manual_trigger_and_all_six_button_rows_preserve_overrides_and_adjustmen
     choice.set_selected(editor.choice_ids.index('copy') + 2)
     assert editor.config['ring_button'] is None
     assert editor.config['button_bindings']['416'] == 'copy'
-    assert 'Manual' in editor.trigger_row.get_subtitle() and 'None' not in editor.trigger_row.get_subtitle()
+    assert editor.trigger_row.get_subtitle() == 'No button · set one in Button shortcuts'
+    assert 'Show Actions Ring under Button shortcuts' in editor.ring_intro.get_text()
     dict(editor.binding_choices)[83].set_selected(1)
     assert editor.config['ring_button'] == 83
+    name = BUTTON_NAMES[83]
+    assert editor.trigger_row.get_subtitle().startswith(name)
+    assert f'Press the {name.lower()} once' in editor.ring_intro.get_text()
     assert '83' not in editor.config['button_bindings']
     assert editor.config['button_bindings']['416'] == 'copy'
     assert SHOW_RING not in editor.config.values()
@@ -492,10 +496,13 @@ def test_escape_dismisses_application_picker_before_leaving_editor(editor, monke
     monkeypatch.setattr(module, "installed_applications", lambda: [])
     closed = []
     monkeypatch.setattr(editor, "close", lambda: closed.append(True))
+    row = editor.ring_application_box.get_ancestor(Adw.PreferencesRow)
+    assert not row.get_visible()
     editor._open_ring_application_picker()
-    assert editor.ring_application_box.get_visible()
+    assert editor.ring_application_box.get_visible() and row.get_visible()
     assert editor._key_pressed(None, Gdk.KEY_Escape, 0, 0)
     assert not editor.ring_application_box.get_visible() and closed == []
+    assert not row.get_visible()
     assert editor._key_pressed(None, Gdk.KEY_Escape, 0, 0)
     assert closed == [True]
 

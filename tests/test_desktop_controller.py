@@ -239,6 +239,7 @@ def test_context_profile_becomes_live_only_after_worker_ack(runtime):
 def test_first_ring_press_after_ready_does_not_wait_for_redundant_configuration(runtime):
     runtime.open_ring = Mock()
     runtime.event({'type': 'ready'})
+    assert runtime.notify.call_args_list[0].args[0].startswith('Enabled · press the haptic panel once')
     runtime.session.configure.assert_not_called()
     runtime.event({'type': 'button', 'control': 416, 'pressed': True})
     runtime.open_ring.assert_called_once_with(from_button=True)

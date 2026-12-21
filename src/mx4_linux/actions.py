@@ -38,6 +38,8 @@ MAX_DELAY_MS = 30_000
 MAX_TOTAL_DELAY_MS = 60_000
 MAX_RUN_SECONDS = 120
 BUTTON_IDS = frozenset({82, 83, 86, 195, 196, 416})
+BUTTON_NAMES = {82: "Middle button", 83: "Back button", 86: "Forward button",
+                195: "Gesture button", 196: "Wheel mode button", 416: "Haptic panel"}
 ACTION_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}\Z")
 THEME_ICON = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
 SHOW_RING = object()  # UI-only choice; never persisted as an action ID.
