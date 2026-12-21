@@ -34,7 +34,7 @@ def test_step_fields_preserve_values_and_literal_arguments(step):
 
 @pytest.fixture
 def editor(request):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native editor interaction tests")
     Adw.init()
 

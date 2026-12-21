@@ -122,9 +122,9 @@ def _pump(condition, timeout=5):
 @pytest.fixture
 def native_renderer():
     pytest.importorskip('gi')
-    from mx4_linux.gtk_support import Gtk
+    from mx4_linux.gtk_support import Gdk, Gtk
     from mx4_linux.model_renderer import ModelRenderer
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip('Native display required')
     renderer = ModelRenderer()
     window = Gtk.Window(default_width=500, default_height=420, child=renderer)

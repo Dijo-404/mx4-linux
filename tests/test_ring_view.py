@@ -21,7 +21,7 @@ from mx4_linux.ring_model import BUTTON_RADIUS, ORBIT_RADIUS, button_center
 
 @pytest.fixture
 def preview(monkeypatch):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native ring interaction tests")
     Adw.init()
     monkeypatch.setattr(ring, "Layer", None)

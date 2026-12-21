@@ -52,8 +52,8 @@ def test_baked_camera_centers_preserve_original_surface_registration():
 @pytest.fixture
 def native_settings():
     pytest.importorskip('gi')
-    from mx4_linux.gtk_support import Adw, Gtk
-    if not Gtk.init_check():
+    from mx4_linux.gtk_support import Adw, Gdk, Gtk
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip('Native display required')
     Adw.init()
     settings = Gtk.Settings.get_default()
