@@ -829,3 +829,26 @@ def test_adapt_preference_does_not_stop_or_dismiss_pinned_ring(window):
     window.desktop.ring.dismiss.assert_not_called()
     assert window.desktop._ring_config is snapshot and window.desktop.target is target
     window.desktop.ring = None
+
+
+def test_settings_link_rows_and_guide_links_navigate(window):
+    def find(widget, predicate):
+        if predicate(widget):
+            return widget
+        child = widget.get_first_child()
+        while child:
+            result = find(child, predicate)
+            if result:
+                return result
+            child = child.get_next_sibling()
+    window.navigate('settings')
+    row = find(window.shell.device_body, lambda w: isinstance(w, Adw.ActionRow) and w.get_title() == 'Feature guide')
+    assert row.get_activatable()
+    row.activate()
+    assert window.route == 'guide'
+    guide = window.shell.stack.get_child_by_name('guide')
+    link = find(guide, lambda w: isinstance(w, Gtk.Button) and w.has_css_class('mx4-quick-link'))
+    assert find(link, lambda w: isinstance(w, Gtk.Label) and w.get_label() == 'Make each button yours')
+    link.emit('clicked')
+    assert window.route == 'buttons'
+    window.backend.scan.assert_not_called()

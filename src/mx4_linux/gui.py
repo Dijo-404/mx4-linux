@@ -562,9 +562,9 @@ class ControlWindow(Adw.ApplicationWindow):
         elif kind == "range":
             # Inspector width is about a third of the window. Stack range
             # labels above their editor instead of squeezing text beside it.
-            row = Adw.PreferencesRow()
+            row = Adw.PreferencesRow(activatable=False)
             content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                              margin_start=14, margin_end=14, margin_top=12, margin_bottom=12)
+                              margin_start=4, margin_end=4, margin_top=12, margin_bottom=12)
             heading = Gtk.Label(label=setting["label"], xalign=0, wrap=True)
             heading.add_css_class("heading")
             content.append(heading)

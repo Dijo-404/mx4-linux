@@ -38,9 +38,9 @@ def button(text, callback, *, icon=None):
     return widget
 
 
-def page_box(spacing=18):
+def page_box(spacing=18, margin=24):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing,
-                   margin_start=24, margin_end=24, margin_top=18, margin_bottom=24)
+                   margin_start=margin, margin_end=margin, margin_top=18, margin_bottom=24)
 
 
 def scroll(child):
@@ -87,10 +87,10 @@ def bounded_dropdown(strings, *, accessible_name, max_chars=18):
 
 def choice_row(title, subtitle, widget):
     """Use the full inspector width for choices, independently of help text."""
-    row = Adw.PreferencesRow(use_markup=False)
+    row = Adw.PreferencesRow(use_markup=False, activatable=False)
     row.set_title(title)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                   margin_start=12, margin_end=12, margin_top=12, margin_bottom=12)
+                   margin_start=4, margin_end=4, margin_top=12, margin_bottom=12)
     copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     copy.append(label(title))
     if subtitle:
@@ -103,6 +103,36 @@ def choice_row(title, subtitle, widget):
     widget.set_valign(Gtk.Align.CENTER)
     body.append(widget)
     row.set_child(body)
+    return row
+
+
+def quick_link(title, detail, callback, marker='[+]'):
+    """The home page's whole-row link: marker, title, muted detail and arrow."""
+    link = button(title, callback)
+    link.add_css_class('mx4-quick-link')
+    content = Gtk.Box(spacing=12)
+    content.append(label(marker, 'mx4-nav-marker'))
+    copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+    copy.append(label(title, 'heading'))
+    copy.append(label(detail, 'mx4-subtle'))
+    content.append(copy)
+    arrow = label('->', 'mx4-nav-marker')
+    arrow.add_css_class('mx4-arrow')
+    content.append(arrow)
+    link.set_child(content)
+    link.update_property([Gtk.AccessibleProperty.DESCRIPTION], [detail])
+    return link
+
+
+def link_row(title, subtitle, callback):
+    """A navigation row inside a list: the whole row activates, the arrow is decoration."""
+    row = Adw.ActionRow(title=title, subtitle=subtitle, use_markup=False, activatable=True)
+    row.set_subtitle_lines(3)
+    arrow = label('->', 'mx4-nav-marker')
+    arrow.add_css_class('mx4-arrow')
+    arrow.update_state([Gtk.AccessibleState.HIDDEN], [True])
+    row.add_suffix(arrow)
+    row.connect('activated', lambda *_: callback())
     return row
 
 
@@ -136,7 +166,7 @@ class ReferenceShell:
         self.heading.set_wrap(False)
         self.heading.set_single_line_mode(True)
         self.heading.set_ellipsize(Pango.EllipsizeMode.END)
-        self.heading.set_max_width_chars(22)
+        self.heading.set_max_width_chars(30)
         self.header.pack_start(self.heading)
         self.utilities = Gtk.Box(spacing=4)
         self.motion_button = Gtk.ToggleButton(icon_name='media-playback-pause-symbolic')
@@ -219,13 +249,13 @@ class ReferenceShell:
         self.actions_box = page_box()
         self.actions_box.append(label('Your shortcuts, one gesture away', 'mx4-heading'))
         self.actions_box.append(label('Customize the ring and build local routines. Selecting or editing an action never runs it.', 'mx4-subtle'))
-        self.stack.add_named(scroll(Adw.Clamp(child=self.actions_box, maximum_size=800)), 'actions')
+        self.stack.add_named(scroll(Adw.Clamp(child=self.actions_box, maximum_size=760)), 'actions')
         profiles = page_box()
         profiles.append(label('A setup for every task', 'mx4-heading'))
         profiles.append(label('Save confirmed hardware settings for this mouse. Button shortcuts and ring positions are configured separately.', 'mx4-subtle'))
         self.profile_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
         profiles.append(self.profile_controls)
-        self.stack.add_named(scroll(Adw.Clamp(child=profiles, maximum_size=800)), 'profiles')
+        self.stack.add_named(scroll(Adw.Clamp(child=profiles, maximum_size=760)), 'profiles')
         self.build_application()
         self.build_configuration()
         self.build_guide()
@@ -317,19 +347,7 @@ class ReferenceShell:
             ('Actions Ring', 'Your shortcuts, one gesture away', 'ring'),
             ('Smart Actions', 'Make a routine out of repeat tasks', 'smart-actions'),
         ]:
-            shortcut = button(title, lambda route=route: self.window.navigate(route))
-            shortcut.add_css_class('mx4-quick-link')
-            content = Gtk.Box(spacing=12)
-            content.append(label('[+]', 'mx4-nav-marker'))
-            copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
-            copy.append(label(title, 'heading'))
-            copy.append(label(detail, 'mx4-subtle'))
-            content.append(copy)
-            arrow = label('->', 'mx4-nav-marker')
-            arrow.add_css_class('mx4-arrow')
-            content.append(arrow)
-            shortcut.set_child(content)
-            shortcuts.append(shortcut)
+            shortcuts.append(quick_link(title, detail, lambda route=route: self.window.navigate(route)))
         note.append(shortcuts)
         self.home_note = note
         grid.append(note)
@@ -369,18 +387,12 @@ class ReferenceShell:
         behavior.add(background)
         body.append(behavior)
         help_group = Adw.PreferencesGroup(title='Help')
-        row = Adw.ActionRow(title='Learn your mouse', subtitle='An optional guide to controls and local actions.')
-        row.add_suffix(button('Open guide', lambda: self.window.navigate('guide')))
-        help_group.add(row)
-        row = Adw.ActionRow(title='Project support', subtitle='Installation, permissions and issue reports.')
-        row.add_suffix(button('Open support', self.window.open_support))
-        help_group.add(row)
+        help_group.add(link_row('Learn your mouse', 'An optional guide to controls and local actions.', lambda: self.window.navigate('guide')))
+        help_group.add(link_row('Project support', 'Installation, permissions and issue reports.', self.window.open_support))
         body.append(help_group)
         body.append(label('Local assignments and mouse settings work without a vendor account.', 'mx4-subtle'))
         local = Adw.PreferencesGroup(title='Local configuration')
-        row = Adw.ActionRow(title='Configuration files', subtitle='Find your saved actions, preferences and mouse profiles.')
-        row.add_suffix(button('Open', lambda: self.window.navigate('configuration')))
-        local.add(row)
+        local.add(link_row('Configuration files', 'Find your saved actions, preferences and mouse profiles.', lambda: self.window.navigate('configuration')))
         body.append(local)
         self.stack.add_named(scroll(Adw.Clamp(child=body, maximum_size=760)), 'application')
 
@@ -391,8 +403,12 @@ class ReferenceShell:
         body.append(self.configuration_status)
         self.configuration_paths = label(f'Actions and preferences: {self.window.desktop.store.path}\n\nMouse profiles: {self.window.store.path}\n\nRemembered mouse settings: {self.window.remembered.path}')
         self.configuration_paths.set_selectable(True)
+        self.configuration_paths.add_css_class('mx4-paths')
         body.append(self.configuration_paths)
-        body.append(button('Copy configuration locations', lambda: self.copy_text(self.configuration_paths.get_text())))
+        copy = button('Copy configuration locations', lambda: self.copy_text(self.configuration_paths.get_text()))
+        copy.add_css_class('mx4-secondary')
+        copy.set_halign(Gtk.Align.START)
+        body.append(copy)
         body.append(label('Opening this page does not change settings or reset a device.', 'mx4-subtle'))
         self.stack.add_named(scroll(Adw.Clamp(child=body, maximum_size=760)), 'configuration')
 
@@ -400,20 +416,21 @@ class ReferenceShell:
         body = page_box(24)
         body.append(label('Meet your MX Master 4', 'mx4-heading'))
         body.append(label('Choose a feature to explore. You can leave this guide at any time and return from Settings.', 'mx4-subtle'))
-        for title, detail, route in [
+        links = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        links.add_css_class('mx4-quick-links')
+        for number, (title, detail, route) in enumerate([
             ('Make each button yours', 'Select a callout to choose a built-in function or edit its local shortcut.', 'buttons'),
             ('Point, scroll and press', 'Set pointer resolution, wheel behavior and the supported panel threshold.', 'point'),
             ('Feel your actions', 'Adjust physical strength and choose local Actions Ring feedback events.', 'haptics'),
             ('Your paired computers', 'Read the three channels and explicitly request a paired channel.', 'easy-switch'),
             ('Actions, close at hand', 'Preview the ring safely, then build your own local routines.', 'ring'),
-        ]:
-            group = Adw.PreferencesGroup()
-            row = Adw.ActionRow(title=title, subtitle=detail, use_markup=False)
-            row.set_subtitle_lines(3)
-            row.add_suffix(button('Explore', lambda route=route: self.window.navigate(route)))
-            group.add(row)
-            body.append(group)
-        body.append(button('All set · Home', lambda: self.window.navigate('home')))
+        ], 1):
+            links.append(quick_link(title, detail, lambda route=route: self.window.navigate(route), f'[{number}]'))
+        body.append(links)
+        done = button('All set · Home', lambda: self.window.navigate('home'))
+        done.add_css_class('mx4-secondary')
+        done.set_halign(Gtk.Align.START)
+        body.append(done)
         self.stack.add_named(scroll(Adw.Clamp(child=body, maximum_size=760)), 'guide')
 
     def build_connect_page(self, kind, diagnostics=''):
@@ -702,10 +719,10 @@ class ReferenceShell:
         point.add_setter(self.inspector, 'collapsed', True)
         responsive.add_breakpoint(point)
         window.controls.append(responsive)
-        self.device_body = page_box()
+        self.device_body = page_box(16, margin=16)
         self.device_body_scroll = scroll(self.device_body)
         self.inspector_stack.add_named(self.device_body_scroll, 'device-settings')
-        self.host_body = page_box()
+        self.host_body = page_box(16, margin=16)
         self.host_scroll = scroll(self.host_body)
         self.inspector_stack.add_named(self.host_scroll, 'hosts')
         self.targets = {'hosts': self.host_body}
@@ -725,7 +742,7 @@ class ReferenceShell:
             self.window.close_inspector()
 
     def target_page(self, target, description=''):
-        body = page_box(16)
+        body = page_box(16, margin=16)
         if description:
             body.append(label(description, 'mx4-subtle'))
         self.inspector_stack.add_named(scroll(body), target)
@@ -775,7 +792,11 @@ class ReferenceShell:
             item['keys'] = [supported[cid]]
             window.add_setting(native, item)
             body.append(native)
-            body.append(button('Edit Smart Actions', lambda cid=cid: window.desktop.configure(cid=cid, page='actions')))
+            edit = button('Edit Smart Actions', lambda cid=cid: window.desktop.configure(cid=cid, page='actions'))
+            edit.add_css_class('mx4-secondary')
+            edit.set_halign(Gtk.Align.START)
+            edit.set_margin_start(6)  # align with the outlined fields of choice_row above
+            body.append(edit)
 
     def build_local_binding(self, body, cid):
         config = self.effective_config()
@@ -841,7 +862,11 @@ class ReferenceShell:
         handler = power.connect('notify::active', lambda row, _p: self.window.save_local_preference('haptic_power_save', row.get_active()))
         self.preference_widgets[('haptic_power_save', None)] = (power, handler, power.set_active)
         group.add(power)
-        body.append(button('Open Actions Ring', lambda: self.window.navigate('ring')))
+        ring = button('Open Actions Ring', lambda: self.window.navigate('ring'))
+        ring.add_css_class('mx4-secondary')
+        ring.set_halign(Gtk.Align.START)
+        ring.set_margin_start(6)
+        body.append(ring)
 
     def copy_text(self, text):
         Gdk.Display.get_default().get_clipboard().set(text)
@@ -864,19 +889,15 @@ class ReferenceShell:
                 self.metadata_copy_buttons[field] = copy
             group.add(row)
         group.add(Adw.ActionRow(title='Connection', subtitle=self.connection_summary(), use_markup=False))
-        row = Adw.ActionRow(title='Local hardware profiles', subtitle='Save and apply confirmed settings for this mouse.')
-        row.add_suffix(button('Open', lambda: self.window.navigate('profiles')))
-        group.add(row)
-        row = Adw.ActionRow(title='Configuration files', subtitle='Find your saved actions, preferences and mouse profiles.')
-        row.add_suffix(button('Open', lambda: self.window.navigate('configuration')))
-        group.add(row)
-        row = Adw.ActionRow(title='Feature guide')
-        row.add_suffix(button('Start', lambda: self.window.navigate('guide')))
-        group.add(row)
-        row = Adw.ActionRow(title='Support')
-        row.add_suffix(button('Open', self.window.open_support))
-        group.add(row)
-        self.host_body.append(button('Configure Actions Ring', lambda: self.window.navigate('ring')))
+        group.add(link_row('Local hardware profiles', 'Save and apply confirmed settings for this mouse.', lambda: self.window.navigate('profiles')))
+        group.add(link_row('Configuration files', 'Find your saved actions, preferences and mouse profiles.', lambda: self.window.navigate('configuration')))
+        group.add(link_row('Feature guide', '', lambda: self.window.navigate('guide')))
+        group.add(link_row('Support', '', self.window.open_support))
+        ring = button('Configure Actions Ring', lambda: self.window.navigate('ring'))
+        ring.add_css_class('mx4-secondary')
+        ring.set_halign(Gtk.Align.START)
+        ring.set_margin_start(6)
+        self.host_body.append(ring)
         self.host_body.append(label('Switch requests are sent once. The mouse may disconnect; the app does not assume a successful channel change.', 'mx4-subtle'))
 
     def callout_specs(self):
@@ -992,7 +1013,7 @@ class ReferenceShell:
     def set_narrow(self, narrow):
         self.narrow = narrow
         self.window.add_css_class('mx4-compact') if narrow else self.window.remove_css_class('mx4-compact')
-        self.heading.set_max_width_chars(12 if narrow else 22)
+        self.heading.set_max_width_chars(12 if narrow else 30)
         if hasattr(self, 'add_device_button'):
             if narrow:
                 self.add_device_button.set_icon_name('list-add-symbolic')
