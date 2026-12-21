@@ -76,3 +76,16 @@ The application now uses eight separate native icon buttons, a small center clos
 Final local checks: **401 Python tests and 32 subtests**, five Node launcher tests, Ruff, compilation, whitespace checks and 35 local documentation links passed. The mapped GTK smoke checks pass on Wayland and X11, including groups and finite/reduced-motion behavior. The actual npm archive was installed into a temporary prefix, its native runtime was set up, and that installed runtime passed the updated GTK group smoke check. Native snapshots were inspected on light and dark backgrounds, with six-child menus and long labels. Source screenshots are in `docs/assets/`; a four-second scripted GTK preview is generated under ignored `evidence/artifacts/actions-ring-demo.mp4`. Captures contain only the application's widgets, and selection callbacks did not execute routines.
 
 This follow-up did not write physical mouse settings, enable diversion, play haptics or execute user routines. Interactive panel selection, haptic feel, Bluetooth and reconnect checks remain open. Changes are committed locally on the existing improvement branch; hosted CI and registry publication were not run.
+
+## Hardware follow-up · 2026-12-21
+
+Environment: Arch Linux, Niri / Wayland, MX Master 4 on a Bolt receiver.
+
+- **Mouse integration and Actions Ring:** enabled from the GUI; the haptic panel opened the ring and actions ran. Passed.
+- **Power off and on:** the same event worker process survived and the ring worked again right away. Passed.
+- **Button assignment saved while integration ran:** integration stayed on and the event worker process was unchanged. Passed.
+- **Login service:** `install-desktop.sh --autostart` installed the user unit; the service started without a window and restored integration from the saved intent. A real reboot and login check is still open.
+- **Haptic strength writes:** `mx4-linux set DEVICE haptic-level` with 55, 33, 0 and 60 each returned an exact readback; the mouse was left at its original 60.
+- **Automated checks:** 1309 Python tests and 32 subtests, Ruff, compilation, shell syntax, both udev rules, Node launcher tests and the npm package check passed.
+
+A code audit on the same day found two user-visible defects, not fixed yet. First, the event worker stops ring haptics for the rest of the session after one failed pulse, including when strength was 0 at the first pulse. Second, a SmartShift write while the wheel free-spins fails readback, which can stop a remembered or profile restore at that step. Bluetooth, physical DPI, wheel and press-force changes remain unchecked.
