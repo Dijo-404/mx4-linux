@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 pytest.importorskip('gi')
-from mx4_linux.gtk_support import Adw, Gio, GLib, Gtk
+from mx4_linux.gtk_support import Adw, Gdk, Gio, GLib, Gtk
 from mx4_linux.gui import ControlWindow
 
 
@@ -23,7 +23,7 @@ def settle(window):
 
 @pytest.fixture
 def window(tmp_path, monkeypatch):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip('Native display required')
     Adw.init()
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))

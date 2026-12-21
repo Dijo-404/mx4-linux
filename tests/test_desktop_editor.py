@@ -34,7 +34,7 @@ def test_step_fields_preserve_values_and_literal_arguments(step):
 
 @pytest.fixture
 def editor(request):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native editor interaction tests")
     Adw.init()
 
@@ -566,3 +566,12 @@ def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
     candidate = validate_config(editor._candidate())
     assert len(candidate["actions"]) == MAX_ACTIONS
     assert candidate["actions"][candidate["ring"][0]]["steps"] == [{"type": "application", "desktop_id": "editor.desktop"}]
+
+
+def test_length_limit_uses_text_delegate_before_libadwaita_1_6():
+    from types import SimpleNamespace
+    from mx4_linux.desktop_editor import _limit_length
+    limits = []
+    delegate = SimpleNamespace(set_max_length=limits.append)
+    _limit_length(SimpleNamespace(get_delegate=lambda: delegate), 64)
+    assert limits == [64]

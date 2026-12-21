@@ -24,7 +24,7 @@ def settle(window):
 
 @pytest.fixture
 def window(tmp_path, monkeypatch):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native control tests")
     Adw.init()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))

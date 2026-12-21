@@ -20,7 +20,7 @@ from mx4_linux.ring_preview import RingPreview
 
 @pytest.fixture
 def preview():
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native ring preview tests")
     Adw.init()
     selected = []

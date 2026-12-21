@@ -81,6 +81,14 @@ def _values_step(values):
     return {"type": kind, "action": value, "args": shlex.split(values["extra"])}
 
 
+
+def _limit_length(row, length):
+    """Cap an EntryRow; libadwaita before 1.6 only exposes the limit on its Gtk.Text delegate."""
+    if hasattr(row, "set_max_length"):
+        row.set_max_length(length)
+    else:
+        row.get_delegate().set_max_length(length)
+
 class _DraftError(ValueError):
     def __init__(self, action_id, message):
         super().__init__(message)
@@ -471,11 +479,11 @@ class DesktopEditor(Adw.Window):
 
         fields = Adw.PreferencesGroup(title="Routine details")
         self.name_entry = Adw.EntryRow(title="Name")
-        self.name_entry.set_max_length(80)
+        _limit_length(self.name_entry, 80)
         self.id_entry = Adw.EntryRow(title="Action ID")
-        self.id_entry.set_max_length(64)
+        _limit_length(self.id_entry, 64)
         self.app_entry = Adw.EntryRow(title="Only in this application (optional)")
-        self.app_entry.set_max_length(256)
+        _limit_length(self.app_entry, 256)
         for widget in (self.name_entry, self.id_entry, self.app_entry):
             widget.connect("changed", self._draft_changed)
         fields.add(self.name_entry)

@@ -373,8 +373,8 @@ def test_toggle_skipped_condition_and_removed_toggle_do_not_resume_old_cycle(mon
 
 def test_native_utility_widgets_build_hidden_and_cleanup_all_timer_paths(monkeypatch):
     from mx4_linux.local_utilities import UtilityWindows
-    from mx4_linux.gtk_support import Adw, GLib, Gtk
-    if not Gtk.init_check():
+    from mx4_linux.gtk_support import Adw, Gdk, GLib, Gtk
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip('A graphical session is required for hidden native widget construction')
     Adw.init()
     parent = Adw.Window()

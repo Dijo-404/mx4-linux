@@ -21,7 +21,7 @@ from mx4_linux.ring_model import BUTTON_RADIUS, ORBIT_RADIUS, button_center
 
 @pytest.fixture
 def preview(monkeypatch):
-    if not Gtk.init_check():
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
         pytest.skip("A graphical session is needed for native ring interaction tests")
     Adw.init()
     monkeypatch.setattr(ring, "Layer", None)
@@ -996,3 +996,19 @@ def test_center_dot_carries_a_close_mark_that_scales(preview, scale):
     assert window.dot_icon.get_icon_name() == "window-close-symbolic"
     assert window.dot_icon.get_pixel_size() == round(ring.DOT_ICON_SIZE * scale / 100)
     assert window.dot_icon.get_pixel_size() < window.geometry.size(ring.DOT_RADIUS * 2)
+
+
+def test_input_passthrough_restores_full_input_when_none_is_rejected():
+    regions = []
+
+    class OldSurface:
+        def set_input_region(self, region):
+            if region is None:
+                raise TypeError("Argument 1 does not allow None as a value")
+            regions.append(region)
+
+    fake = SimpleNamespace(get_surface=OldSurface)
+    ring.ActionsRing.set_input_passthrough(fake, True)
+    ring.ActionsRing.set_input_passthrough(fake, False)
+    assert regions[0].is_empty()
+    assert regions[1].contains_point(4000, 4000)

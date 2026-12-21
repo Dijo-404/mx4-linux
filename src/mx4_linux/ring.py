@@ -429,8 +429,13 @@ class ActionsRing(Gtk.Window):
 
     def set_input_passthrough(self, passthrough):
         surface = self.get_surface()
-        if surface is not None:
+        if surface is None:
+            return
+        try:
             surface.set_input_region(cairo.Region() if passthrough else None)
+        except TypeError:
+            # GTK < 4.16 annotations reject None; an oversized region (clipped to the surface) restores full input.
+            surface.set_input_region(cairo.Region(cairo.RectangleInt(0, 0, 1 << 15, 1 << 15)))
 
     def dismiss(self):
         if self.state.visible:
