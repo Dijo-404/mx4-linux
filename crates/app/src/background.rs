@@ -9,8 +9,9 @@ use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
+use std::thread::{self, JoinHandle};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, bail};
 use gtk::glib;
 
 /// A cancellation shared with a worker thread. It is set once and never cleared.
@@ -51,16 +52,53 @@ impl Epoch {
     }
 }
 
+/// The threads that wait for the jobs of dropped workers.
+static ENDING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// Wait for the jobs of all dropped workers, so that the exit of the process loses no save.
+///
+/// Call it when the application has given up its name: a hung job must not hold up its successor.
+pub fn finish() {
+    let ending = std::mem::take(&mut *ENDING.lock().unwrap_or_else(PoisonError::into_inner));
+    for thread in ending {
+        // It only drops a pool, whose jobs catch their own panics.
+        let _ = thread.join();
+    }
+}
+
 /// One background thread that runs its jobs in order.
+///
+/// Dropping it does not wait. Jobs that still run or wait are completed, see [`finish`], unless
+/// the worker was closed.
 pub struct Worker {
-    pool: glib::ThreadPool,
+    /// `None` only while it is dropped.
+    pool: Option<glib::ThreadPool>,
+    closed: Flag,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // The pool joins its thread when it is dropped, which may take as long as a hung mouse.
+        let pool = self.pool.take();
+        if let Ok(thread) = thread::Builder::new().spawn(move || drop(pool)) {
+            let mut ending = ENDING.lock().unwrap_or_else(PoisonError::into_inner);
+            ending.retain(|thread| !thread.is_finished());
+            ending.push(thread);
+        }
+    }
 }
 
 impl Worker {
     pub fn new() -> Result<Self> {
         Ok(Self {
-            pool: glib::ThreadPool::exclusive(1)?,
+            pool: Some(glib::ThreadPool::exclusive(1)?),
+            closed: Flag::default(),
         })
+    }
+
+    /// Let the running job end, but fail every job that has not started.
+    pub fn close(&self) {
+        self.closed.set();
     }
 
     /// Run `work` after all earlier jobs, then `done` on the main thread.
@@ -73,13 +111,21 @@ impl Worker {
         work: impl FnOnce() -> Result<T> + Send + 'static,
         done: impl FnOnce(Result<T>) + 'static,
     ) {
-        let job = self.pool.push_future(work);
+        let closed = self.closed.clone();
+        let work = move || {
+            if closed.is_set() {
+                bail!("The application is closing.");
+            }
+            work()
+        };
+        let pool = self.pool.as_ref().context("The worker has ended.");
+        let job = pool.and_then(|pool| Ok(pool.push_future(work)?));
         glib::spawn_future_local(async move {
             done(match job {
                 Ok(job) => job.await.unwrap_or_else(|_| {
                     Err(anyhow!("The background operation stopped unexpectedly."))
                 }),
-                Err(error) => Err(error.into()),
+                Err(error) => Err(error),
             });
         });
     }
@@ -220,6 +266,42 @@ mod tests {
                     "last"
                 ]
             );
+        });
+    }
+
+    #[test]
+    fn dropping_a_worker_waits_for_nothing_and_a_closed_one_skips_its_queue() {
+        main_loop(|context| {
+            for closed in [false, true] {
+                let results = Rc::new(RefCell::new(Vec::new()));
+                let (started, running) = mpsc::channel();
+                let (release, wait) = mpsc::channel::<()>();
+                let worker = Worker::new().unwrap();
+                let report = |results: &Rc<RefCell<Vec<bool>>>| {
+                    let results = results.clone();
+                    move |result: Result<()>| results.borrow_mut().push(result.is_ok())
+                };
+                worker.run(
+                    move || {
+                        started.send(())?;
+                        Ok(wait.recv()?)
+                    },
+                    report(&results),
+                );
+                worker.run(|| Ok(()), report(&results));
+                running.recv().unwrap();
+                if closed {
+                    worker.close();
+                }
+                // It would never return if it waited for the running job.
+                drop(worker);
+                release.send(()).unwrap();
+                finish();
+                while results.borrow().len() < 2 {
+                    context.iteration(true);
+                }
+                assert_eq!(*results.borrow(), [true, !closed]);
+            }
         });
     }
 

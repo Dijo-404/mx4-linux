@@ -52,7 +52,7 @@ struct Probe {
 impl PointerLocator {
     /// `found` runs at most once: with the pointer, or with `None` after a short wait.
     pub fn locate(display: &gdk::Display, found: impl FnOnce(Option<Pointer>) + 'static) -> Self {
-        let locator = Self::start(TIMEOUT, found);
+        let locator = Self::new(found);
         let windows: Vec<gtk::Window> = display
             .monitors()
             .iter::<gdk::Monitor>()
@@ -65,13 +65,27 @@ impl PointerLocator {
         for window in windows {
             window.present();
         }
+        // Last: the first window initialises the renderer, which must not use up the wait.
+        locator.arm(TIMEOUT);
         locator
     }
 
-    fn start(timeout: Duration, found: impl FnOnce(Option<Pointer>) + 'static) -> Self {
-        let slot: Rc<RefCell<Option<Probe>>> = Rc::default();
-        let weak = Rc::downgrade(&slot);
-        let timeout = glib::timeout_add_local_once(timeout, move || {
+    fn new(found: impl FnOnce(Option<Pointer>) + 'static) -> Self {
+        Self(Rc::new(RefCell::new(Some(Probe {
+            windows: Vec::new(),
+            timeout: None,
+            found: Box::new(found),
+        }))))
+    }
+
+    /// Give up after `timeout`, unless the pointer is found already.
+    fn arm(&self, timeout: Duration) {
+        let mut slot = self.0.borrow_mut();
+        let Some(probe) = slot.as_mut() else {
+            return;
+        };
+        let weak = Rc::downgrade(&self.0);
+        probe.timeout = Some(glib::timeout_add_local_once(timeout, move || {
             if let Some(slot) = weak.upgrade() {
                 // This source is already dispatching, so there is nothing left to remove.
                 if let Some(probe) = slot.borrow_mut().as_mut() {
@@ -79,13 +93,7 @@ impl PointerLocator {
                 }
                 finish(&slot, None);
             }
-        });
-        slot.replace(Some(Probe {
-            windows: Vec::new(),
-            timeout: Some(timeout),
-            found: Box::new(found),
         }));
-        Self(slot)
     }
 
     fn probe_window(&self, monitor: gdk::Monitor) -> gtk::Window {
@@ -215,16 +223,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_wait_starts_only_when_armed_and_never_after_an_answer() {
+        crate::testing::main_loop(|context| {
+            let answers = Rc::new(Cell::new(0));
+            let count = answers.clone();
+            let locator = PointerLocator::new(move |_| count.set(count.get() + 1));
+            // The time that the windows take to open does not count.
+            let waits = |locator: &PointerLocator| {
+                let slot = locator.0.borrow();
+                slot.as_ref().is_some_and(|probe| probe.timeout.is_some())
+            };
+            assert!(!waits(&locator));
+            finish(&locator.0, None);
+            locator.arm(Duration::ZERO);
+            context.iteration(false);
+            assert!(!waits(&locator) && answers.get() == 1);
+        });
+    }
+
     /// A started locator with two ordinary windows, and the answers it gave.
     fn probe(timeout: Duration) -> (PointerLocator, Rc<Cell<u32>>, Vec<gtk::Window>) {
         let answers = Rc::new(Cell::new(0));
         let count = answers.clone();
-        let locator = PointerLocator::start(timeout, move |pointer| {
+        let locator = PointerLocator::new(move |pointer| {
             assert!(pointer.is_none());
             count.set(count.get() + 1);
         });
         let windows = vec![gtk::Window::new(), gtk::Window::new()];
         locator.0.borrow_mut().as_mut().unwrap().windows = windows.clone();
+        locator.arm(timeout);
         (locator, answers, windows)
     }
 
