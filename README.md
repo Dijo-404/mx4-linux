@@ -3,7 +3,7 @@
 <div align="center">
 
 <picture>
-  <img src="src/mx4_linux/icons/io.github.mx4linux.Control.svg" alt="MX4 Linux logo" width="110" />
+  <img src="crates/app/icons/io.github.mx4linux.Control.svg" alt="MX4 Linux logo" width="110" />
 </picture>
 
 # MX4 Linux
@@ -12,7 +12,7 @@
 
 ![Status: early development](https://img.shields.io/badge/status-early_development-555555?style=for-the-badge)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-555555?style=for-the-badge)](LICENSE)
-![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-555555?style=for-the-badge&logo=python&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-555555?style=for-the-badge&logo=rust&logoColor=white)
 ![GTK 4](https://img.shields.io/badge/GTK-4-555555?style=for-the-badge&logo=gtk&logoColor=white)
 
 [Quick start](#quick-start) · [Features](#features) · [Usage](#usage) · [Troubleshooting](#troubleshooting) · [Documentation](#documentation)
@@ -29,11 +29,11 @@
 </p>
 
 > [!NOTE]
-> **MX4 Linux is in early development.** On a Bolt receiver, mouse integration, the Actions Ring, reconnecting after a power cycle, button saves and haptic strength writes have been checked on real hardware. Bluetooth, reboot autostart and some physical settings still need checks. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
+> **MX4 Linux is in early development.** Version 0.3 is a complete rewrite in Rust. Its tests use a simulated mouse; the checks on a real mouse that are on record were made with 0.2. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
 
 ## Overview
 
-MX4 Linux is a GTK 4 / Libadwaita app and CLI for MX Master 4 owners on Linux. It reads what your mouse supports through Solaar's HID++ code and shows only those settings. Its desktop actions target Niri on Wayland. It needs no Logitech software and sends nothing over the network.
+MX4 Linux is a GTK 4 / Libadwaita app and CLI for MX Master 4 owners on Linux. It talks HID++ to the mouse directly, reads what the mouse supports and shows only those settings. Its desktop actions target Niri on Wayland. It is one native program written in Rust. It needs no Logitech software, no Solaar and no Python, and sends nothing over the network.
 
 Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an action to copy, paste, take a screenshot, open a terminal, switch Niri workspaces or run your own **Smart Actions**. You never have to open the settings window.
 
@@ -94,13 +94,12 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 
 | Requirement | Details |
 | :--- | :--- |
-| **OS** | Linux. Tested on Arch Linux with Niri on Wayland. Other distributions and architectures are not validated. |
-| **Runtime** | Python 3.11+ with your distribution's Python GObject bindings. |
-| **GUI** | GTK 4.12+ and Libadwaita 1.4+. The CLI hardware and configuration commands need no graphical session. |
-| **Fonts** | Fontconfig and JetBrains Mono. Setup installs the bundled OFL-licensed fonts when they are missing. |
-| **Mouse access** | An MX Master 4 on Bolt or Bluetooth, with read/write access to its hidraw interface. Live checks used Bolt. |
-| **Desktop features** | Niri in a Wayland session, and `gtk4-layer-shell` (library and typelib) for the ring overlay. |
-| **Optional** | `wtype` for native keyboard input. Setup can build a pinned wtype 0.4. `/dev/uinput` access is needed for shortcuts with Super, media, volume, brightness or Print keys, for Alt+Tab, Alt+Grave and Alt+F4, and for all shortcuts without wtype. A Niri or [**Run command** step](docs/desktop-features.md#create-a-smart-action) does not need it. |
+| **OS** | Linux on x86-64 with glibc 2.39 or later: current Arch Linux and Fedora, Ubuntu 24.04 and later. Tested on Arch Linux with Niri on Wayland. Other architectures can build from source and are not validated. |
+| **GUI** | GTK 4.12+ and Libadwaita 1.5+. The CLI hardware and configuration commands need the libraries, but no graphical session. |
+| **Fonts** | JetBrains Mono. The installer adds the bundled OFL-licensed fonts when they are missing. |
+| **Mouse access** | An MX Master 4 on Bolt or Bluetooth, with read/write access to its hidraw interface. |
+| **Desktop features** | Niri in a Wayland session. The library for the ring overlay, `gtk4-layer-shell`, is part of the release. |
+| **Optional** | `wtype` for native keyboard input and `wl-clipboard` for clipboard steps. `/dev/uinput` access is needed for shortcuts with Super, media, volume, brightness or Print keys, for Alt+Tab, Alt+Grave and Alt+F4, and for all shortcuts without wtype. A Niri or [**Run command** step](docs/desktop-features.md#create-a-smart-action) does not need it. |
 
 Distribution package names are in the [installation guide](docs/install.md).
 
@@ -112,21 +111,21 @@ Install everything with one command:
 curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
 ```
 
-The installer downloads the latest release to `~/.local/share/mx4-linux/app` and installs:
+The installer downloads the latest release, checks its SHA-256 checksum and installs for your user:
 
-- the Python environment, with pinned Solaar 1.1.20;
+- the program in `~/.local/share/mx4-linux/app`;
 - the mouse access rule, which asks for your sudo password;
-- the app launcher;
+- the app launcher, icon and, if missing, the font;
 - a `mx4-linux` command in `~/.local/bin`.
 
-Run the same command again to update; quit MX4 Linux first. It starts the login service again if login autostart is enabled.
+Run the same command again to update; quit MX4 Linux first. The login service is stopped and started again for you. An installation of 0.2 is replaced, including its Python environment, and your settings, routines and profiles are kept.
 
 | Option | Effect |
 | :--- | :--- |
-| `--deps` | Install missing system packages (GTK 4, Libadwaita, Python GObject, python-evdev, dbus-python, git) with pacman, apt or dnf, after asking you. Without it, the installer prints the command to run. |
+| `--deps` | Install missing system packages (GTK 4, Libadwaita, Fontconfig, wtype) with pacman, apt or dnf, after asking you. Without it, the installer prints the command to run. |
 | `--autostart` | Start MX4 Linux hidden at login, so enabled mouse integration comes back after a reboot. |
 | `--no-access-rule` | Skip the udev rule. You can install it later with `scripts/install-udev-rule.sh`. |
-| `--ref REF` | Install a tag or branch, for example `--ref main` for the latest development version. |
+| `--ref REF` | Install another release, for example `--ref v0.3.0`, or build a branch from source, for example `--ref main`. |
 | `--dir PATH` | Install somewhere else. |
 
 To read the script before running it, download it first: `curl -fsSLO https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh && less install.sh && bash install.sh --deps`.
@@ -137,42 +136,15 @@ To read the script before running it, download it first: `curl -fsSLO https://ra
 ```bash
 git clone https://github.com/Dijo-404/mx4-linux.git
 cd mx4-linux
-./install.sh --autostart        # or run the steps yourself:
-./scripts/setup.sh              # Python environment in .venv
-./scripts/install-udev-rule.sh  # mouse access rule (uses sudo; preview with --dry-run)
-./scripts/install-desktop.sh    # launcher; add --autostart to start at login
+./install.sh --autostart
 ```
 
-Setup creates `.venv` with system site packages, installs MX4 Linux and pinned Solaar 1.1.20, and builds the optional Wayland keyboard helper when needed. It recreates `.venv` after a Python minor upgrade. `install-desktop.sh --remove-autostart` removes the login service. System package names for other distributions are in the [installation guide](docs/install.md#system-dependencies).
+This compiles the checkout with Cargo and installs the result to the same folder as a release, so you can delete the checkout afterwards. It needs Rust 1.92 or later and the development files of GTK 4, Libadwaita and gtk4-layer-shell; see [building from source](docs/install.md#building-from-source).
 
 </details>
 
 > [!WARNING]
 > Run MX4 Linux as your normal desktop user. If access is denied, install the access rule. Do not launch the GUI with `sudo`.
-
-<details>
-<summary><b>Install with npm instead</b></summary>
-
-The npm package launches the same native GTK app. Install the system dependencies and Node.js 22+, then run from this checkout:
-
-```bash
-npm ci --ignore-scripts
-npm run setup
-npm start
-npm start -- gui --demo
-```
-
-Or build and install the self-contained local package:
-
-```bash
-npm install --global --prefix "$HOME/.local" "./$(npm pack --silent)"
-~/.local/bin/mx4-linux setup
-~/.local/bin/mx4-linux
-```
-
-Add `~/.local/bin` to your `PATH` to call `mx4-linux` directly. Nothing is published to the npm registry yet. npm installation runs no setup hooks. The explicit `setup` command downloads Python dependencies into a versioned user environment, without sudo. GTK and Python GObject stay system dependencies. See [npm installation](docs/install.md#npm-package) for locations, updates and removal.
-
-</details>
 
 <details>
 <summary><b>Update</b></summary>
@@ -184,25 +156,26 @@ git pull --ff-only
 ./install.sh
 ```
 
-If you move the checkout, run `./scripts/install-desktop.sh` again (with `--autostart` if you use it).
+If an update fails, the installed version stays in place.
 
 </details>
 
 <details>
 <summary><b>Uninstall</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu. Then run these in the install folder (`~/.local/share/mx4-linux/app` for a one-command install):
+Choose **Quit MX4 Linux** from the app menu. Then run:
 
 ```bash
-./scripts/install-desktop.sh --remove-autostart
-rm -rf -- .venv .tools
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+"$data/mx4-linux/app/scripts/install-desktop.sh" --remove-autostart
 rm -f -- ~/.local/bin/mx4-linux
-rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
-rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
-rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
+rm -f -- "$data/applications/io.github.mx4linux.Control.desktop"
+rm -f -- "$data/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
+rm -rf -- "$data/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
+rm -rf -- "$data/mx4-linux/app"
 ```
 
-After a one-command install, delete the install folder itself last: `rm -rf -- ~/.local/share/mx4-linux/app`. Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`; the integration choice and remembered mouse settings stay in `${XDG_STATE_HOME:-$HOME/.local/state}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove these and the udev rule.
+Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`; the integration choice and remembered mouse settings stay in `${XDG_STATE_HOME:-$HOME/.local/state}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove these and the udev rule.
 
 </details>
 
@@ -228,7 +201,7 @@ To add an app to the ring, open the Actions Ring editor and choose **Add applica
 
 ### Commands
 
-The installer puts `mx4-linux` in `~/.local/bin`. In a manual checkout, use `.venv/bin/mx4-linux`.
+The installer puts `mx4-linux` in `~/.local/bin`. In a checkout, `cargo run --release --` runs it without installing.
 
 | Command | Description |
 | :--- | :--- |
@@ -326,9 +299,7 @@ Without a saved file, the ring holds Overview, Screenshot, Terminal, Next worksp
 | `XDG_STATE_HOME` | State root for integration intent and remembered settings; defaults to `~/.local/state`. |
 | `XDG_DATA_HOME` | Launcher and icon root; defaults to `~/.local/share`. |
 | `TERMINAL` | Preferred terminal for the default Terminal action, if executable. |
-| `PYTHON` | System Python used by source setup or `mx4-linux setup`; defaults to `python3`. |
-| `MX4_LINUX_PYTHON` | npm launcher override for an existing Python environment with the runtime dependencies. |
-| `WAYLAND_DISPLAY` | Identifies the Wayland session for native input and helper setup. |
+| `WAYLAND_DISPLAY`, `NIRI_SOCKET` | Identify the Wayland session for native input, and Niri for focus and actions. |
 | `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP` | Shown in `doctor` diagnostics. |
 
 </details>
@@ -338,9 +309,8 @@ Without a saved file, the ring holds Overview, Screenshot, Terminal, Next worksp
 
 | Path | Contents |
 | :--- | :--- |
-| `$XDG_DATA_HOME/mx4-linux/app/` | The one-command install (a git checkout), unless `--dir` was given. |
+| `$XDG_DATA_HOME/mx4-linux/app/` | The program, its scripts and licences, unless `--dir` was given. |
 | `~/.local/bin/mx4-linux` | Command link created by `install.sh`. |
-| `.venv/`, `.tools/` | Local Python environment and optional wtype build cache. |
 | `$XDG_DATA_HOME/fonts/mx4-linux-jetbrains-mono/` | Bundled JetBrains Mono, installed only when the font is missing. |
 | `$XDG_CONFIG_HOME/mx4-linux/desktop.json` | Ring assignments, routines, button bindings and app preferences. |
 | `$XDG_CONFIG_HOME/mx4-linux/profiles.json` | Saved hardware profiles. |
@@ -348,9 +318,9 @@ Without a saved file, the ring holds Overview, Screenshot, Terminal, Next worksp
 | `$XDG_STATE_HOME/mx4-linux/integration.json` | Whether mouse integration is enabled. |
 | `$XDG_STATE_HOME/mx4-linux/remembered.json` | Settings remembered per mouse, restored on reconnect. |
 | `$XDG_STATE_HOME/mx4-linux/reporting/` | Button reporting state, used to restore buttons after a crash. |
-| `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop` | Optional launcher pointing to this checkout. |
+| `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop` | Launcher for the installed program. |
 | `$XDG_DATA_HOME/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg` | App icon installed with the launcher. |
-| `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service` | Optional login service from `install-desktop.sh --autostart`. |
+| `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service` | Optional login service from `install.sh --autostart`. |
 | `/etc/udev/rules.d/70-mx4-linux.rules` | Optional active-seat access rule for Bolt and MX4 Bluetooth hidraw interfaces. |
 | `/etc/udev/rules.d/71-mx4-input.rules` | Optional active-seat access rule for `/dev/uinput`. |
 
@@ -360,7 +330,7 @@ Configuration saves replace each JSON file atomically. Installer scripts replace
 
 ## Privacy and safety
 
-- No telemetry and no network requests by the app. Setup downloads dependencies and, if needed, the wtype source. Commands you configure can make their own requests.
+- No telemetry and no network requests by the app. Only the installer downloads: the release, or the source and its crates when it builds. Commands you configure can make their own requests.
 - Mouse integration is opt-in. It takes over only the buttons you assign, never the left or right button, and restores their previous reporting when you disable it or quit.
 - Smart Actions run exactly the commands and input you configure. Commands run as argument lists without a shell. Review imported routines before running them. Native wtype text keeps your clipboard; the `wl-copy` fallback replaces it before pasting.
 - Hardware writes apply immediately and are read back to confirm. A profile is checked before it is written, but if the mouse fails midway, earlier changes stay applied. Refresh to see the result. Haptic playback is never saved or replayed.
@@ -369,19 +339,17 @@ Configuration saves replace each JSON file atomically. Installer scripts replace
 
 ```mermaid
 flowchart LR
-    UI["GTK control panel / CLI"] --> HW["Settings worker (one request per process)"]
-    HW --> HID["Solaar HID++ / MX Master 4"]
-    HID --> Events["Event worker (while integration runs)"]
-    Events --> Ring["Actions Ring"]
-    Ring --> Actions["Smart Actions"]
-    Actions --> Desktop["Niri IPC / wtype / uinput"]
+    UI["mx4-linux gui: control panel, Actions Ring, Smart Actions"] -->|requests| HW["mx4-linux device: settings, battery, buttons"]
+    HW -->|replies and events| UI
+    HW <--> HID["HID++ over hidraw / MX Master 4"]
+    UI --> Desktop["Niri IPC / wtype / uinput"]
 ```
 
-Solaar runs outside the GTK 4 process. This keeps its GTK 3 imports out of the UI and isolates device handles. A separate event worker handles the buttons you opted in, and the UI handles ring selection and cancellable routines. Every setting write is checked against what the mouse reported and confirmed by reading it back. Haptic playback is the one exception, because it is a command, not a stored value. See [architecture](docs/architecture.md) for lifecycle and cleanup details.
+The window and the mouse are two processes of the same program. The device process is the only one that opens the mouse, so a mouse that does not answer cannot freeze the window, and the buttons are restored even if the window crashes. Every setting write is checked against what the mouse reported and confirmed by reading it back. Haptic playback is the one exception, because it is a command, not a stored value. See [architecture](docs/architecture.md) for lifecycle and cleanup details.
 
 ## Troubleshooting
 
-Run the `./scripts` commands from the install folder: `cd ~/.local/share/mx4-linux/app` after a one-command install, or your own checkout.
+Run the `./scripts` commands from the install folder: `cd ~/.local/share/mx4-linux/app`.
 
 <details>
 <summary><b>No mouse found, or permission denied</b></summary>
@@ -419,20 +387,16 @@ Integration resumes only if it was enabled when you last used the app.
 </details>
 
 <details>
-<summary><b>GTK imports fail after a Python upgrade</b></summary>
+<summary><b>The program does not start: a shared library is missing or too old</b></summary>
 
-Install your distribution's current Python GObject bindings, then run setup again. It recreates an environment that no longer matches your Python:
-
-```bash
-./scripts/setup.sh
-```
+The message names the library. Install the packages of your distribution from the [installation guide](docs/install.md#system-dependencies), or run the installer again with `--deps`. A system older than Ubuntu 24.04 cannot run the release.
 
 </details>
 
 <details>
 <summary><b>Shortcuts need wtype or uinput access</b></summary>
 
-On Niri, install your distribution's `wtype` package, or build the pinned helper:
+On Niri, install your distribution's `wtype` package. Only if there is none, build the pinned helper:
 
 ```bash
 ./scripts/setup-wtype.sh
@@ -449,7 +413,7 @@ Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+
 - **Settings after power loss:** the mouse may reset settings when it loses power or reconnects. Profiles apply only when you choose them. Remembered settings are written back when the app starts or the same mouse reconnects while the app is running, even if mouse integration is disabled. Turn off **Remember settings for this mouse** to stop this.
 - **Not implemented:** Flow, Options+ plugins, and creating per-application assignment profiles from the GUI (they can be imported).
 - **SmartShift:** the threshold can be changed only while the wheel is set to Ratcheted; in free spin the mouse does not report it.
-- **Still to check on hardware:** Bluetooth, reboot autostart, physical DPI, wheel and press-force changes.
+- **Still to check on hardware:** everything in version 0.3, which was developed with a simulated mouse. Bluetooth, reboot autostart, physical DPI, wheel and press-force changes were open in 0.2 too.
 
 ## Roadmap
 
@@ -458,7 +422,8 @@ Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+
 - [x] Background integration with reconnect recovery and optional login start
 - [x] Niri focus handling and an optional native Wayland keyboard helper
 - [x] Fix the haptic and SmartShift known issues
-- [ ] Finish Bluetooth, reboot and remaining physical setting checks
+- [x] Native Rust program without Python and Solaar
+- [ ] Repeat the checks on a real mouse with 0.3, then finish Bluetooth, reboot and remaining physical setting checks
 - [ ] Compositor adapters beyond Niri
 - [ ] Explore Flow across Linux, Windows and macOS
 
@@ -467,41 +432,38 @@ Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+
 Read [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBUTING.md) first. After installing the system dependencies, run the same checks as CI:
 
 ```bash
-./scripts/setup.sh                                       # runtime and development tools
-.venv/bin/python -m pytest -q                            # automated tests (simulated hardware)
-.venv/bin/python -m ruff check src tests scripts/gtk-smoke.py
-.venv/bin/python -m compileall -q src tests
-for script in scripts/*.sh; do bash -n "$script"; done    # shell syntax
-udevadm verify data/70-mx4-linux.rules data/71-mx4-input.rules
-npm ci --ignore-scripts
-npm test && npm run check && npm run test:package        # launcher and packed install
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked      # automated tests (simulated hardware)
+./scripts/test-gui.sh                # window tests on a private Broadway display
+./scripts/test-install.sh            # installer tests in a throwaway home
+shellcheck --severity=warning install.sh scripts/*.sh
+udevadm verify data/*.rules
 ```
 
-`mx4-linux gui --demo` runs the full UI against a simulated mouse, which is the quickest way to try UI changes.
+`cargo run -- gui --demo` runs the full UI against a simulated mouse, which is the quickest way to try UI changes.
 
 <details>
 <summary><b>Project structure and tech stack</b></summary>
 
 ```text
 .
-├── src/mx4_linux/  # control panel, protocol workers and desktop actions
-├── tests/          # simulated hardware, validation and lifecycle checks
-├── data/           # optional udev access rules
+├── crates/core/    # configuration, actions, profiles, geometry and Niri IPC
+├── crates/device/  # HID++ protocol and the device process
+├── crates/app/     # the program: window, ring, editor and command line
+├── data/           # udev rules, launcher and login service
 ├── docs/           # user guides, research and validation records
 ├── evidence/       # retained installer analysis and hardware smoke records
-├── scripts/        # setup, helper build and access installers
-├── bin/            # npm launcher
-└── native/         # optional Wayland virtual-pointer helper (C)
+└── scripts/        # packaging, tests and access installers
 ```
 
 | Component | Tool |
 | :--- | :--- |
-| **Application** | [Python](https://www.python.org/) 3.11+ |
-| **Native UI** | [GTK 4](https://www.gtk.org/) / [Libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/) / [PyGObject](https://pygobject.gnome.org/) |
-| **Mouse protocol** | [Solaar](https://github.com/pwr-Solaar/Solaar) 1.1.20, pinned because internal APIs are used |
+| **Application** | [Rust](https://www.rust-lang.org/) 1.92+ |
+| **Native UI** | [GTK 4](https://www.gtk.org/) / [Libadwaita](https://gnome.pages.gitlab.gnome.org/libadwaita/) through [gtk4-rs](https://gtk-rs.org/gtk4-rs/) |
+| **Mouse protocol** | HID++ 1.0 and 2.0 over hidraw, in `crates/device` |
 | **Overlay** | [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) |
-| **Desktop input** | [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC), [wtype](https://github.com/atx/wtype), [python-evdev](https://python-evdev.readthedocs.io/) |
-| **Tests** | [pytest](https://docs.pytest.org/) |
+| **Desktop input** | [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC), [wtype](https://github.com/atx/wtype), uinput through [evdev](https://github.com/emberian/evdev) |
 
 </details>
 
@@ -509,10 +471,10 @@ npm test && npm run check && npm run test:package        # launcher and packed i
 
 | Guide | What's in it |
 | :--- | :--- |
-| [Installation](docs/install.md) | Dependencies, manual setup, access rules and complete removal |
+| [Installation](docs/install.md) | Dependencies, building from source, access rules and complete removal |
 | [Configuration](docs/configuration.md) | Desktop schema, defaults, per-app profiles and environment variables |
 | [Desktop features](docs/desktop-features.md) | Ring interaction, Smart Actions and Niri bindings |
-| [Architecture](docs/architecture.md) | Workers, event lifecycle, focus and action execution |
+| [Architecture](docs/architecture.md) | Processes, event lifecycle, focus and action execution |
 | [Validation](docs/validation.md) | Recorded checks and remaining hardware work |
 | [Interface design](docs/design-system.md) | Monospaced typography, warm neutral themes and native motion |
 | [UI polish verification](docs/ui-polish-validation.md) | Native captures, motion, font installation and package checks |
@@ -531,11 +493,11 @@ Follow the private contact guidance in [SECURITY.md](SECURITY.md) before sharing
 
 ## License
 
-Released under [GPL-3.0-or-later](LICENSE). Solaar keeps its GPL-2.0-or-later license; the optional wtype helper keeps its MIT license.
+Released under [GPL-3.0-or-later](LICENSE). Parts of the mouse protocol follow Solaar, which is GPL-2.0-or-later. Releases include gtk4-layer-shell (MIT), JetBrains Mono (OFL) and the licences of all compiled crates in `licenses/` and `fonts/`; the optional wtype helper is MIT.
 
 ## Acknowledgements
 
-- [Solaar](https://github.com/pwr-Solaar/Solaar) for the HID++ implementation and MX Master 4 feature definitions.
+- [Solaar](https://github.com/pwr-Solaar/Solaar) for its HID++ research and MX Master 4 feature definitions, which the protocol code follows.
 - [wtype](https://github.com/atx/wtype) for native Wayland keyboard input.
 - [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) and [Niri](https://github.com/YaLTeR/niri) for the overlay and desktop APIs.
 

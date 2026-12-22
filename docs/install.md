@@ -1,6 +1,6 @@
 # Installation
 
-MX4 Linux supports a one-command installer, source installation and a self-contained npm package that launches the native Python/GTK application. Each GitHub release page carries the Python wheel, source archive, npm archive and `SHA256SUMS`. Nothing is published to PyPI or the npm registry. The validated environment is Arch Linux with Python 3.14, GTK 4.24, Libadwaita 1.10 and Niri / Wayland. Other distributions need equivalent packages and remain unverified.
+Each GitHub release carries one archive, `mx4-linux-VERSION-x86_64-linux.tar.gz`, and its `SHA256SUMS`. It is built on Ubuntu 24.04 and runs on x86-64 systems with glibc 2.39, GTK 4.12 and Libadwaita 1.5 or later: current Arch Linux and Fedora, and Ubuntu 24.04 and later. The validated desktop is Arch Linux with Niri / Wayland; the others are checked only as far as [validation](validation.md) says.
 
 ## One-command install
 
@@ -8,110 +8,92 @@ MX4 Linux supports a one-command installer, source installation and a self-conta
 curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
 ```
 
-`install.sh` clones the latest release tag (`vX.Y.Z`, never a pre-release) into `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app`, runs `scripts/setup.sh`, installs the device access rule when it differs from the installed one, installs the launcher and links `~/.local/bin/mx4-linux`. Options: `--deps` installs missing system packages with pacman, apt or dnf after asking on the terminal; `--autostart` adds the login service; `--no-access-rule` skips the udev rule; `--ref REF` picks a tag or branch; `--dir PATH` picks another location. Run it again to update; it refuses to update a checkout with local changes, and it starts the login service again when login autostart is enabled. Run `./install.sh` inside a checkout to install that checkout instead.
+`install.sh` downloads the archive of the latest release (never a pre-release), compares it with `SHA256SUMS`, and starts the program once to see that it runs on this computer. Only then it changes anything: it stops the login service, replaces `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app`, links `~/.local/bin/mx4-linux`, installs the launcher, icon and missing font, and installs the device access rule if it differs from the installed one. The login service starts again at the end, also after an error.
 
-The `./scripts/...` commands on this page run from that install folder, or from your own checkout.
+| Option | Effect |
+| :--- | :--- |
+| `--deps` | Install missing system packages with pacman, apt or dnf after asking on the terminal. |
+| `--autostart` | Add the login service. |
+| `--no-access-rule` | Skip the udev rule. |
+| `--ref REF` | Install a release tag, or build a branch from source. Computers other than x86-64 always build from source. |
+| `--dir PATH` | Install to another folder. |
+
+The checksum protects against a damaged download. It comes from the same release page, so it does not prove who made the release.
+
+You can also download the archive yourself:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf mx4-linux-VERSION-x86_64-linux.tar.gz
+./mx4-linux-VERSION-x86_64-linux/install.sh
+```
+
+The `./scripts/...` commands on this page run from the install folder.
+
+## Coming from 0.2
+
+Run the same command. The installer stops the 0.2 login service and replaces it, removes the 0.2 install folder with its Python environment, and points the launcher and the `mx4-linux` command to the new program. A wtype helper that 0.2 built is kept. Desktop configuration, profiles, remembered settings and the integration choice keep their files and formats. It refuses to continue while an MX4 Linux window that was not started by the service is still running, and when the old folder has local changes or commits.
+
+- **0.2 from a checkout:** run `./install.sh` in the updated checkout. Afterwards you can delete `.venv` and `.tools` there.
+- **0.2 from npm:** remove it first with `npm uninstall --global --prefix "$HOME/.local" mx4-linux` and `rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/runtime"`. There is no npm package any more.
+
+To go back to 0.2.1, which reads the same files:
+
+```bash
+rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/app" ~/.local/bin/mx4-linux
+curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/v0.2.1/install.sh | bash -s -- --ref v0.2.1 --deps --autostart
+```
 
 ## System dependencies
 
-The GUI requires Python 3.11+, Python GObject, GTK 4.12+, Libadwaita 1.4+, Fontconfig and JetBrains Mono. Install native libraries through your distribution so the GObject typelib and shared libraries match. Setup installs the bundled fonts automatically when needed. Typical base packages are:
+```bash
+# Arch Linux
+sudo pacman -S gtk4 libadwaita fontconfig wtype
+
+# Ubuntu 24.04 and later
+sudo apt install libgtk-4-1 libadwaita-1-0 fontconfig wtype
+
+# Fedora
+sudo dnf install gtk4 libadwaita fontconfig wtype
+```
+
+The release brings its own `gtk4-layer-shell`, which Ubuntu 24.04 does not package. If the compositor does not support layer-shell, the ring falls back to a normal window.
+
+Desktop integration targets Niri on Wayland. Native shortcuts and Unicode text use `wtype`. If your distribution has no package of it, `./scripts/setup-wtype.sh` builds commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` of wtype 0.4 from a checksum-verified download and puts it next to the program. It needs `curl`, Meson, Ninja, `pkg-config`, a C compiler, `wayland-scanner`, and the Wayland client/cursor and xkbcommon development files.
+
+Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, use `/dev/uinput` even when wtype is installed, because Niri does not apply its key bindings to wtype input. Without wtype, all shortcuts use `/dev/uinput`. Text actions instead call `wl-copy` from `wl-clipboard` and paste with Ctrl+V, replacing the clipboard contents. Clipboard steps always need `wl-clipboard`. Niri actions still require Niri. Pointer steps need no helper.
+
+## Building from source
 
 ```bash
 # Arch Linux
-sudo pacman -S git python python-gobject python-cairo gtk4 libadwaita python-pip python-evdev python-dbus fontconfig gtk4-layer-shell wtype
-
-# Debian / Ubuntu; check that your release meets the GTK and Libadwaita minimums
-sudo apt install git python3-venv python3-pip python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 python3-evdev python3-dbus fontconfig
+sudo pacman -S git base-devel rust gtk4 libadwaita gtk4-layer-shell
 
 # Fedora
-sudo dnf install git python3 python3-gobject python3-cairo gtk4 libadwaita python3-pip python3-evdev python3-dbus fontconfig
+sudo dnf install git gcc pkgconf-pkg-config cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel
+
+# Ubuntu 26.04
+sudo apt install git build-essential pkg-config cargo libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
 ```
 
-Solaar needs python-evdev and dbus-python. PyPI only offers source builds of both, so without the distribution packages setup must compile them, which needs a C compiler, Python headers and the D-Bus development files.
-
-For the Actions Ring overlay, install the system `gtk4-layer-shell` library and its `Gtk4LayerShell-1.0` typelib. Package names vary by distribution. If the library or compositor support is unavailable, the ring can fall back to a normal window.
-
-Desktop integration targets Niri on Wayland. Native shortcuts and Unicode text use `wtype`. A distribution-provided wtype works; otherwise setup attempts to build the pinned helper locally when `WAYLAND_DISPLAY` is set and no system wtype is found.
-
-The local helper build needs `curl`, `sha256sum`, `tar`, Meson, Ninja, `pkg-config`, a C compiler, `wayland-scanner`, and the Wayland client/cursor and xkbcommon development files. Missing helper build tools do not prevent the Python application from installing; setup prints a diagnostic. No sudo is used for this build.
-
-Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, use python-evdev and `/dev/uinput` even when wtype is installed, because Niri does not apply its key bindings to wtype input. Without wtype, all shortcuts use `/dev/uinput`. Text actions instead call `wl-copy` from `wl-clipboard` and paste with Ctrl+V, replacing the clipboard contents. Niri actions still require Niri.
-
-## Interface font
-
-The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), a free alternative to Berkeley Mono. Regular and bold font files and the SIL Open Font License 1.1 are bundled in `src/mx4_linux/assets/fonts/`; no paid font, account, external font download or license purchase is required.
-
-Both setup paths check that Fontconfig exposes the actual JetBrains Mono family in upright regular and bold weights. If either is missing, they verify and install the bundled fonts and their license into `$XDG_DATA_HOME/fonts/mx4-linux-jetbrains-mono/` (default `~/.local/share/fonts/mx4-linux-jetbrains-mono/`) and refresh the user fonts cache, including discovery of the new subdirectory. Setup uses no sudo and leaves other font files untouched. A failed prerequisite check does not disable a previously working installation.
-
-To check or install the font independently:
-
-```bash
-./scripts/setup-font.sh --check  # Read-only; reports missing fonts
-./scripts/setup-font.sh          # Install bundled fonts only if needed
-```
-
-Restart an already open application after installing the fonts. An existing launch remains available with a fallback font while the prerequisite is being resolved.
-
-## Source setup
+Rust 1.92 or later is required. On Ubuntu 24.04, whose Rust is older and which has no gtk4-layer-shell, run `sudo ./scripts/setup-ubuntu.sh` in the checkout and install Rust with [rustup](https://rustup.rs).
 
 ```bash
 git clone https://github.com/Dijo-404/mx4-linux.git
 cd mx4-linux
-./scripts/setup.sh
-.venv/bin/mx4-linux --version
-.venv/bin/mx4-linux doctor --json
+./install.sh                          # build this checkout and install it
+cargo run --release -- gui --demo     # or only try it
 ```
 
-`setup.sh` verifies or installs JetBrains Mono, then creates `.venv` with `--system-site-packages` so the application can use the distribution's GObject bindings. It installs the editable application, test/lint/build tools and Solaar 1.1.20. Setup uses the environment's pip, so the distribution's Python packages are reused instead of compiled. An environment that an older setup built with `uv` keeps its own compiled copies until you delete `.venv` and run setup again. To select a different compatible interpreter, run `PYTHON=python3.11 ./scripts/setup.sh` with that interpreter's matching system bindings installed.
+`install.sh` in a checkout takes the same options, except `--ref`. It compiles with `scripts/package.sh` and installs the result to the same folder as a release; the checkout is not needed afterwards. A checkout build uses the system's gtk4-layer-shell.
 
-The optional `scripts/setup-wtype.sh` downloads commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` from wtype 0.4, verifies its source checksum and installs the built executable, MIT license and man page inside `.venv`. Download/source/build files stay under `.tools`. An existing local helper is reused only when its stored executable checksum matches.
+## Interface font
 
-To build the helper separately:
-
-```bash
-./scripts/setup-wtype.sh
-```
-
-After creating a virtual environment with system site packages, `python -m pip install .` installs the application and its runtime dependencies. For an editable checkout with lint/build/test tools, use `python -m pip install -e '.[test,dev]'`. Dependencies and optional development tools are declared in `pyproject.toml`.
-
-## npm package
-
-Install the system dependencies above and Node.js 22 or later. In a source checkout:
-
-```bash
-npm ci --ignore-scripts
-npm run setup
-npm start -- gui --demo
-```
-
-Build and install an archive to launch independently of the checkout:
-
-```bash
-npm install --global --prefix "$HOME/.local" "./$(npm pack --silent)"
-~/.local/bin/mx4-linux setup
-~/.local/bin/mx4-linux
-```
-
-The archive includes the Python application, icon, access-rule installers and documentation. npm installation runs no scripts and installs no Node dependencies. Add `~/.local/bin` to your `PATH` if you want to invoke `mx4-linux` without its full path.
-
-`mx4-linux setup` verifies or installs JetBrains Mono, checks Python 3.11+, GTK 4.12+, Libadwaita 1.4+ and Python GObject, creates a virtual environment with system site packages, and installs the application and Solaar using pip. The Python runtime is written to `$XDG_DATA_HOME/mx4-linux/runtime/VERSION/` (default `~/.local/share/mx4-linux/runtime/VERSION/`); setup does not need sudo or change device permissions. `PYTHON=/usr/bin/python3 mx4-linux setup` selects the system interpreter whose GObject bindings match the installed libraries. Install system `wtype` separately for keyboard/text actions; npm setup does not build it automatically. The optional `mx4-pointer` helper for pointer steps is built only from a source checkout, with `scripts/setup-pointer.sh`; put it on `PATH` to use it with the npm package.
-
-The launcher first honors `MX4_LINUX_PYTHON=/path/to/environment/bin/python`, then a completed per-user runtime, then a checkout's `.venv`. It always loads the source shipped with the selected npm package. Arguments after `npm start --` reach the native CLI unchanged; for example, `npm start -- doctor --json`. Only `setup` is handled by the launcher.
-
-Rerun setup after a Python upgrade or package update. Updating a global package replaces its bundled source; configuration is stored separately. If setup was interrupted, the environment is not considered ready until setup succeeds. The packaged access-rule installers can be found under `$(npm root --global --prefix "$HOME/.local")/mx4-linux/scripts/`; inspect `--dry-run` before installing rules.
-
-To remove a package installed with the prefix above:
-
-```bash
-npm uninstall --global --prefix "$HOME/.local" mx4-linux
-rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/runtime"
-```
-
-This leaves saved actions/profiles and any explicitly installed desktop launcher or udev rules. Remove them separately using the instructions below.
+The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), a free alternative to Berkeley Mono. If Fontconfig does not find its upright regular and bold weights, the installer copies the bundled fonts and their SIL Open Font License 1.1 to `$XDG_DATA_HOME/fonts/mx4-linux-jetbrains-mono/` (default `~/.local/share/fonts/`). Other fonts are not touched. Restart an open window after installing the font; until then it uses a fallback font.
 
 ## Device access
 
-The application needs read/write access to the relevant `/dev/hidraw*` interfaces after every boot. Install the project rule; `setup.sh` warns and `mx4-linux doctor` reports when it is missing. A distribution Solaar package also grants access, but it starts Solaar at login, which competes for the same buttons. Preview and install the rule:
+The application needs read/write access to the relevant `/dev/hidraw*` interfaces after every boot. The installer adds a udev rule for this, and `mx4-linux doctor` reports when it is missing. A distribution Solaar package also grants access, but it starts Solaar at login, which competes for the same buttons. To preview and install only the rule:
 
 ```bash
 ./scripts/install-udev-rule.sh --dry-run
@@ -135,52 +117,38 @@ Text and in-application shortcuts such as Ctrl+C go through wtype and need no ex
 
 The installer loads `uinput`, installs `/etc/udev/rules.d/71-mx4-input.rules`, reloads the rules and triggers `/sys/class/misc/uinput`. The rule grants the active local desktop user access to this virtual-input interface. It is separate from mouse access and affects the shared `/dev/uinput` interface, not only MX4 devices.
 
-## Desktop launcher
+## Launcher and login service
 
-```bash
-./scripts/install-desktop.sh
-```
+The installer writes `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop`, defaulting to `~/.local/share/applications/`, and the application icon. Both point to the install folder. They are overwritten without backups.
 
-This writes `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.desktop`, defaulting to `~/.local/share/applications/`, and installs the application SVG under `$XDG_DATA_HOME/icons/hicolor/scalable/apps/`. It refreshes an existing icon cache when `gtk-update-icon-cache` is available. The launcher points directly to this checkout's `.venv/bin/mx4-linux`. Keep the checkout in place, or rerun the script after moving it. The script overwrites its named launcher and icon without backups.
-
-Login autostart is opt-in:
+Login autostart is opt-in. Pass `--autostart` to `install.sh`, or change it later:
 
 ```bash
 ./scripts/install-desktop.sh --autostart
 ./scripts/install-desktop.sh --remove-autostart
 ```
 
-`--autostart` also writes the systemd user unit `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service`, which runs `mx4-linux gui --background` with the graphical session, restarts it after a failure, and enables it with `systemctl --user enable --now`. MX4 Linux then resumes integration you enabled before the reboot. It needs a session that starts `graphical-session.target` and imports `WAYLAND_DISPLAY`, such as `niri-session` or `niri.service`; with plain `niri`, use `spawn-at-startup` instead. The project path must not contain quotes or backslashes. If MX4 Linux is already running when you enable autostart, the service takes over from the next login; quit the running instance to hand over sooner. Stopping the service does not close applications that Smart Actions opened.
+`--autostart` writes the systemd user unit `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service`, which runs `mx4-linux gui --background` with the graphical session and restarts it after a failure. This one service holds both processes of MX4 Linux. It resumes integration you enabled before the reboot. It needs a session that starts `graphical-session.target` and imports `WAYLAND_DISPLAY` and `NIRI_SOCKET`, such as `niri-session` or `niri.service`; with plain `niri`, use `spawn-at-startup` instead. The install path must not contain quotes or backslashes. If MX4 Linux is already running when you enable autostart, the service takes over from the next login; quit the running instance to hand over sooner. Stopping the service does not close applications that Smart Actions opened.
 
 ## Updating
 
-Choose **Quit MX4 Linux** from the application menu before updating. After a one-command install, run the install command again. If login autostart is enabled, the installer starts the service again. In a manual checkout:
-
-```bash
-git pull --ff-only
-./install.sh          # or ./scripts/setup.sh for the Python environment only
-```
-
-After a Python minor-version upgrade, `./scripts/setup.sh` detects the stale `.venv` and recreates it with the current interpreter and GObject bindings.
-
-Profiles and desktop configuration are stored separately and survive environment recreation. If you change rule files, rerun the corresponding access installer to replace the installed copy.
+Choose **Quit MX4 Linux** from the application menu if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only replaced when it changed.
 
 ## Uninstalling
 
-Choose **Quit MX4 Linux** from the application menu first so an active listener can restore the mouse's previous reporting state. From the project directory, remove the optional autostart unit, generated environments and the launcher:
+Choose **Quit MX4 Linux** from the application menu first, so that it can restore the mouse's previous reporting state. Then remove the login service, the program and the launcher:
 
 ```bash
-./scripts/install-desktop.sh --remove-autostart
-rm -rf -- .venv .tools
-rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/io.github.mx4linux.Control.desktop"
-rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+"$data/mx4-linux/app/scripts/install-desktop.sh" --remove-autostart
 rm -f -- ~/.local/bin/mx4-linux
-rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
+rm -f -- "$data/applications/io.github.mx4linux.Control.desktop"
+rm -f -- "$data/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
+rm -rf -- "$data/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
+rm -rf -- "$data/mx4-linux/app"
 ```
 
-After a one-command install the project directory is `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app` (or your `--dir`); delete it last.
-
-To also discard saved routines, hardware profiles, remembered mouse settings and the saved integration choice:
+If you installed with `--dir`, use that folder instead of `$data/mx4-linux/app`. To also discard saved routines, hardware profiles, remembered mouse settings and the saved integration choice:
 
 ```bash
 rm -rf -- "${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux"
@@ -196,17 +164,15 @@ sudo udevadm control --reload-rules
 
 Reloading rules does not revoke ACLs already applied to connected devices. Reconnect the receiver/mouse or end the local login session to let access be reassessed. The optional installer does not configure persistent module loading; leaving the already loaded `uinput` module alone avoids disrupting other applications.
 
-These removal steps do not undo hardware settings already written to the mouse or stop applications launched by routines. There is no complete original-settings backup or factory-reset command. Remove the source checkout separately when you no longer need it.
+These removal steps do not undo hardware settings already written to the mouse or stop applications launched by routines. There is no complete original-settings backup or factory-reset command.
 
 ## Troubleshooting
 
-- **Missing GTK / Adwaita imports:** install the system packages and recreate `.venv` with that system Python. A pip-only PyGObject installation is not the documented setup path.
-- **Missing interface font:** install the `fontconfig` package and run `scripts/setup-font.sh`; use `--check` to verify the family without changing files. For a global npm install, rerun `mx4-linux setup`.
+- **"error while loading shared libraries", "GLIBC_... not found" or "undefined symbol":** a library is missing or older than required. Install the packages above; a system older than Ubuntu 24.04 cannot run the release.
 - **Mouse absent:** wake it, inspect `doctor --json`, verify access, and refresh. A receiver's presence alone does not establish an online MX Master 4.
 - **Intermittent discovery or writes:** quit other mouse configuration tools fully. Solaar keeps running from its tray icon and starts at login from `/etc/xdg/autostart/solaar.desktop`; `doctor` warns while it runs. Device operations can wait up to 90 seconds before reporting a timeout.
-- **Helper build failure:** install system wtype, or install the missing build tools printed by `setup-wtype.sh` and rerun it.
-- **npm says setup is required or Python cannot start:** run `mx4-linux setup` again with the current system Python. An npm installation alone does not create the native runtime.
-- **Nothing works after a reboot:** run `doctor`. Install the access rule it reports missing, and install login autostart with `./scripts/install-desktop.sh --autostart`.
+- **A new version was installed but the old window appears:** an old instance is still running, and a second start only shows its window. Quit it, or restart the service with `systemctl --user restart mx4-linux.service`.
+- **Nothing works after a reboot:** run `doctor`. Install the access rule it reports missing, and add login autostart with `./scripts/install-desktop.sh --autostart`.
 - **Settings reset after reconnect:** hardware profiles apply manually. Remembered settings are written back when the app starts or the same mouse reconnects while the app is running, even if mouse integration is disabled. Turn off **Remember settings for this mouse** to stop this.
 
 See [recorded validation](validation.md) for tested behavior and remaining physical checks.
