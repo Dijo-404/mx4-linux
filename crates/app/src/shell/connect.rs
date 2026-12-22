@@ -1,17 +1,14 @@
-use std::path::Path;
 use std::rc::Rc;
 
 use gtk::pango;
 use gtk::prelude::*;
 
 use crate::mouse_view::ModelPicture;
+use crate::setup_cli::MOUSE_ACCESS_COMMAND;
 use crate::widgets::{self, button, label};
 use crate::window::Window;
 
 use super::{Shell, with_window};
-
-const DOCS_URL: &str =
-    "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disconnected {
@@ -67,7 +64,7 @@ impl Disconnected {
                 status: "Device access denied".to_owned(),
                 token: "○ no access",
                 steps: [
-                    ("Install access", access_script()),
+                    ("Install access", MOUSE_ACCESS_COMMAND.to_owned()),
                     (
                         "Reconnect",
                         "Replug the receiver or toggle Bluetooth so the rule applies.".to_owned(),
@@ -99,15 +96,6 @@ impl Disconnected {
             },
         }
     }
-}
-
-fn access_script() -> String {
-    let program = std::env::current_exe().unwrap_or_default();
-    let mut directories = program.ancestors().map(Path::to_owned);
-    let script = directories.find_map(|directory| {
-        Some(directory.join("scripts/install-udev-rule.sh")).filter(|script| script.is_file())
-    });
-    script.map_or(DOCS_URL.to_owned(), |script| script.display().to_string())
 }
 
 impl Shell {

@@ -377,7 +377,7 @@ fn config_with_terminal(argv: Vec<String>) -> Config {
     }
 }
 
-pub(crate) fn which(program: &str) -> Option<PathBuf> {
+pub fn which(program: &str) -> Option<PathBuf> {
     let executable = |path: &Path| {
         fs::metadata(path)
             .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0)

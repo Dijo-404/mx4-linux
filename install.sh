@@ -5,7 +5,7 @@ usage() {
     cat <<'USAGE'
 Usage: install.sh [options]
 
-Installs MX4 Linux for your user: the program, device access rule, app
+Installs MX4 Linux for your user: the program, mouse access rule, app
 launcher and a `mx4-linux` command in ~/.local/bin. Run again to update.
 
 Options:
@@ -90,7 +90,7 @@ require() {
 check_app_dir() {
     [[ -e "$app" ]] || return 0
     [[ -d "$app" ]] || die "$app is not a folder; choose another --dir."
-    if [[ -x "$app/bin/mx4-linux" && -f "$app/data/mx4-linux.service" ]]; then return; fi
+    if [[ -x "$app/bin/mx4-linux" && -f "$app/install.sh" ]]; then return; fi
     [[ -n "$(ls -A -- "$app")" ]] || return 0
     # A shallow clone has one commit; anything more is the user's work.
     [[ -d "$app/.git" && -f "$app/src/mx4_linux/__init__.py" ]] \
@@ -108,7 +108,7 @@ finish() {
 }
 
 main() {
-    local autostart=0 deps=0 access_rule=1 ref='' dir=''
+    local autostart='' deps=0 access_rule=1 ref='' dir=''
     while (( $# )); do
         case "$1" in
             --autostart) autostart=1 ;;
@@ -135,11 +135,11 @@ main() {
     work="$(mktemp -d -- "$(dirname -- "$app")/.mx4-linux-install.XXXXXX")"
     local tree="$work/tree"
 
-    if [[ -n "$here" && -f "$here/scripts/package.sh" && -f "$here/Cargo.toml" ]]; then
+    if [[ -n "$here" && -d "$here/crates/xtask" ]]; then
         [[ -z "$ref" ]] || die '--ref only applies when downloading; you are running from a checkout.'
         require missing_to_build build
         say "Building this checkout: $here"
-        "$here/scripts/package.sh" "$tree"
+        (cd -- "$here" && cargo xtask package "$tree")
     elif [[ -n "$here" && -x "$here/bin/mx4-linux" && "$here" != "$app" ]]; then
         [[ -z "$ref" ]] || die '--ref only applies when downloading; you are running from an unpacked release.'
         say "Using this unpacked release: $here"
@@ -161,10 +161,10 @@ main() {
         die 'MX4 Linux is running. Choose Quit MX4 Linux from its menu, then run this again.'
     fi
 
-    if (( access_rule )) && ! cmp -s -- "$tree/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules; then
-        say 'Installing the mouse access rule (asks for your sudo password)'
-        "$tree/scripts/install-udev-rule.sh" \
-            || printf 'The access rule is not installed. Run %s later.\n' "$app/scripts/install-udev-rule.sh" >&2
+    if (( access_rule )); then
+        say 'Setting up mouse access (may ask for your sudo password)'
+        "$tree/bin/mx4-linux" setup mouse-access \
+            || printf 'Mouse access is not set up. Run %s setup mouse-access later.\n' "$app/bin/mx4-linux" >&2
     fi
 
     say "Installing to $app"
@@ -185,11 +185,7 @@ main() {
     fi
 
     say 'Adding the app launcher'
-    if (( autostart )); then
-        "$app/scripts/install-desktop.sh" --autostart
-    else
-        "$app/scripts/install-desktop.sh"
-    fi
+    "$target" setup desktop ${autostart:+--autostart}
 
     printf '\n'
     say "$("$target" --version) is installed."
@@ -232,8 +228,8 @@ download() {
         require missing_to_build build
         say "Downloading and building MX4 Linux $ref"
         git clone --quiet --depth 1 --branch "$ref" -- "$repo" "$work/source"
-        [[ -f "$work/source/scripts/package.sh" ]] || die "$ref is a version before 0.3.0, which this installer cannot build."
-        "$work/source/scripts/package.sh" "$tree"
+        [[ -d "$work/source/crates/xtask" ]] || die "$ref is a version before 0.3.0, which this installer cannot build."
+        (cd -- "$work/source" && cargo xtask package "$tree")
     fi
 }
 

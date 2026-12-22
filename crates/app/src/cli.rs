@@ -32,10 +32,9 @@ use crate::{
     backend::Backend,
     desktop_cli,
     device_process::DeviceProcess,
+    setup_cli::{self, MOUSE_ACCESS_COMMAND},
 };
 
-const DOCS_URL: &str =
-    "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
 const UDEV_RULES: [&str; 4] = [
     "etc/udev/rules.d/70-mx4-linux.rules",
     "etc/udev/rules.d/42-logitech-unify-permissions.rules",
@@ -111,6 +110,11 @@ enum Command {
         #[arg(long, help = "Select device ID; optional when one mouse is online")]
         device: Option<String>,
     },
+    #[command(about = "Set up access, launcher and helpers after the installation")]
+    Setup {
+        #[command(subcommand)]
+        command: Setup,
+    },
     #[command(
         hide = true,
         about = "Serve the mouse to the window over standard input and output"
@@ -140,6 +144,33 @@ enum Actions {
     Import { path: PathBuf },
     #[command(about = "Validate a desktop configuration JSON file")]
     Validate { path: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum Setup {
+    #[command(about = "Add the app launcher, the icon and, if missing, the font")]
+    Desktop {
+        #[arg(long, help = "Also start MX4 Linux hidden at login")]
+        autostart: bool,
+        #[arg(
+            long,
+            conflicts_with = "autostart",
+            help = "Only remove the start at login"
+        )]
+        remove_autostart: bool,
+    },
+    #[command(about = "Allow the active desktop user to open the mouse (uses sudo)")]
+    MouseAccess {
+        #[arg(long, help = "Print the steps without running them")]
+        dry_run: bool,
+    },
+    #[command(about = "Allow the active desktop user to use /dev/uinput (uses sudo)")]
+    KeyboardAccess {
+        #[arg(long, help = "Print the steps without running them")]
+        dry_run: bool,
+    },
+    #[command(about = "Build the wtype keyboard helper, if your distribution has no package")]
+    Wtype,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -198,6 +229,15 @@ fn run(command: Command) -> Result<String> {
             name,
             device,
         } => pretty(&profile(action, name.as_deref(), device.as_deref())?),
+        Command::Setup { command } => match command {
+            Setup::Desktop {
+                autostart,
+                remove_autostart,
+            } => setup_cli::desktop(autostart, remove_autostart),
+            Setup::MouseAccess { dry_run } => setup_cli::mouse_access(dry_run),
+            Setup::KeyboardAccess { dry_run } => setup_cli::keyboard_access(dry_run),
+            Setup::Wtype => setup_cli::wtype(),
+        },
         Command::Device { one_shot } => {
             let (lock, software_id) = if one_shot {
                 (ONE_SHOT_LOCK, ONE_SHOT_SOFTWARE_ID)
@@ -210,8 +250,7 @@ fn run(command: Command) -> Result<String> {
             Ok(String::new())
         }
         Command::Doctor { json } => {
-            let exe = env::current_exe().unwrap_or_default();
-            let result = doctor(Path::new("/"), &exe);
+            let result = doctor(Path::new("/"));
             if json {
                 pretty(&result)
             } else {
@@ -393,7 +432,7 @@ fn plain(value: &Json) -> String {
     }
 }
 
-fn doctor(root: &Path, exe: &Path) -> Json {
+fn doctor(root: &Path) -> Json {
     let mut names: Vec<_> = fs::read_dir(root.join("sys/class/hidraw"))
         .into_iter()
         .flatten()
@@ -425,11 +464,6 @@ fn doctor(root: &Path, exe: &Path) -> Json {
         })
         .collect();
     let rule = UDEV_RULES.iter().find(|rule| root.join(rule).exists());
-    let script = exe
-        .ancestors()
-        .map(|directory| directory.join("scripts/install-udev-rule.sh"))
-        .find(|script| script.is_file());
-    let script = script.map_or(DOCS_URL.to_owned(), |script| script.display().to_string());
     let variable = |name| env::var(name).unwrap_or_else(|_| "unknown".to_owned());
     json!({
         "session": variable("XDG_SESSION_TYPE"),
@@ -437,11 +471,11 @@ fn doctor(root: &Path, exe: &Path) -> Json {
         "logitech_nodes": nodes,
         "udev_rule": rule.map(|rule| format!("/{rule}")),
         "solaar_running": is_solaar_running(&root.join("proc")),
-        "permission_help": format!("Run {script}, then refresh the app."),
+        "permission_help": format!("Run {MOUSE_ACCESS_COMMAND}, then refresh the app."),
     })
 }
 
-fn is_accessible(path: &Path) -> bool {
+pub(crate) fn is_accessible(path: &Path) -> bool {
     let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
@@ -542,6 +576,9 @@ mod tests {
             "mx4-linux actions run",
             "mx4-linux profile",
             "mx4-linux profile rename",
+            "mx4-linux setup",
+            "mx4-linux setup desktop --autostart --remove-autostart",
+            "mx4-linux setup mouse-access now",
         ] {
             assert_eq!(parse(wrong).err().map(|error| error.exit_code()), Some(2));
         }
@@ -606,6 +643,10 @@ mod tests {
             "mx4-linux profile list",
             "mx4-linux profile save Work --device id",
             "mx4-linux profile --device id apply Work",
+            "mx4-linux setup desktop",
+            "mx4-linux setup mouse-access --dry-run",
+            "mx4-linux setup keyboard-access",
+            "mx4-linux setup wtype",
         ] {
             assert_eq!(options(line), None, "{line}");
         }
@@ -750,29 +791,22 @@ mod tests {
             &root.join("proc/11/cmdline"),
             b"python3\0/usr/bin/solaar\0--window=hide\0",
         )?;
-        let script = root.join("app/scripts/install-udev-rule.sh");
-        file(&script, b"")?;
-        let text = describe_access(&doctor(root, &root.join("app/target/debug/mx4-linux")));
+        let text = describe_access(&doctor(root));
         assert!(text.contains("\n/dev/hidraw7 · Logitech USB Receiver · permission denied\n"));
         assert!(!text.contains("hidraw1"), "{text}");
         assert!(text.contains("Persistent access rule: not installed"));
-        assert!(text.contains(&format!("Run {}, then refresh the app.", script.display())));
+        assert!(text.contains("Run mx4-linux setup mouse-access, then refresh the app."));
         assert!(text.contains("Solaar is running"));
 
         file(&root.join("dev/hidraw7"), b"")?;
         file(&root.join("usr/lib/udev/rules.d/70-mx4-linux.rules"), b"")?;
         fs::remove_file(root.join("proc/11/cmdline"))?;
-        let result = doctor(root, &root.join("elsewhere/mx4-linux"));
+        let result = doctor(root);
         assert_eq!(
             result["udev_rule"],
             "/usr/lib/udev/rules.d/70-mx4-linux.rules"
         );
         assert_eq!(result["solaar_running"], false);
-        assert!(
-            result["permission_help"]
-                .as_str()
-                .is_some_and(|help| help.contains(DOCS_URL))
-        );
         let text = describe_access(&result);
         assert!(
             text.contains("accessible") && !text.contains("then refresh"),

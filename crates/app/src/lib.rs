@@ -28,6 +28,7 @@ mod ring_preview;
 pub mod route;
 mod session;
 pub mod setup;
+mod setup_cli;
 mod shell;
 #[cfg(test)]
 mod testing;

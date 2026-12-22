@@ -18,7 +18,7 @@ pub fn find_wtype() -> Option<PathBuf> {
     config::which("wtype").or_else(|| wtype_beside(&env::current_exe().ok()?))
 }
 
-fn wtype_beside(program: &Path) -> Option<PathBuf> {
+pub fn wtype_beside(program: &Path) -> Option<PathBuf> {
     config::which(program.with_file_name("wtype").to_str()?)
 }
 
@@ -146,13 +146,13 @@ fn no_keyboard(keys: &[String], has_wtype: bool) -> anyhow::Error {
     if has_wtype {
         anyhow!(
             "wtype cannot send {} to the desktop; this shortcut needs access to /dev/uinput. \
-             Run scripts/install-input-access.sh, or use a niri or command step instead.",
+             Run mx4-linux setup keyboard-access, or use a niri or command step instead.",
             keys.join(" + ")
         )
     } else {
         anyhow!(
             "Keyboard shortcuts need wtype on a supported Wayland desktop or access to /dev/uinput. \
-             Run scripts/setup-wtype.sh (or install wtype), or install the bundled input-access rule and refresh the app."
+             Install wtype (or run mx4-linux setup wtype), or run mx4-linux setup keyboard-access and refresh the app."
         )
     }
 }

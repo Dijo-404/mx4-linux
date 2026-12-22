@@ -313,7 +313,9 @@ fn disconnected_pages_explain_the_next_steps() {
             assert!(details.iter().all(|details| !details.is_expanded()));
             let copied: Vec<_> = all::<gtk::Label>(&shell.controls)
                 .into_iter()
-                .filter(|label| label.is_selectable() && label.text().contains("install"))
+                .filter(|label| {
+                    label.is_selectable() && label.text() == "mx4-linux setup mouse-access"
+                })
                 .collect();
             assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
         }

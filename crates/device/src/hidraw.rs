@@ -78,34 +78,13 @@ impl Hardware {
     }
 
     pub(crate) fn nodes(&self) -> Vec<Node> {
-        let mut numbers: Vec<u32> = fs::read_dir(&self.class)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                entry
-                    .file_name()
-                    .to_str()?
-                    .strip_prefix("hidraw")?
-                    .parse()
-                    .ok()
-            })
-            .collect();
-        numbers.sort_unstable();
-        numbers
-            .into_iter()
-            .filter_map(|number| self.node(number))
-            .collect()
-    }
-
-    fn node(&self, number: u32) -> Option<Node> {
-        let name = format!("hidraw{number}");
-        let device = self.class.join(&name).join("device");
-        let connection = connection(&fs::read_to_string(device.join("uevent")).ok()?)?;
-        speaks_hidpp(&fs::read(device.join("report_descriptor")).ok()?).then(|| Node {
-            path: Path::new("/dev").join(name),
-            connection,
-        })
+        let interfaces = interfaces(&self.class).into_iter();
+        let nodes = interfaces.filter_map(|(interface, connection)| {
+            let path = Path::new("/dev").join(interface.file_name()?);
+            let descriptor = fs::read(interface.join("device/report_descriptor")).ok()?;
+            speaks_hidpp(&descriptor).then_some(Node { path, connection })
+        });
+        nodes.collect()
     }
 
     // The kernel queues 64 reports per descriptor, so a scan on a second one could push out button releases.
@@ -121,6 +100,29 @@ impl Hardware {
         channels.insert(node.path.clone(), Rc::downgrade(&channel));
         Ok(channel)
     }
+}
+
+pub fn interfaces(class: &Path) -> Vec<(PathBuf, Connection)> {
+    let mut numbers: Vec<u32> = fs::read_dir(class)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .file_name()
+                .to_str()?
+                .strip_prefix("hidraw")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    numbers.sort_unstable();
+    let found = numbers.into_iter().filter_map(|number| {
+        let path = class.join(format!("hidraw{number}"));
+        let uevent = fs::read_to_string(path.join("device/uevent")).ok()?;
+        Some((path, connection(&uevent)?))
+    });
+    found.collect()
 }
 
 // A mouse behind a receiver can appear as a USB child with the same product ID, so the bus counts too.
@@ -301,6 +303,28 @@ mod tests {
             );
         }
         assert_eq!(connection("HID_NAME=Mouse\n"), None);
+    }
+
+    #[test]
+    fn every_interface_of_a_supported_device_is_listed_in_order() {
+        let class = tempfile::tempdir().unwrap();
+        let add = |name: &str, id: &str| {
+            let device = class.path().join(name).join("device");
+            fs::create_dir_all(&device).unwrap();
+            fs::write(device.join("uevent"), format!("HID_ID={id}\n")).unwrap();
+        };
+        add("hidraw10", "0003:0000046D:0000C548");
+        add("hidraw4", "0005:0000046D:0000B048");
+        add("hidraw5", "0003:0000320F:0000C548");
+        fs::create_dir(class.path().join("hidraw6")).unwrap();
+        assert_eq!(
+            interfaces(class.path()),
+            [
+                (class.path().join("hidraw4"), Connection::Bluetooth),
+                (class.path().join("hidraw10"), Connection::Bolt),
+            ]
+        );
+        assert_eq!(interfaces(Path::new("/dev/null")), []);
     }
 
     #[test]
