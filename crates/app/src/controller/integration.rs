@@ -39,6 +39,7 @@ pub(super) struct Integration {
     waiters: RefCell<Vec<(u64, Waiter)>>,
     waiter_id: Token,
     pub note: RefCell<Option<String>>,
+    pub replay_note: RefCell<Option<String>>,
 }
 
 impl Controller {
@@ -96,6 +97,7 @@ impl Controller {
         self.integration.intent.renew();
         self.integration.reconnect.cancel();
         self.integration.note.take();
+        self.integration.replay_note.take();
     }
 
     pub(super) fn give_way(&self) -> Result<()> {
@@ -442,9 +444,10 @@ impl Controller {
         host.settings_replayed(&device);
         self.integration.restoration_confirmed.set(Some(true));
         self.start(true);
-        if let Some(error) = replay_error {
-            let note = format!("Remembered settings were not fully applied: {error}");
-            self.integration.note.replace(Some(note.clone()));
+        let note = replay_error
+            .map(|error| format!("Remembered settings were not fully applied: {error}"));
+        self.integration.replay_note.replace(note.clone());
+        if let Some(note) = note {
             self.notify(note);
         }
     }
