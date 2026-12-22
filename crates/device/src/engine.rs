@@ -1,6 +1,6 @@
 use std::{
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Write},
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
     path::PathBuf,
     ptr,
@@ -27,6 +27,8 @@ pub struct Engine {
     journals: PathBuf,
     output: Box<dyn Write>,
     abandoned: bool,
+    input: Option<File>,
+    lines: Lines,
     session: Option<Session>,
 }
 
@@ -84,6 +86,8 @@ impl Engine {
             journals: journals.into(),
             output: Box::new(output),
             abandoned: false,
+            input: None,
+            lines: Lines::default(),
             session: None,
         }
     }
@@ -92,16 +96,13 @@ impl Engine {
         &self.hardware
     }
 
-    pub fn run(&mut self, mut input: impl Read + AsFd, signals: impl AsFd) -> io::Result<()> {
-        let mut lines = Lines::default();
+    pub fn run(&mut self, input: impl Into<OwnedFd>, signals: impl AsFd) -> io::Result<()> {
+        let mut input = File::from(input.into());
+        self.input = Some(input.try_clone()?);
         let mut open = true;
         let result = loop {
-            while let Some(request) = lines.next_request() {
-                let reply = match request {
-                    Ok(request) => self.handle(&request),
-                    Err(error) => protocol::reply(None, Err(error)),
-                };
-                self.send(&reply);
+            while let Some(request) = self.lines.next_request() {
+                self.answer(request);
                 self.tick();
             }
             self.tick();
@@ -110,7 +111,7 @@ impl Engine {
             }
             match self.wait([input.as_fd(), signals.as_fd()], None) {
                 Ok([_, true]) => break Ok(()),
-                Ok([true, _]) => match lines.fill(&mut input) {
+                Ok([true, _]) => match self.lines.fill(&mut input) {
                     Ok(more) => open = more,
                     Err(error) => break Err(error),
                 },
@@ -120,6 +121,36 @@ impl Engine {
         };
         self.stop();
         result
+    }
+
+    fn answer(&mut self, request: Result<Json>) {
+        let outdated = self.session.is_some()
+            && operation(&request) == Some("haptic")
+            && self.lines.peek().and_then(operation) == Some("haptic");
+        let reply = match request {
+            Ok(request) if outdated => protocol::reply(request["id"].as_i64(), Ok(Json::Null)),
+            Ok(request) => self.handle(&request),
+            Err(error) => protocol::reply(None, Err(error)),
+        };
+        self.send(&reply);
+    }
+
+    fn serve_session(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        if let Some(input) = &self.input
+            && let Ok([true]) = self.wait([input.as_fd()], Some(Duration::ZERO))
+        {
+            // `run` reads again after this request and reports a lasting error.
+            let _ = self.lines.fill(&mut &*input);
+        }
+        while let Some("configure" | "haptic" | "stop") = self.lines.peek().and_then(operation)
+            && let Some(request) = self.lines.next_request()
+        {
+            self.answer(request);
+        }
+        self.tick();
     }
 
     pub fn handle(&mut self, request: &Json) -> Json {
@@ -306,7 +337,7 @@ impl Engine {
                 Err(error) if failed(dev, format!("{}: {error}", setting.name())) => {}
                 Err(_) => return,
             }
-            self.tick();
+            self.serve_session();
         }
         entry.online = true;
         entry.battery = battery;
@@ -487,6 +518,10 @@ pub fn signals() -> io::Result<OwnedFd> {
         }
         Ok(OwnedFd::from_raw_fd(fd))
     }
+}
+
+fn operation(request: &Result<Json>) -> Option<&str> {
+    request.as_ref().ok()?["op"].as_str()
 }
 
 fn device_id(request: &Json) -> Result<&str> {
