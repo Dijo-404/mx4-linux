@@ -112,8 +112,9 @@ impl Window {
             || self.polling.get()
             || !self.controller.idle()
             || editor.is_some_and(|editor| editor.dirty() || editor.saving())
-            || self.range_draft()
-            || profile_name.is_some_and(|entry| !entry.text().is_empty())
+            || self.widget.is_visible()
+                && (self.range_draft()
+                    || profile_name.is_some_and(|entry| !entry.text().is_empty()))
     }
 
     pub(super) fn refresh_battery(&self) {

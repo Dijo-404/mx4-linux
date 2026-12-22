@@ -117,7 +117,7 @@ try {
         resolution: 512, angle_degrees: 9, samples: 17,
         source_sha256: sourceHash,
         source: 'User-supplied static GLB; authored camera orbit, no device motion telemetry.',
-        projection: 'Orthographic, same target, extent, materials and environment as manifest.json. World Y camera orbit.',
+        projection: 'Orthographic, same target, extent, materials and environment as tool-provenance.json. World Y camera orbit.',
         views: {},
       };
       for (const [view, x, y, z, roll] of [

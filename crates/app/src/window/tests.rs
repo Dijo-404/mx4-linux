@@ -277,6 +277,11 @@ impl Fixture {
         pump(|| self.window.wake_timer.is_set());
     }
 
+    fn present_without_resync(&self) {
+        self.window.resynced_at.set(Some(timer::now()));
+        self.window.widget.present();
+    }
+
     fn edited(&self) -> Rc<Editor> {
         self.window.widget.present();
         self.window.navigate(Route::Ring);
@@ -729,6 +734,21 @@ mod changes {
 
     #[test]
     #[ignore = "needs a display"]
+    fn a_range_accepts_only_digits() {
+        preview(|test| {
+            let text = test.range("haptic-level").delegate().unwrap();
+            for (typed, shown) in [("6o", "6"), ("abc", "")] {
+                text.set_text("");
+                for character in typed.chars() {
+                    text.insert_text(&character.to_string(), &mut -1);
+                }
+                assert_eq!(text.text(), shown);
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_waveform_plays_only_on_request_and_stays_available() {
         preview(|test| {
             test.change("haptic-play", 3, None);
@@ -1147,6 +1167,36 @@ mod hardware {
     }
 }
 
+mod reconnecting {
+    use super::*;
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_status_line_shows_the_result_of_an_unsuccessful_attempt() {
+        real(|test| {
+            let controller = &test.window.controller;
+            test.listen();
+            test.stopped(None);
+            let mut asleep = test.mouse.simulate(&json!({"op": "scan"})).unwrap();
+            asleep["devices"][0]["online"] = json!(false);
+            test.mouse
+                .script(move |request| (request["op"] == "scan").then(|| Ok(asleep.clone())));
+            let attempt = || {
+                assert!(controller.reconnect_now());
+                test.settle();
+            };
+            attempt();
+            assert!(test.status().starts_with("Mouse is asleep"));
+            attempt();
+            assert_eq!(test.status(), "The same mouse is not awake yet.");
+            test.mouse.fail("scan", "scan failed");
+            attempt();
+            assert_eq!(controller.message(), "scan failed");
+            assert_eq!(test.status(), "scan failed");
+        });
+    }
+}
+
 mod recovery {
     use super::*;
 
@@ -1437,6 +1487,7 @@ mod wake {
         for block in blockers {
             real(move |test| {
                 test.remember("dpi", 1600);
+                test.present_without_resync();
                 test.listen();
                 test.wake();
                 block(test);
@@ -1456,6 +1507,7 @@ mod wake {
     fn a_replay_waits_for_a_draft_typed_during_the_scan() {
         real(|test| {
             test.remember("dpi", 1600);
+            test.present_without_resync();
             test.listen();
             test.wake();
             test.time.advance(SECOND);
@@ -1465,6 +1517,40 @@ mod wake {
             assert!(test.sent().is_empty() && test.window.wake_timer.is_set());
             assert_eq!(test.range("haptic-level").text(), "7");
         });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_draft_left_in_the_hidden_window_does_not_block_the_replay() {
+        let drafts: [fn(&Fixture); 2] = [
+            |test| {
+                let text = test.range("haptic-level").delegate().unwrap();
+                text.set_text("7");
+            },
+            |test| {
+                let entry = test.window.profile_name.borrow().clone().unwrap();
+                entry.set_text("Wor");
+            },
+        ];
+        for draft in drafts {
+            real(move |test| {
+                let window = &test.window;
+                test.remember("dpi", 1600);
+                test.present_without_resync();
+                test.listen();
+                draft(test);
+                window.close_requested();
+                assert!(!window.widget.is_visible());
+                test.wake();
+                test.time.advance(SECOND);
+                pump(|| window.pending_hardware.get().is_some());
+                assert_eq!(test.sent(), ["stop"]);
+                test.stopped(Some(true));
+                test.settle();
+                assert_eq!(test.mouse.value("dpi"), 1600);
+                assert!(!window.wake_timer.is_set());
+            });
+        }
     }
 
     #[test]

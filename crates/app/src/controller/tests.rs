@@ -4,10 +4,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::bail;
 use mx4_core::config::{Action, Adjustment, HapticSource, Profile, Step, default_config};
 use mx4_core::execute::Direction;
+use mx4_core::niri::Niri;
 use mx4_core::profiles::read_integration_intent;
 use serde_json::{Value, json};
 
-use super::fake::{Fixture, fixture};
+use super::fake::{Fixture, fixture, fixture_with};
 use super::integration::Waiter;
 use super::*;
 use crate::background::Flag;
@@ -914,6 +915,21 @@ fn the_observer_is_restarted_with_a_backoff_until_the_integration_stops() {
         test.time.advance(30 * SECOND);
         assert!(test.controller.focus.observer.borrow().is_none());
     });
+}
+
+#[test]
+fn without_a_niri_socket_the_observer_is_not_restarted() {
+    fixture_with(
+        |executor| executor.niri = Niri::at(""),
+        |test| {
+            test.save(&document());
+            test.controller.reload_config();
+            test.controller.start(false);
+            test.settle(|| test.controller.focus.available.get() == Some(false));
+            assert!(test.controller.focus.observer.borrow().is_some());
+            assert!(!test.controller.focus.restart.is_set());
+        },
+    );
 }
 
 #[test]

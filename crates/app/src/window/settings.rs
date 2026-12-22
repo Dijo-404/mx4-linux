@@ -129,6 +129,7 @@ impl Window {
         content.append(&scale);
         let spin = gtk::SpinButton::builder()
             .adjustment(&adjustment)
+            .numeric(true)
             .sensitive(known)
             .hexpand(true)
             .build();
