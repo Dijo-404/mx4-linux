@@ -696,6 +696,11 @@ fn pipes() -> Result<((PipeReader, PipeWriter), (PipeReader, PipeWriter))> {
 const LISTEN: &str =
     r#"{"id":7,"op":"listen","device_id":"[\"/dev/hidraw7\",2]","controls":[416]}"#;
 
+fn kinds(output: &[Json]) -> Vec<Json> {
+    let kind = |line: &Json| line.get("type").unwrap_or(&line["id"]).clone();
+    output.iter().map(kind).collect()
+}
+
 #[test]
 fn requests_from_the_input_are_answered_in_order_until_it_ends() -> Result<()> {
     let mut fixture = Fixture::new()?;
@@ -710,13 +715,9 @@ fn requests_from_the_input_are_answered_in_order_until_it_ends() -> Result<()> {
     drop(parent);
     fixture.engine.run(input, signals)?;
     let output = fixture.output.take()?;
-    let kinds: Vec<_> = output
-        .iter()
-        .map(|line| line.get("type").unwrap_or(&line["id"]).clone())
-        .collect();
     let stopped = json!("stopped");
     assert_eq!(
-        kinds,
+        kinds(&output),
         [
             json!("ready"),
             json!(7),
@@ -730,6 +731,63 @@ fn requests_from_the_input_are_answered_in_order_until_it_ends() -> Result<()> {
         ]
     );
     assert_eq!(output[8]["restored"], true, "the end of the input restores");
+    fixture.assert_restored()
+}
+
+#[test]
+fn a_scan_lets_waiting_session_commands_through_and_plays_only_the_newest_pulse() -> Result<()> {
+    const FIRST_READ: usize = 4096;
+    let mut fixture = Fixture::new()?;
+    fixture.listen()?;
+    let ((input, mut parent), (signals, _keep)) = pipes()?;
+    writeln!(parent, "{:<1$}", r#"{"id":1,"op":"scan"}"#, FIRST_READ - 1)?;
+    for waveform in 2..5 {
+        writeln!(
+            parent,
+            r#"{{"id":{waveform},"op":"haptic","waveform":{waveform}}}"#
+        )?;
+    }
+    writeln!(
+        parent,
+        r#"{{"id":5,"op":"configure","config_id":1,"controls":[86],"ring_button":null,"raw_xy":false}}"#
+    )?;
+    drop(parent);
+    fixture.engine.run(input, signals)?;
+    assert_eq!(
+        kinds(&fixture.output.take()?),
+        [
+            json!(2),
+            json!(3),
+            json!(4),
+            json!("configured"),
+            json!(5),
+            json!(1),
+            json!("stopped")
+        ]
+    );
+    assert_eq!(fixture.sim.lock().mouse.played, [4]);
+    fixture.assert_restored()
+}
+
+#[test]
+fn a_stop_does_not_overtake_the_listen_request_before_it() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let ((input, mut parent), (signals, _keep)) = pipes()?;
+    writeln!(parent, r#"{{"id":1,"op":"scan"}}"#)?;
+    writeln!(parent, "{LISTEN}")?;
+    writeln!(parent, r#"{{"id":9,"op":"stop"}}"#)?;
+    drop(parent);
+    fixture.engine.run(input, signals)?;
+    assert_eq!(
+        kinds(&fixture.output.take()?),
+        [
+            json!(1),
+            json!("ready"),
+            json!(7),
+            json!("stopped"),
+            json!(9)
+        ]
+    );
     fixture.assert_restored()
 }
 

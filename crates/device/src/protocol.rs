@@ -8,6 +8,7 @@ const MAX_LINE: usize = 65536;
 #[derive(Default)]
 pub struct Lines {
     buffer: Vec<u8>,
+    peeked: Option<Result<Json>>,
     ended: bool,
     skipping: bool,
 }
@@ -24,7 +25,15 @@ impl Lines {
         Ok(!self.ended)
     }
 
+    pub fn peek(&mut self) -> Option<&Result<Json>> {
+        self.peeked = self.next_request();
+        self.peeked.as_ref()
+    }
+
     pub fn next_request(&mut self) -> Option<Result<Json>> {
+        if self.peeked.is_some() {
+            return self.peeked.take();
+        }
         loop {
             let newline = self.buffer.iter().position(|byte| *byte == b'\n');
             let length = match newline {

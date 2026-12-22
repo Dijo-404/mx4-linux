@@ -25,7 +25,7 @@ JSON lines on stdin and stdout, logs on stderr. A request carries an integer `id
 - `{"id":2,"op":"listen", ...}` with the configuration line of `event_worker`; then `configure`, `haptic` and `stop` while listening. `stop` ends listening and restores the buttons; the process stays.
 - Events have no `id`: `ready`, `configured`, `button`, `motion`, `thumb`, `warning`, `error`, `stopped`, exactly as today, plus `"session": <id of the listen request>`.
 
-Requests are served one at a time in order. Notifications that arrive while a request waits for its reply are queued and decoded in order. While listening, `write` of anything except button mappings is allowed; button mappings and `switch_host` require `stop` first, as today.
+Requests run one at a time in order, except that a scan lets `configure`, `haptic` and `stop` through while listening, up to the first other request that waits. A pulse is skipped when the next waiting request is also a pulse. Notifications that arrive while a request waits for its reply are queued and decoded in order. While listening, `write` of anything except button mappings is allowed; button mappings and `switch_host` require `stop` first, as today.
 
 ## Rules for the port
 
