@@ -1,6 +1,7 @@
 //! The window with a scripted mouse and a recorded listening session, on a private display.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::{fs, panic};
 
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::controller::Message;
 use crate::device_process::{DeviceMessage, Event, Reason};
-use crate::testing::{FakeNiri, application, gui, pump};
+use crate::testing::{FakeNiri, gui, pump};
 use crate::timer::virtual_time::VirtualTime;
 use crate::widgets::{dropdown_strings, selected};
 
@@ -176,7 +177,26 @@ fn run(
         test(&fixture);
         fixture.window.shutdown();
         fixture.window.widget.destroy();
+        let window = Rc::downgrade(&fixture.window);
+        drop(fixture);
+        pump(|| window.upgrade().is_none());
     });
+}
+
+/// GTK keeps an application that never ran, so each one needs a name of its own on the bus.
+fn application() -> adw::Application {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let id = format!(
+        "io.github.mx4linux.WindowTests.p{}.t{number}",
+        std::process::id()
+    );
+    let application = adw::Application::builder()
+        .application_id(id)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    application.register(gio::Cancellable::NONE).unwrap();
+    application
 }
 
 impl Fixture {
@@ -288,6 +308,26 @@ impl Fixture {
             reconnected: true,
         });
         pump(|| self.window.wake_timer.is_set());
+    }
+
+    /// Open the editor with an unsaved change.
+    fn edited(&self) -> Rc<Editor> {
+        self.window.widget.present();
+        self.window.navigate(Route::Ring);
+        let editor = self.window.visible_editor().unwrap();
+        let mut fields = Vec::<adw::EntryRow>::new();
+        collect(editor.widget.upcast_ref(), &mut fields);
+        let name = fields.iter().find(|field| field.title() == "Name");
+        name.unwrap().set_text("Another name");
+        assert!(editor.dirty());
+        editor
+    }
+
+    /// Open the ring without running actions.
+    #[track_caller]
+    fn open_ring(&self) {
+        self.window.controller.open_ring(true, false);
+        pump(|| self.window.controller.ring_visible());
     }
 
     fn escape(&self) -> bool {
@@ -1343,7 +1383,7 @@ mod wake {
 
     #[test]
     fn a_replay_waits_for_jobs_and_drafts_and_ends_with_the_integration() {
-        let blockers: [fn(&Fixture); 3] = [
+        let blockers: [fn(&Fixture); 5] = [
             |test| test.window.busy.set(true),
             |test| {
                 let text = test.range("haptic-level").delegate().unwrap();
@@ -1353,6 +1393,10 @@ mod wake {
                 let entry = test.window.profile_name.borrow().clone().unwrap();
                 entry.set_text("Wor");
             },
+            |test| {
+                test.edited();
+            },
+            |test| test.open_ring(),
         ];
         for block in blockers {
             real(move |test| {
@@ -1417,6 +1461,7 @@ mod wake {
                 assert_eq!(test.mouse.count("recover"), 1);
                 assert_eq!(test.mouse.count("write"), writes);
                 // A later cancel of anything else keeps the replay of the reconnect.
+                test.mouse.set("dpi", json!(1000), None);
                 test.stopped(None);
                 window.cancel_hardware();
                 test.time.advance(SECOND);
@@ -1479,6 +1524,19 @@ mod files {
     }
 
     #[test]
+    fn a_saved_preference_leaves_an_open_ring_alone() {
+        preview(|test| {
+            let controller = &test.window.controller;
+            test.open_ring();
+            test.window
+                .save_local_preference(Preference::AdaptToApp(false));
+            test.settle();
+            assert_eq!(controller.config().unwrap().adapt_to_app, Some(false));
+            assert!(controller.ring_visible());
+        });
+    }
+
+    #[test]
     fn a_failed_save_shows_the_file_as_it_is() {
         preview(|test| {
             let window = &test.window;
@@ -1501,7 +1559,7 @@ mod files {
             test.change("dpi", 1600, None);
             let background = Preference::Background(false);
             test.window.save_local_preference(background);
-            assert_eq!(test.document().background.unwrap_or(true), true);
+            assert!(test.document().background.unwrap_or(true));
             drop(gate);
             pump(|| test.status() == "Local preference saved.");
             assert_eq!(test.document().background, Some(false));
@@ -1782,6 +1840,85 @@ mod quitting {
             test.window.close_requested();
             assert!(test.window.is_quitting() && !test.window.is_closed());
             assert_eq!(test.sent(), ["stop"]);
+        });
+    }
+
+    fn click(root: &impl IsA<gtk::Widget>, name: &str) {
+        let mut buttons = Vec::<gtk::Button>::new();
+        collect(root.upcast_ref(), &mut buttons);
+        let button = buttons
+            .iter()
+            .find(|button| button.label().is_some_and(|label| label == name));
+        button.unwrap_or_else(|| panic!("{name}")).emit_clicked();
+    }
+
+    #[test]
+    fn unsaved_changes_are_asked_about_and_keeping_them_ends_the_quit() {
+        preview(|test| {
+            let window = &test.window;
+            let editor = test.edited();
+            window.request_quit(false);
+            window.request_quit(false); // Still the same question.
+            click(&editor.close_question().unwrap(), "Keep editing");
+            assert!(editor.dirty() && editor.visible() && !window.is_quitting());
+            pump(|| editor.widget.visible_dialog().is_none());
+            // Closing the editor alone later does not quit either.
+            editor.close();
+            click(&editor.close_question().unwrap(), "Discard changes");
+            pump(|| !editor.visible());
+            assert!(!window.is_quitting());
+
+            let editor = test.edited();
+            window.request_quit(false);
+            click(&editor.close_question().unwrap(), "Discard changes");
+            pump(|| window.is_closed());
+        });
+    }
+
+    #[test]
+    fn a_signal_quits_without_a_question() {
+        preview(|test| {
+            let editor = test.edited();
+            test.window.request_quit(true);
+            assert!(test.window.is_closed() && editor.close_question().is_none());
+            assert!(!editor.visible());
+        });
+    }
+
+    #[test]
+    fn a_quit_waits_until_the_editor_has_saved() {
+        preview(|test| {
+            let editor = test.edited();
+            let before = test.document();
+            click(&editor.widget, "Save changes");
+            assert!(editor.saving());
+            test.window.request_quit(false);
+            assert!(!test.window.is_quitting() && editor.visible());
+            test.time.advance(Duration::from_millis(100));
+            assert!(!test.window.is_quitting());
+            pump(|| !editor.saving());
+            assert_ne!(test.document(), before);
+            test.time.advance(Duration::from_millis(100));
+            assert!(test.window.is_closed());
+        });
+    }
+
+    #[test]
+    fn a_device_job_disables_the_integration_switch_of_the_editor() {
+        real(|test| {
+            let editor = test.edited();
+            let enable = || {
+                let mut buttons = Vec::<gtk::Button>::new();
+                collect(editor.widget.upcast_ref(), &mut buttons);
+                let named =
+                    |button: &gtk::Button| button.label().is_some_and(|name| name == "Enable");
+                buttons.into_iter().find(named).unwrap().is_sensitive()
+            };
+            assert!(enable());
+            test.change("dpi", 1600, None);
+            assert!(!enable());
+            test.settle();
+            assert!(enable());
         });
     }
 }

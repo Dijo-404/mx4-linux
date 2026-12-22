@@ -456,11 +456,12 @@ impl Window {
     /// settings. `automatic` recoveries do nothing where only the user may decide.
     pub(super) fn recover_current(&self, replay: bool, automatic: bool) {
         let controller = &self.controller;
-        let listening = controller.starting() || controller.session.running();
-        if listening && !automatic {
-            self.set_status(
-                "Mouse integration is running. Disable it before recovering button reporting.",
-            );
+        if controller.starting() || controller.session.running() {
+            if !automatic {
+                self.set_status(
+                    "Mouse integration is running. Disable it before recovering button reporting.",
+                );
+            }
             return;
         }
         if automatic && controller.reacquire_blocked() {
@@ -478,7 +479,7 @@ impl Window {
             );
             return;
         }
-        if listening || self.closed.get() || self.busy.get() {
+        if self.closed.get() || self.busy.get() {
             return;
         }
         let Some(device) = self.current() else { return };

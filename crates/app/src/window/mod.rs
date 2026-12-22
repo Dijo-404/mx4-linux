@@ -455,7 +455,7 @@ impl Window {
         let focus = gtk::prelude::GtkWindowExt::focus(&self.widget);
         let popover = focus.is_some_and(|focus| {
             let popover = focus.ancestor(gtk::Popover::static_type());
-            popover.is_some()
+            popover.is_some_and(|popover| popover.is_mapped())
         });
         let home = self.route.get() == Route::Home && self.selected_target.get().is_none();
         if dialog || popover || home {
@@ -700,7 +700,9 @@ impl Window {
             );
             return false;
         }
-        editor.close();
+        if editor.close_question().is_none() {
+            editor.close(); // With an open question this would answer it.
+        }
         if !editor.visible() {
             return true;
         }
