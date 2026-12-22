@@ -129,9 +129,10 @@ fn paired(
         if occupied >= count {
             break;
         }
-        // An empty slot is refused by the receiver.
-        let Ok([_, kind, _, _, serial @ ..]) = receiver.register::<8>(PAIRING, &[0x50 + number])
-        else {
+        // An empty slot is refused by the receiver. Ask twice: a refusal names no slot, so it can be
+        // meant for another program, and one lost reply must not hide the mouse.
+        let mut record = || receiver.register::<8>(PAIRING, &[0x50 + number]);
+        let Ok([_, kind, _, _, serial @ ..]) = record().or_else(|_| record()) else {
             continue;
         };
         occupied += 1;
