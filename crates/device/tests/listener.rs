@@ -502,6 +502,12 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
         }
         session.stop();
 
+        // Python gave up at the reply lost during the stop. We ask again, so it ends like the
+        // session that lost one reply before the stop.
+        let scenario = match name.as_str() {
+            "heartbeat_lost_twice" => &recordings["heartbeat_lost_once"],
+            _ => scenario,
+        };
         let trace = scenario["trace"].as_array().unwrap();
         let mut expected: Vec<Json> = trace
             .iter()
@@ -809,8 +815,10 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
     let mut session = Session::start(&sim, json!({"controls": [82, 416], "thumb_wheel": true}));
     {
         let mut state = sim.lock();
-        state.fail(REPROG_CONTROLS, 0x30, 1, 1, Fault::Reject(4)); // Diversion of 416.
-        state.fail(THUMB_WHEEL, 0x20, 0, 1, Fault::Reject(4));
+        // Diversion of 416, in every attempt; the first one also restores its raw motion and 82.
+        state.fail(REPROG_CONTROLS, 0x30, 1, 1, Fault::Reject(4));
+        state.fail(REPROG_CONTROLS, 0x30, 3, 2, Fault::Reject(4));
+        state.fail(THUMB_WHEEL, 0x20, 0, 3, Fault::Reject(4));
     }
     session.stop();
     session.assert_failed("Could not restore mouse reporting", false);
@@ -823,6 +831,27 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
     let record = session.journal().unwrap();
     assert_eq!(record["controls"].as_array().unwrap().len(), 2);
     assert_eq!(record["thumb"]["original"], json!([0, 0x01]));
+}
+
+#[test]
+fn one_failed_request_at_the_stop_does_not_leave_the_buttons_diverted() {
+    for (feature, function, fault) in [
+        (0x0003, 0x00, Fault::LoseRequest), // The identity.
+        (0x0003, 0x00, Fault::Refuse(8)),
+        (REPROG_CONTROLS, 0x20, Fault::LoseRequest), // The reporting of a button.
+    ] {
+        for skip in 0..6 {
+            let sim = sim();
+            let before = state(&sim);
+            let mut session = Session::start(&sim, json!({"controls": [82, 83, 416]}));
+            sim.lock().fail(feature, function, skip, 1, fault.clone());
+            session.stop();
+            assert_eq!(session.restored(), true, "{feature:x} {fault:?} {skip}");
+            assert_eq!(session.messages("error"), Vec::<&str>::new());
+            assert_eq!(state(&sim), before);
+            assert_eq!(session.journal(), None);
+        }
+    }
 }
 
 #[test]

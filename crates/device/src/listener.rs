@@ -34,6 +34,10 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Between questions to a sleeping mouse, and before asking again after a lost reply.
 const WAKE_POLL: Duration = Duration::from_secs(1);
 const HAPTIC_RETRY: Duration = Duration::from_secs(3);
+/// More attempts to restore the buttons at the end, when a reply is lost or the mouse has to wake
+/// up. With a silent mouse this takes 13 seconds, which the window's stop timeout has to allow.
+const RESTORE_RETRIES: usize = 2;
+const RESTORE_PAUSE: Duration = Duration::from_millis(300);
 /// In a link notification: the connection was lost instead of established.
 const LINK_LOST: u8 = 0x40;
 
@@ -494,7 +498,15 @@ impl Listener {
     fn finish(&mut self, dev: &mut Device, error: Option<Error>) -> Vec<Event> {
         self.decoder.release(&mut self.events);
         dev.set_listening(false);
-        let restoration = recover_reporting(dev, &self.journal);
+        let mut restoration = recover_reporting(dev, &self.journal);
+        // The process may exit next, and then nothing else gives the buttons back.
+        for _ in 0..RESTORE_RETRIES {
+            let Err(error) = &restoration else { break };
+            if error.is::<OwnershipConflict>() || dev.poll(RESTORE_PAUSE).is_err() {
+                break;
+            }
+            restoration = recover_reporting(dev, &self.journal);
+        }
         let restored = restoration.is_ok();
         let error = match (error, restoration) {
             // The journal remains for the next start; the first error says why the session ended.
