@@ -78,8 +78,8 @@ pub fn devices(
             Some((_, number)) => Some(*number),
             None => None,
         };
-        let channel = match hardware.open(&node) {
-            Ok(transport) => Rc::new(RefCell::new(Channel::new(transport))),
+        let channel = match hardware.channel(&node) {
+            Ok(channel) => channel,
             Err(error) => {
                 diagnostics.push(Diagnostic::open(&node.path, &error));
                 continue;
