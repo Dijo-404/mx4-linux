@@ -25,12 +25,12 @@ The required top-level fields are `version`, `ring`, `actions`, `button_bindings
 | `button_bindings` | Object mapping supported decimal button IDs to existing action IDs | `{}` |
 | `ring_button` | One of `82`, `83`, `86`, `195`, `196`, `416`, or `null` for manual opening only | `416` (haptic panel) |
 | `haptic_feedback` | Boolean; turns all ring pulses on or off | `true` |
-| `haptic_events` | Optional object with any of `open`, `hover`, `select`, `complete` set to a boolean: which ring events pulse | Only `hover` is `true` |
+| `haptic_events` | Optional object with any of `open`, `hover`, `select`, `complete` set to a boolean: which ring events pulse. A `hover` pulse is dropped within 150 ms after any pulse, and a `complete` pulse within 400 ms after the `select` pulse of the same action | Only `hover` is `true` |
 | `haptic_waveforms` | Optional object with the same keys set to a waveform number from 0 to 255 that the mouse supports | `0` for each event |
 | `haptic_power_save` | Optional boolean: no ring pulses at 10% battery or lower | `false` when omitted |
 | `ring_scale` | Optional integer from 75 to 150: ring size in percent | `100` when omitted |
-| `ring_motion_gain` | Optional number from 0.1 to 2.0: scales raw mouse movement into ring movement | `0.45` when omitted |
-| `ring_deadzone` | Optional number from 8 to 80: movement from the center before a position is selected | `24` when omitted |
+| `ring_motion_gain` | Optional number from 0.1 to 2.0; accepted for existing files but controls nothing | Absent |
+| `ring_deadzone` | Optional number from 8 to 80; accepted for existing files but controls nothing | Absent |
 | `appearance` | Optional `system`, `light` or `dark` | `dark` when omitted |
 | `background` | Optional boolean: closing the window keeps enabled integration running | `true` when omitted |
 | `adapt_to_app` | Optional boolean: use exact application assignments when enabled | `true` when omitted |
