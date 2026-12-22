@@ -1593,6 +1593,44 @@ fn a_failed_replay_does_not_keep_the_listener_off() {
 }
 
 #[test]
+fn a_successful_replay_clears_the_failure_of_an_earlier_attempt() {
+    listening(|test| {
+        let mouse = test.mouse("mouse");
+        let backend = test.host.backend();
+        let device = backend.scan().unwrap().devices.remove(0);
+        backend.remembered.set_enabled(&device.unit, true).unwrap();
+        mouse.scan.lock().unwrap()["devices"][0]["settings"][0]["value"] = 400.into();
+        *mouse.broken.lock().unwrap() = Some("write");
+        let unsaved = "Cannot remember mouse integration";
+        test.controller
+            .integration
+            .note
+            .replace(Some(unsaved.to_owned()));
+        test.event(STOPPED);
+        test.reconnects_after(SECOND);
+        test.host.run_job();
+        assert!(test.controller.message().contains("not fully applied"));
+        test.settle(|| test.controller.session.running());
+        *mouse.broken.lock().unwrap() = None;
+        mouse.operations();
+        test.event(failure(None));
+        test.event(STOPPED);
+        test.reconnects_after(2 * SECOND);
+        test.host.run_job();
+        assert!(mouse.operations().contains(&"write".to_owned()));
+        test.settle(|| test.controller.session.running());
+        test.event(Event::Ready);
+        let message = test.controller.message();
+        assert!(
+            message.starts_with("Enabled · ")
+                && message.contains(unsaved)
+                && !message.contains("not fully applied"),
+            "{message}"
+        );
+    });
+}
+
+#[test]
 fn a_cancelled_replay_is_not_repeated_by_the_reconnect() {
     configured(|test| {
         let mouse = test.mouse("mouse");

@@ -138,6 +138,7 @@ impl Controller {
         for note in [
             unavailable.then(|| CONTEXT_UNAVAILABLE.to_owned()),
             self.integration.note.take(),
+            self.integration.replay_note.take(),
         ]
         .into_iter()
         .flatten()
