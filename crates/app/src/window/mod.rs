@@ -877,13 +877,12 @@ impl Host for Window {
             )),
             applications: crate::applications::installed,
         })?;
-        editor.widget.connect_visible_notify(glib::clone!(
+        // `close` destroys the widget without notifying `visible`.
+        editor.widget.connect_unmap(glib::clone!(
             #[weak(rename_to = window)]
             self,
-            move |widget| {
-                if !widget.get_visible() {
-                    window.editor.take();
-                }
+            move |_| {
+                window.editor.take();
             }
         ));
         self.editor.replace(Some(editor.clone()));
