@@ -227,6 +227,7 @@ main() {
 download() {
     local repo="${MX4_LINUX_REPO:-https://github.com/Dijo-404/mx4-linux.git}"
     local releases="${repo%.git}/releases"
+    command -v curl >/dev/null 2>&1 || die 'curl is missing. Install it, then run this again.'
     if [[ -z "$ref" ]]; then
         # Redirects to the newest final release; pre-releases are never picked by default.
         ref="$(curl -fsSL -o /dev/null -w '%{url_effective}' "$releases/latest")" || die "Cannot reach $releases"

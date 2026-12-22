@@ -46,7 +46,8 @@ if (( autostart )) || [[ -f "$unit" ]]; then
     fi
     mkdir -p -- "$(dirname -- "$unit")"
     fill "$project_dir/data/mx4-linux.service" ExecStart "\"${program//%/%%}\" gui --background" >"$unit"
-    systemctl --user daemon-reload
+    # Without a user session, as over SSH, systemd reads the unit at the next login anyway.
+    systemctl --user daemon-reload || (( ! autostart ))
 fi
 
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"

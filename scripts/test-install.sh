@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Test install.sh and the scripts it installs in a throwaway home, with a stand-in for the program.
 # systemctl, busctl, sudo and the device tools are fakes that only write down how they were called.
-set -euo pipefail
+set -Eeuo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+# A command that fails outside a check would otherwise end the script without a word.
+trap 'printf "FAILED %s: line %s\n" "${name:-}" "$LINENO" >&2; cat -- "$work/out" >&2 || true' ERR
 
 failed() { printf 'FAILED %s: %s\n' "$name" "$*" >&2; [[ ! -f "$work/out" ]] || cat -- "$work/out" >&2; exit 1; }
 equal() { [[ "$1" == "$2" ]] || failed "expected '$2', got '$1'"; }
@@ -22,6 +24,7 @@ cat >"$fakes/systemctl" <<'FAKE'
 #!/bin/sh
 case "$2" in
     is-enabled|is-active) [ -e "$STATE/$2" ] ;;
+    daemon-reload) echo "systemctl $*" >>"$LOG"; [ ! -e "$STATE/no-session" ] ;;
     *) echo "systemctl $*" >>"$LOG" ;;
 esac
 FAKE
@@ -132,6 +135,13 @@ begin 'a service that is off stays off'
 old_version
 install
 equal "$(grep -c 'user start' "$LOG" || true)" 0
+
+begin 'migration without a user session'
+old_version
+touch "$STATE/no-session"
+install
+contains "$unit" "ExecStart=\"$app/bin/mx4-linux\" gui --background"
+[[ -f "$HOME/.local/share/applications/io.github.mx4linux.Control.desktop" ]] || failed 'no launcher'
 
 begin 'a running window is not replaced'
 old_version
