@@ -1,19 +1,25 @@
 //! The real device process, with requests that never look for a mouse.
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use mx4_core::storage::file_lock;
 use mx4_linux::device_process::{DeviceMessage, DeviceProcess};
 use serde_json::json;
 
+/// A state directory of this test in place of the user's.
+const STATE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/device-process");
+
+fn command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mx4-linux"));
+    command.arg("device").env("XDG_STATE_HOME", STATE);
+    command
+}
+
 #[test]
 fn it_answers_restarts_and_ends_when_told() {
-    let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_mx4-linux"));
-        command.arg("device");
-        command
-    };
     let (sender, messages) = mpsc::channel();
     let process = DeviceProcess::with_command(command, move |message| {
         let _ = sender.send(message);
@@ -35,6 +41,18 @@ fn it_answers_restarts_and_ends_when_told() {
         exited();
     }
     process.request(json!({"op": "stop"})).unwrap();
+
+    // Its lock is taken now, but a command in the terminal still gets its answer.
+    let lock = Path::new(STATE).join("mx4-linux/reporting/device.lock");
+    assert!(file_lock(&lock, false).is_err());
+    let one_shot = || {
+        let mut command = command();
+        command.arg("--one-shot");
+        command
+    };
+    let command = DeviceProcess::with_command(one_shot, |_| {});
+    assert_eq!(command.request(json!({"op": "stop"})).unwrap()["ok"], true);
+
     process.shutdown();
     exited();
 }

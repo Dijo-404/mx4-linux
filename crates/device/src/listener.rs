@@ -508,6 +508,12 @@ impl Listener {
             restoration = recover_reporting(dev, &self.journal);
         }
         let restored = restoration.is_ok();
+        if !restored && let Err(error) = self.journal.keep() {
+            let _ = writeln!(
+                io::stderr(),
+                "Could not keep the reporting record: {error:#}"
+            );
+        }
         let error = match (error, restoration) {
             // The journal remains for the next start; the first error says why the session ended.
             (Some(error), Err(deferred)) => {
@@ -542,8 +548,14 @@ impl Listener {
 
     fn advance(&mut self, dev: &mut Device) -> Result<()> {
         self.drain(dev)?;
+        // A mouse that has just fallen asleep must delay a new configuration, not end the session.
+        let configures = !self.asleep
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|(_, selection)| !self.is_pressed(selection));
         // Once per call, so that a slow mouse cannot keep the next command waiting.
-        if dev.now() >= self.heartbeat {
+        if configures || dev.now() >= self.heartbeat {
             self.check_mouse(dev)?;
             self.drain(dev)?;
         }
@@ -617,9 +629,19 @@ impl Listener {
             .filter(|cid| !selection.controls.contains(cid))
             .collect();
         let mut live = Vec::new();
+        let mut reset = false;
         for &cid in selection.controls.iter().chain(removed) {
             let (control, now) = read_control(dev, cid, selection.reports_motion(cid))?;
             if let Some(Snapshot { original, expected }) = self.snapshots.get(&cid) {
+                let owned = now.flags & OWNED_BITS;
+                // Switching off also makes the mouse forget the mapping, which is then the button. And
+                // a diversion that another program had left behind is gone after sleep: `expected`
+                // contains it, so no owned bit is never our own state.
+                let forgot_mapping = now.mapping != original.mapping && now.mapping == cid;
+                if owned == 0 && (forgot_mapping || original.flags & OWNED_BITS != 0) {
+                    reset = true;
+                    continue;
+                }
                 if now.mapping != original.mapping {
                     bail!(OwnershipConflict(format!(
                         "Control {cid} mapping changed during mouse integration"
@@ -629,7 +651,6 @@ impl Listener {
                 // original bits are applied again below. Only another pattern is a foreign owner.
                 // shortcut: a program that writes exactly the native bits looks like a reset and is
                 // diverted again; revisit if one does so other than on reconnecting.
-                let owned = now.flags & OWNED_BITS;
                 if ![*expected, 0, original.flags & OWNED_BITS].contains(&owned) {
                     bail!(OwnershipConflict(format!(
                         "Control {cid} reporting changed outside this integration; use Recover or enable integration explicitly to continue"
@@ -637,6 +658,14 @@ impl Listener {
                 }
             }
             live.push((control, now));
+        }
+        if reset {
+            // The old state must not come back, so finish its journal and start from the mouse as it
+            // is now.
+            recover_reporting(dev, &self.journal)?;
+            self.snapshots.clear();
+            self.thumb = None;
+            return self.transition(dev, selection);
         }
         let mut thumb = None;
         if selection.thumb_wheel || self.thumb.is_some() {
@@ -701,6 +730,11 @@ impl Listener {
                 (actual.flags ^ desired) & OWNED_BITS == 0 && actual.mapping == now.mapping,
                 "Device did not confirm reporting configuration for control {cid}"
             );
+            if !selection.controls.contains(&cid) {
+                // Another program may use it from now on. A failed write only leaves the older, longer
+                // record.
+                let _ = self.journal.forget(cid);
+            }
             self.snapshots.insert(
                 cid,
                 Snapshot {
@@ -948,8 +982,9 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
         dev.require_identity(identity)?;
         let needed = (now.flags ^ item.flags) & item.touched;
         // Another program may have diverted this button itself, so leave it alone and give back the
-        // rest. Without a bit to restore it is no conflict: the mapping was volatile and got reset.
-        if needed != 0 && now.mapping != item.mapping {
+        // rest. Without a bit to restore it is no conflict: the mapping was volatile and got reset. Nor
+        // is the button itself as the mapping: the mouse forgot it just before we diverted the button.
+        if needed != 0 && ![item.mapping, cid].contains(&now.mapping) {
             conflict = true;
             continue;
         }
@@ -976,7 +1011,7 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
         };
         dev.require_identity(identity)?;
         if (actual.flags ^ item.flags) & item.touched != 0
-            || needed != 0 && actual.mapping != item.mapping
+            || needed != 0 && actual.mapping != now.mapping
         {
             let detail = if rejected.is_empty() { "" } else { ": " };
             failures.push(format!(

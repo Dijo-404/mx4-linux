@@ -15,10 +15,10 @@ use crate::{errors::HidppError, features::Control, hidraw::Transport};
 
 /// Marks the requests of the device process, so replies to Solaar (0x0B) or other HID++ programs are
 /// never taken for ours. The high bit keeps replies distinct from notifications, which carry software
-/// ID 0.
-pub const SOFTWARE_ID: u8 = 0x0C;
-/// For programs that run next to the device process: every program gets a copy of every reply, and
-/// the reply to a feature lookup does not name the feature. MX4 Linux 0.2 also used 0x0D.
+/// ID 0. Every program gets a copy of every reply, and the reply to a feature lookup does not name the
+/// feature, so no two programs may share an ID. MX4 Linux 0.2 used 0x0C and 0x0D.
+pub const SOFTWARE_ID: u8 = 0x09;
+/// For programs that run next to the device process, only one of them at a time.
 pub const ONE_SHOT_SOFTWARE_ID: u8 = 0x0E;
 /// Device number of the receiver itself, and of a directly connected mouse.
 pub const DIRECT: u8 = 0xFF;
@@ -429,7 +429,7 @@ mod tests {
                 .is_some_and(|event| event.data.len() == 16)
         );
         for reply in [
-            long(&[0x11, 1, 9, 0x1C]),       // our reply
+            long(&[0x11, 1, 9, 0x19]),       // our reply
             long(&[0x11, 1, 9, 0x2B]),       // Solaar's reply
             long(&[0x11, 1, 0, 0]),          // no operation
             long(&[0x11, 1, 0xFF, 9]),       // HID++ 2.0 error

@@ -490,12 +490,14 @@ impl Engine {
     }
 }
 
-/// The whole device process, on standard input and output.
-pub fn serve() -> Result<()> {
+/// The whole device process, on standard input and output. No other running program may use the same
+/// HID++ software ID.
+pub fn serve(software_id: u8) -> Result<()> {
     let signals = signals()?;
     // Not `Stdin`: it reads ahead, and `wait` cannot see what is left in its buffer.
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
-    let mut engine = Engine::new(Hardware::system(), reporting::reporting_dir(), io::stdout());
+    let hardware = Hardware::system().with_software_id(software_id);
+    let mut engine = Engine::new(hardware, reporting::reporting_dir(), io::stdout());
     Ok(engine.run(input, signals)?)
 }
 

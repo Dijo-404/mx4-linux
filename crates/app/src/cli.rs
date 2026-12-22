@@ -19,10 +19,11 @@ use mx4_core::{
     execute::Executor,
     profiles::{ProfileStore, RememberedSettingsStore, WriteReply},
     reporting,
+    storage::{self, FileLock},
 };
 use mx4_device::{
     engine::{self, Engine},
-    hidpp::ONE_SHOT_SOFTWARE_ID,
+    hidpp::{ONE_SHOT_SOFTWARE_ID, SOFTWARE_ID},
     hidraw::Hardware,
 };
 use serde_json::{Value as Json, json};
@@ -44,6 +45,9 @@ const UDEV_RULES: [&str; 4] = [
     "usr/lib/udev/rules.d/70-mx4-linux.rules",
     "usr/lib/udev/rules.d/42-logitech-unify-permissions.rules",
 ];
+
+/// Held by commands that talk to the mouse next to the window; see [`process_lock`].
+const ONE_SHOT_LOCK: &str = "one-shot.lock";
 
 /// MX Master 4 controls for Linux
 #[derive(Parser)]
@@ -110,7 +114,11 @@ enum Command {
     },
     /// Serve the mouse to the window over standard input and output
     #[command(hide = true)]
-    Device,
+    Device {
+        /// Serve a single command, maybe next to the device process of the window
+        #[arg(long)]
+        one_shot: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -179,8 +187,10 @@ pub fn main() -> ExitCode {
 fn run(command: Command) -> Result<String> {
     // These commands talk to the mouse themselves, maybe next to a running device process.
     let engine = || {
+        let directory = reporting::reporting_dir();
+        let lock = process_lock(&directory, ONE_SHOT_LOCK);
         let hardware = Hardware::system().with_software_id(ONE_SHOT_SOFTWARE_ID);
-        Engine::new(hardware, reporting::reporting_dir(), io::sink())
+        (lock, Engine::new(hardware, directory, io::sink()))
     };
     match command {
         Command::Gui { .. } | Command::Ring { .. } => bail!("This command opens a window."),
@@ -190,8 +200,16 @@ fn run(command: Command) -> Result<String> {
             name,
             device,
         } => pretty(&profile(action, name.as_deref(), device.as_deref())?),
-        Command::Device => {
-            engine::serve()?;
+        Command::Device { one_shot } => {
+            let (lock, software_id) = if one_shot {
+                (ONE_SHOT_LOCK, ONE_SHOT_SOFTWARE_ID)
+            } else {
+                ("device.lock", SOFTWARE_ID)
+            };
+            // The process of a window that has just closed may still finish a scan. Wait before
+            // `serve` blocks SIGTERM, so that the new window can still end this process.
+            let _lock = process_lock(&reporting::reporting_dir(), lock);
+            engine::serve(software_id)?;
             Ok(String::new())
         }
         Command::Doctor { json } => {
@@ -204,7 +222,8 @@ fn run(command: Command) -> Result<String> {
             }
         }
         Command::Devices { json } => {
-            let result = request(&mut engine(), json!({"op": "scan"}))?;
+            let (_lock, mut engine) = engine();
+            let result = request(&mut engine, json!({"op": "scan"}))?;
             if json {
                 pretty(&result)
             } else {
@@ -220,8 +239,9 @@ fn run(command: Command) -> Result<String> {
             let value = serde_json::from_str(&value)
                 .map_err(|_| anyhow!("Use an integer choice ID or a JSON boolean (true/false)."))?;
             let remembered = RememberedSettingsStore::default();
+            let (_lock, mut engine) = engine();
             pretty(&set(
-                &mut engine(),
+                &mut engine,
                 &remembered,
                 &device,
                 &setting,
@@ -248,8 +268,9 @@ fn actions(store: &DesktopConfigStore, command: &Actions) -> Result<Json> {
 fn profile(action: ProfileAction, name: Option<&str>, device: Option<&str>) -> Result<Json> {
     let store = ProfileStore::default();
     // Not the engine of this process: only a process of its own can be given up when it hangs.
+    // The window keeps `device.lock` as long as it runs, so this must be a one-shot process.
     let backend = Backend::new(
-        Arc::new(DeviceProcess::new(|_| {})),
+        Arc::new(DeviceProcess::one_shot()),
         RememberedSettingsStore::default(),
         reporting::reporting_dir(),
     );
@@ -258,6 +279,14 @@ fn profile(action: ProfileAction, name: Option<&str>, device: Option<&str>) -> R
         ProfileAction::Save => desktop_cli::save_profile(&store, &backend, name, device),
         ProfileAction::Apply => desktop_cli::apply_profile(&store, &backend, name, device),
     }
+}
+
+/// Wait for other processes of the same kind: they share a software ID, so one could take the reply to
+/// another one's feature lookup for its own and then write to the wrong feature.
+fn process_lock(directory: &Path, name: &str) -> Option<FileLock> {
+    // Talking to the mouse needs no writable state, so go on without the lock.
+    storage::private_dir(directory).ok()?;
+    storage::file_lock(&directory.join(name), true).ok()
 }
 
 fn pretty(result: &Json) -> Result<String> {
@@ -498,6 +527,7 @@ pub(crate) mod support;
 mod tests {
     use super::*;
     use mx4_device::hidraw::Connection::Bolt;
+    use std::{sync::mpsc, thread, time::Duration};
     use support::{BOLT_ID, IDENTITY, Sim};
 
     fn file(path: &Path, content: &[u8]) -> Result<()> {
@@ -603,6 +633,33 @@ mod tests {
         };
         let error = run(command).err().map(|error| error.to_string());
         assert!(error.is_some_and(|error| error.contains("JSON boolean")));
+    }
+
+    #[test]
+    fn only_processes_of_the_same_kind_wait_for_each_other() -> Result<()> {
+        for (name, other) in [
+            ("one-shot.lock", "device.lock"),
+            ("device.lock", "one-shot.lock"),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let first = process_lock(directory.path(), name).context("first lock")?;
+            let (sender, receiver) = mpsc::channel();
+            thread::scope(|scope| {
+                let second = || sender.send(process_lock(directory.path(), name).is_some());
+                let second = scope.spawn(second);
+                let early = receiver.recv_timeout(Duration::from_millis(200));
+                let path = directory.path().join(other);
+                let free = storage::file_lock(&path, false).is_ok();
+                drop(first);
+                assert!(early.is_err(), "both hold {name}");
+                assert!(free, "{name} also blocks {other}");
+                assert!(second.join().is_ok_and(|sent| sent.is_ok()));
+            });
+            assert!(receiver.recv()?);
+        }
+        // Without a usable state directory the process still runs.
+        assert!(process_lock(Path::new("/dev/null/state"), "device.lock").is_none());
+        Ok(())
     }
 
     #[test]

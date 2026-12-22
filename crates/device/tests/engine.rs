@@ -15,6 +15,7 @@ use anyhow::{Context, Result};
 use mx4_core::reporting::Ownership;
 use mx4_device::{
     engine::Engine,
+    hidpp::SOFTWARE_ID,
     hidraw::Connection::{Bluetooth, Bolt},
 };
 use serde_json::{Value as Json, json};
@@ -122,12 +123,16 @@ fn compare(
         .iter()
         .map(|report| report.iter().map(|byte| format!("{byte:02x}")).collect())
         .collect();
-    let recorded: Vec<&str> = scenario["trace"]
+    let recorded: Vec<String> = scenario["trace"]
         .as_array()
         .context("trace")?
         .iter()
         .filter(|item| item[1] == ">" && item[4] == "write")
-        .filter_map(|item| item[2].as_str())
+        .filter_map(|item| {
+            let mut report = item[2].as_str()?.to_owned();
+            report.replace_range(7..8, "9"); // Our software ID.
+            Some(report)
+        })
         .collect();
     assert_eq!(writes, recorded, "{name}");
     assert_eq!(
@@ -230,13 +235,13 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
         // Python passed on the text of the raw exception, or hid the setting without a word.
         let readable = match name.as_str() {
             "error20_scan_dpi" => Some(
-                "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F2C)",
+                "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F29)",
             ),
             "error20_scan_battery" => {
-                Some("Battery: The mouse is busy. Try again. (HID++ error 0x08, request 0x081C)")
+                Some("Battery: The mouse is busy. Try again. (HID++ error 0x08, request 0x0819)")
             }
             "error20_scan_control" => Some(
-                "reprogrammable-keys: The mouse rejected a request parameter. (HID++ error 0x02, request 0x091C)",
+                "reprogrammable-keys: The mouse rejected a request parameter. (HID++ error 0x02, request 0x0919)",
             ),
             "lost_scan_smart_shift" => Some("smart-shift: smart-shift: no live value received"),
             "lost_scan_lookup" => Some("dpi: No reply from device."),
@@ -248,13 +253,13 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
         match name.as_str() {
             "error20_write" => {
                 expected["error"] = "The mouse rejected a value outside its supported range. \
-                     (HID++ error 0x03, request 0x0F3C)"
+                     (HID++ error 0x03, request 0x0F39)"
                     .into();
             }
             "error20_write_force" => {
                 expected["error"] =
                     "The mouse rejected this request with a device-specific error. \
-                     (HID++ error 0x05, request 0x113C)"
+                     (HID++ error 0x05, request 0x1139)"
                         .into();
             }
             // Python kept half of the settings and one diagnostic for each of the others.
@@ -276,9 +281,9 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
                 vec![
                     long(&[0x11, 2, 15, 0x2B, 0, 9, 9]),
                     long(&[0x11, 2, 0xFF, 15, 0x3B, 5]),
-                    long(&[0x11, 2, 15, 0x1C, 9]),
+                    long(&[0x11, 2, 15, 0x10 | SOFTWARE_ID, 9]),
                     long(&[0x11, 2, 9, 0, 1, 0xA0]),
-                    long(&[0x11, 3, 15, 0x2C, 0, 9, 9]),
+                    long(&[0x11, 3, 15, 0x20 | SOFTWARE_ID, 0, 9, 9]),
                     vec![0x20; 15],
                     vec![0x10, 0xFF, 0x81, 2, 0, 1, 0],
                 ]

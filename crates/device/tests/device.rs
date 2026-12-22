@@ -198,12 +198,16 @@ fn writes_equal_the_recordings_of_the_python_worker() -> Result<()> {
             .iter()
             .map(|report| report.iter().map(|byte| format!("{byte:02x}")).collect())
             .collect();
-        let recorded: Vec<&str> = scenario["trace"]
+        let recorded: Vec<String> = scenario["trace"]
             .as_array()
             .context("trace")?
             .iter()
             .filter(|item| item[1] == ">" && item[4] == "write")
-            .filter_map(|item| item[2].as_str())
+            .filter_map(|item| {
+                let mut report = item[2].as_str()?.to_owned();
+                report.replace_range(7..8, "9"); // Our software ID.
+                Some(report)
+            })
             .collect();
         assert_eq!(writes, recorded, "{name}");
         assert_eq!(
@@ -388,7 +392,7 @@ fn lost_and_refused_replies_never_confirm_a_change() -> Result<()> {
     );
     assert_eq!(
         error(&|s| s.fail(DPI, 0x30, 0, 1, Fault::Reject(3))),
-        "The mouse rejected a value outside its supported range. (HID++ error 0x03, request 0x0F3C)"
+        "The mouse rejected a value outside its supported range. (HID++ error 0x03, request 0x0F39)"
     );
     assert_eq!(
         error(&|s| s.fail(DPI, 0x20, 0, 1, Fault::LoseRequest)),
@@ -443,7 +447,7 @@ fn scan_problems_are_readable_and_hide_nothing_else() -> Result<()> {
             0x20,
             0,
             Fault::Reject(5),
-            "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F2C)",
+            "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F29)",
         ),
         (
             0x2111,
@@ -588,8 +592,10 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
         assert!(!devices[0].online());
     }
+    // Unless the product ID already tells what it is.
     let sim = Sim::new(Bolt);
     sim.lock().asleep = Some(Sleep::Refused(9));
+    sim.lock().mouse.product = [0x99, 0xB0];
     sim.lock()
         .fail(0x83B5, 0x60 + SLOT, 0, 2, Fault::LoseRequest);
     let (devices, diagnostics) = scan(&sim);
@@ -598,6 +604,29 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         diagnostics[0].message,
         "The mouse in slot 2 did not report its name; wake it and scan again"
     );
+}
+
+#[test]
+fn a_variant_with_a_shortened_name_is_found_while_it_does_not_tell_its_own() {
+    for asleep in [true, false] {
+        let sim = Sim::new(Bolt);
+        {
+            let mut state = sim.lock();
+            state.mouse.name = "MX Master 4 B".into();
+            state.mouse.product = [0x48, 0xB0];
+            state.asleep = asleep.then_some(Sleep::Refused(9));
+            state.fail(0x0005, 0x00, 0, 1, Fault::LoseReply);
+        }
+        let (devices, diagnostics) = scan(&sim);
+        assert_eq!((devices.len(), diagnostics), (1, vec![]));
+        assert_eq!(devices[0].online(), !asleep);
+        assert_eq!(devices[0].name, "MX Master 4");
+    }
+    // The name from the mouse itself decides.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.name = "MX Anywhere 3S".into();
+    let (devices, diagnostics) = scan(&sim);
+    assert_eq!((devices.len(), diagnostics), (0, vec![]));
 }
 
 #[test]
@@ -621,7 +650,10 @@ fn a_program_with_another_software_id_cannot_answer_a_feature_lookup() -> Result
         let marked = |report: &&Vec<u8>| report[1] == SLOT && report[3] & 0x0F != own;
         assert_eq!(state.requests.iter().find(marked), None);
     }
-    assert!(![0x0B, 0x0D].contains(&ONE_SHOT_SOFTWARE_ID));
+    // LGSTrayEx, Solaar, MX4 Linux 0.2 (two, one shared with G HUB) and the firmware.
+    for own in [SOFTWARE_ID, ONE_SHOT_SOFTWARE_ID] {
+        assert!(![0x0A, 0x0B, 0x0C, 0x0D, 0x0F].contains(&own));
+    }
     Ok(())
 }
 
@@ -681,14 +713,14 @@ fn foreign_traffic_neither_answers_nor_delays_a_request() -> Result<()> {
     // Another program's reply, another device's reply, another function, junk.
     sim.lock().before_reply = vec![
         other_mouse(2, 0x2B),
-        other_mouse(3, 0x2C),
-        other_mouse(2, 0x3C),
+        other_mouse(3, 0x20 | SOFTWARE_ID),
+        other_mouse(2, 0x30 | SOFTWARE_ID),
         vec![0x02, 1, 2, 3],
         vec![0x10, 2, 0x8F, 15, 0x2B, 9, 0],
     ];
     assert_eq!(dpi.read(&mut dev)?, Some(Value::Number(1000)));
     // A stale reply that was already waiting is not the answer either.
-    sim.lock().push(other_mouse(2, 0x2C));
+    sim.lock().push(other_mouse(2, 0x20 | SOFTWARE_ID));
     assert_eq!(dpi.read(&mut dev)?, Some(Value::Number(1000)));
     // Endless traffic of another device must not extend the deadline.
     for step in 1..100 {

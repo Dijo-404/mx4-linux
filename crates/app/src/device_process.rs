@@ -183,6 +183,16 @@ impl DeviceProcess {
         Self::with_command(Self::own_command, sink)
     }
 
+    /// For one command in the terminal, which has to work while the window keeps its own process.
+    pub fn one_shot() -> Self {
+        let command = || {
+            let mut command = Self::own_command();
+            command.arg("--one-shot");
+            command
+        };
+        Self::with_command(command, |_| {})
+    }
+
     /// With another program in place of the device, for tests.
     pub fn with_command(
         command: fn() -> Command,
