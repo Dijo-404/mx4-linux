@@ -383,7 +383,14 @@ fn only_applications_with_an_active_profile_are_a_context() {
         );
         assert_eq!(callout_texts(shell)[1], "Copy");
         assert_ne!(binding(shell, 83).selected(), 0);
-        assert!(window.controller.config().unwrap().button_bindings.is_empty());
+        assert!(
+            window
+                .controller
+                .config()
+                .unwrap()
+                .button_bindings
+                .is_empty()
+        );
 
         // Its profile is gone: General applies and is named.
         load(window, &with_profiles(&["*"], &["*"]));
@@ -745,7 +752,7 @@ fn links_navigate_by_their_whole_row() {
         let stack = shell.workspace().unwrap().inspectors.stack.clone();
         let rows = all::<adw::ActionRow>(&stack).into_iter();
         let mut rows = rows.filter(|row| row.title() == "Feature guide" && row.is_activatable());
-        rows.next().unwrap().activate();
+        adw::prelude::ActionRowExt::activate(&rows.next().unwrap());
         assert_eq!(window.route(), Route::Guide);
         let guide = shell.stack.visible_child().unwrap();
         let links = all::<gtk::Button>(&guide).into_iter();
