@@ -4,7 +4,6 @@ evidence/artifacts/
 evidence/*.png
 /videos
 
-# Left by a 0.2 checkout; safe to delete.
 .venv/
 .tools/
 *.egg-info/

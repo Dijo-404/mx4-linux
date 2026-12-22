@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Test install.sh and the scripts it installs in a throwaway home, with a stand-in for the program.
-# systemctl, busctl, sudo and the device tools are fakes that only write down how they were called.
 set -Eeuo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
-# A command that fails outside a check would otherwise end the script without a word.
 trap 'printf "FAILED %s: line %s\n" "${name:-}" "$LINENO" >&2; cat -- "$work/out" >&2 || true' ERR
 
 failed() { printf 'FAILED %s: %s\n' "$name" "$*" >&2; [[ ! -f "$work/out" ]] || cat -- "$work/out" >&2; exit 1; }
@@ -13,7 +10,6 @@ equal() { [[ "$1" == "$2" ]] || failed "expected '$2', got '$1'"; }
 contains() { grep -qF -- "$2" "$1" || failed "'$2' is not in $1: $(cat -- "$1")"; }
 absent() { [[ ! -e "$1" && ! -L "$1" ]] || failed "$1 exists"; }
 
-# --- Fakes -----------------------------------------------------------------
 fakes="$work/fakes"
 mkdir "$fakes"
 export LOG="$work/log" STATE="$work/state" RELEASES="$work/server/mx4-linux/releases"
@@ -29,7 +25,6 @@ case "$2" in
 esac
 FAKE
 printf '#!/bin/sh\n[ -e "$STATE/running" ]\n' >"$fakes/busctl"
-# Only GitHub redirects "latest"; everything else is a real download from a file.
 cat >"$fakes/curl" <<'FAKE'
 #!/bin/sh
 case "$*" in
@@ -41,13 +36,12 @@ chmod +x "$fakes"/*
 unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
 export PATH="$fakes:$PATH" MX4_LINUX_REPO="file://$work/server/mx4-linux.git" GIT_CONFIG_GLOBAL=/dev/null
 
-# --- A release -------------------------------------------------------------
 release="mx4-linux-9.9.9-x86_64-linux"
-pack() { # Uses the body of the program in $1.
-    local tree="$work/$release"
+pack() {
+    local program_body="$1" tree="$work/$release"
     rm -rf -- "$tree"
     mkdir -p "$tree/bin" "$tree/data" "$tree/fonts" "$tree/scripts" "$RELEASES/download/v9.9.9"
-    printf '#!/bin/sh\n%s\n' "$1" >"$tree/bin/mx4-linux"
+    printf '#!/bin/sh\n%s\n' "$program_body" >"$tree/bin/mx4-linux"
     chmod +x "$tree/bin/mx4-linux"
     cp "$root"/data/* "$root/crates/app/icons/io.github.mx4linux.Control.svg" "$tree/data"
     cp "$root"/crates/app/assets/fonts/* "$tree/fonts"
@@ -57,7 +51,6 @@ pack() { # Uses the body of the program in $1.
     (cd "$RELEASES/download/v9.9.9" && sha256sum "$release.tar.gz" >SHA256SUMS)
 }
 
-# Start a test with an empty home.
 begin() {
     name="$1"
     export HOME="$work/home with spaces"
@@ -69,10 +62,9 @@ begin() {
     link="$HOME/.local/bin/mx4-linux"
     pack 'echo "mx4-linux 9.9.9"'
 }
-install() { bash -s -- --no-access-rule "$@" <"$root/install.sh" >"$work/out" 2>&1; }  # like curl | bash
+install() { bash -s -- --no-access-rule "$@" <"$root/install.sh" >"$work/out" 2>&1; }
 refused() { if install "$@"; then failed 'was not refused'; fi; }
 nothing_left() { equal "$(find "$HOME/.local/share/mx4-linux" -name '.mx4-linux-install.*')" ''; }
-# What the installer of 0.2 left on a computer.
 old_version() {
     mkdir -p "$work/old-source/src/mx4_linux" "$(dirname -- "$unit")" "$(dirname -- "$link")" "$HOME/.config/mx4-linux"
     if [[ ! -d "$work/old-source/.git" ]]; then
@@ -94,7 +86,6 @@ old_version() {
     printf 'mine' >"$HOME/.config/mx4-linux/desktop.json"
 }
 
-# --- install.sh ------------------------------------------------------------
 begin 'first installation'
 install
 equal "$("$link" --version)" 'mx4-linux 9.9.9'
@@ -128,7 +119,7 @@ equal "$(cat "$HOME/.config/mx4-linux/desktop.json")" mine
 contains "$unit" "ExecStart=\"$app/bin/mx4-linux\" gui --background"
 equal "$(cat "$LOG")" $'systemctl --user stop mx4-linux.service\nsystemctl --user daemon-reload\nsystemctl --user start mx4-linux.service'
 nothing_left
-install # Once more over 0.3; the helper of the user stays.
+install
 equal "$("$app/bin/wtype")" old
 
 begin 'a service that is off stays off'
@@ -229,7 +220,6 @@ refused --dir "$HOME/quote\"d" --autostart
 contains "$work/out" 'Autostart needs'
 absent "$unit"
 
-# --- Device access ---------------------------------------------------------
 name='rule scripts change nothing in a dry run'
 for script in install-udev-rule install-input-access; do
     : >"$LOG"

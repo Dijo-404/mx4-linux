@@ -14,11 +14,10 @@ jobs:
   package:
     name: Build, check and attach the archive
     needs: checks
-    # The program runs on systems with this glibc (2.39) or a newer one: Arch, Fedora, Ubuntu 24.04 and later.
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
-      contents: write  # attach the archive to the published release
+      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -37,7 +36,7 @@ jobs:
           ./scripts/package.sh --bundle "dist/$NAME"
           tar --create --gzip --file "dist/$NAME.tar.gz" --directory dist \
             --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" "$NAME"
-          (cd dist && sha256sum "$NAME.tar.gz" >SHA256SUMS)  # bare name, so sha256sum -c works on downloads
+          (cd dist && sha256sum "$NAME.tar.gz" >SHA256SUMS)
       - name: Install the archive into an empty home and start the program
         run: ./scripts/check-package.sh "dist/$NAME"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

@@ -1,4 +1,3 @@
-# CI and releases use this version. A distribution's cargo without rustup ignores the file.
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

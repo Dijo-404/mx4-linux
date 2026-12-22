@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Check an unpacked release: its libraries, its highest glibc version, and an installation in an empty home.
 set -euo pipefail
 (( $# == 1 )) || { printf 'Usage: %s DIRECTORY\n' "$0" >&2; exit 2; }
 tree="$(cd -- "$1" && pwd)"
