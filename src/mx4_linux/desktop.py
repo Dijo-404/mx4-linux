@@ -10,8 +10,19 @@ from pathlib import Path
 import threading
 import time
 
-from .actions import (BUTTON_IDS, BUTTON_NAMES, DesktopActions, DesktopConfigStore, apply_local_assignment, ExecutionSelection, ToggleState,
-                      focused_context, resolve_config, restore_focus, steps_send_input)
+from .actions import (
+    BUTTON_IDS,
+    BUTTON_NAMES,
+    DesktopActions,
+    DesktopConfigStore,
+    apply_local_assignment,
+    ExecutionSelection,
+    ToggleState,
+    focused_context,
+    resolve_config,
+    restore_focus,
+    steps_send_input,
+)
 from .context import NiriFocusObserver
 from .event_session import EventSession, _reporting_request
 from .gtk_support import GLib
@@ -149,7 +160,9 @@ class DesktopController:
             else:
                 self.actions = DesktopActions(self.config)
             if not self.session.running:
-                self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
+                self.effective_config = resolve_config(
+                    self.config, self.context.get("app_id") if self.context else None
+                )
             self.error = None
         except RuntimeError as exc:
             self.message = self.error = str(exc)
@@ -166,15 +179,20 @@ class DesktopController:
             else:
                 self.actions = DesktopActions(document)
             if self.error and self.message == self.error:
-                self.message = ("Another application changed button reporting. Use Recover or enable integration explicitly to continue."
-                                if self.reacquire_blocked else "Local action configuration loaded.")
+                self.message = (
+                    "Another application changed button reporting. Use Recover or enable integration explicitly to continue."
+                    if self.reacquire_blocked
+                    else "Local action configuration loaded."
+                )
             self.error = None
             if changed:
                 self._context_revision += 1
                 if self.session.running:
                     self._configure_context()
                 else:
-                    self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
+                    self.effective_config = resolve_config(
+                        self.config, self.context.get("app_id") if self.context else None
+                    )
             if unreadable:
                 self.window.config_loaded()
                 self.window.desktop_config_changed()
@@ -239,12 +257,18 @@ class DesktopController:
         device_id = self.window.current["id"]
         self.notify("Reading active application before enabling mouse integration…")
         future = self.executor.submit(focused_context)
+
         def begin():
             if self.closed or token != self._context_token:
                 return GLib.SOURCE_REMOVE
             self.starting = False
-            if (self.window.busy or not self.window.current or not self.window.current.get("online")
-                    or self.window.current["id"] != device_id or self.window.current.get("stable_id") != identity):
+            if (
+                self.window.busy
+                or not self.window.current
+                or not self.window.current.get("online")
+                or self.window.current["id"] != device_id
+                or self.window.current.get("stable_id") != identity
+            ):
                 # Integration stays requested: retry through the reconnect path,
                 # which waits for the device job and revalidates this unit.
                 self.notify("The mouse was busy or changed; retrying mouse integration…")
@@ -252,21 +276,25 @@ class DesktopController:
                 return GLib.SOURCE_REMOVE
             try:
                 self.context = future.result()
-                self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
+                self.effective_config = resolve_config(
+                    self.config, self.context.get("app_id") if self.context else None
+                )
                 self._pending_configs.clear()
                 self._context_revision += 1
                 self._active_revision = self._context_revision
                 self.restoration_confirmed = None
                 self.session.start(device_id, self.effective_config, expected_stable_id=identity)
                 session_id = self.session.session_id
-                self.observer = NiriFocusObserver(lambda event: self.queue_event(
-                    {**event, "context_token": token, "session_id": session_id}))
+                self.observer = NiriFocusObserver(
+                    lambda event: self.queue_event({**event, "context_token": token, "session_id": session_id})
+                )
                 self.observer.start()
                 self.notify("Enabling configured mouse assignments…")
             except (RuntimeError, OSError) as exc:
                 self.notify(str(exc))
                 self._schedule_reconnect()
             return GLib.SOURCE_REMOVE
+
         future.add_done_callback(lambda _: GLib.idle_add(begin))
 
     def _save_intent(self, enabled):
@@ -305,8 +333,16 @@ class DesktopController:
 
     def reconnect_now(self):
         """A hidraw change may be the requested mouse returning: skip the backoff wait."""
-        if (self.closed or not self.requested_enabled or self.reacquire_blocked or self.hardware_paused
-                or self._reconnect_busy or self.starting or self.session.running or self.session.stopping):
+        if (
+            self.closed
+            or not self.requested_enabled
+            or self.reacquire_blocked
+            or self.hardware_paused
+            or self._reconnect_busy
+            or self.starting
+            or self.session.running
+            or self.session.stopping
+        ):
             return False
         self._cancel_reconnect()
         self.reconnect_attempt = 0
@@ -338,7 +374,9 @@ class DesktopController:
         elif active and not preserve_intent:
             # No listener will report "stopped", so refresh the controls here.
             if getattr(self.session, "process", None) is not None and self.restoration_confirmed is not True:
-                self.notify("Mouse integration disabled; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.")
+                self.notify(
+                    "Mouse integration disabled; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery."
+                )
             else:
                 self.notify(self.error or "Mouse integration disabled.")
 
@@ -364,12 +402,14 @@ class DesktopController:
         attempt = getattr(self, "_observer_attempt", 0)
         self._observer_attempt = attempt + 1
         token = self._context_token
+
         def retry():
             self._observer_source = 0
             if not self.closed and token == self._context_token and self.observer is observer:
                 observer.stop()  # Its reader may still hold the exited process; start() would no-op.
                 observer.start()
             return GLib.SOURCE_REMOVE
+
         self._observer_source = GLib.timeout_add_seconds(delays[min(attempt, len(delays) - 1)], retry)
 
     def _run_pending_binding(self):
@@ -380,15 +420,22 @@ class DesktopController:
         self._pending_binding = None
         cid, pressed_at = pending
         active = self.effective_config or self.config
-        if time.monotonic() - pressed_at <= 2 and cid != active["ring_button"] and str(cid) in active["button_bindings"]:
+        if (
+            time.monotonic() - pressed_at <= 2
+            and cid != active["ring_button"]
+            and str(cid) in active["button_bindings"]
+        ):
             self.execute(active["button_bindings"][str(cid)], config=active, binding=True)
 
     def _configure_context(self):
         if not self.config or not self.session.ready or self.session.stopping:
             return
         resolved = resolve_config(self.config, self.context.get("app_id") if self.context else None)
-        if (not self._pending_configs and self.effective_config is not None
-                and _reporting_request(resolved) == _reporting_request(self.effective_config)):
+        if (
+            not self._pending_configs
+            and self.effective_config is not None
+            and _reporting_request(resolved) == _reporting_request(self.effective_config)
+        ):
             # A new focused window often diverts the same controls, and labels,
             # actions or haptic choices never reach the mouse. That reporting is
             # already acknowledged: rereading hardware here would suppress the
@@ -408,19 +455,22 @@ class DesktopController:
         context = event.get("context")
         if event["type"] == "context-unavailable":
             if self.context_available is not False:
-                self.notify(event.get("message", "Application profiles unavailable; General assignments remain active."))
+                self.notify(
+                    event.get("message", "Application profiles unavailable; General assignments remain active.")
+                )
             self.context_available = False
             context = None
             self._schedule_observer_restart()
         elif (self.opening or (self.ring and self.ring.state.visible)) and (
-                not context or self._is_ring_context(context)):
+            not context or self._is_ring_context(context)
+        ):
             return  # Only this popup may preserve its original application.
         else:
             self.context_available = True
             self._observer_attempt = 0
         if context == self.context and event["type"] != "context-unavailable":
             return
-        if (self.ring and self.ring.state.visible and context != self.target):
+        if self.ring and self.ring.state.visible and context != self.target:
             self._cancel_adjustments()
             self.ring.dismiss()
         self.context = deepcopy(context)
@@ -444,16 +494,20 @@ class DesktopController:
             update = self._pending_configs.pop(event.get("config_id"), None)
             if update is not None and self.session.ready and not self.session.stopping:
                 self.effective_config, self._active_revision = update
-                self._pending_configs = {key: value for key, value in self._pending_configs.items()
-                                         if key > event["config_id"]}
+                self._pending_configs = {
+                    key: value for key, value in self._pending_configs.items() if key > event["config_id"]
+                }
                 self._run_pending_binding()
         elif kind == "ready":
             self._cancel_reconnect()
             self.reconnect_attempt = 0
             self.error = None
             trigger = (self.effective_config or self.config)["ring_button"]
-            self.notify("Enabled · manual Actions Ring and configured button shortcuts." if trigger is None else
-                        f"Enabled · press the {BUTTON_NAMES.get(trigger, f'button {trigger}').lower()} once, then click an action.")
+            self.notify(
+                "Enabled · manual Actions Ring and configured button shortcuts."
+                if trigger is None
+                else f"Enabled · press the {BUTTON_NAMES.get(trigger, f'button {trigger}').lower()} once, then click an action."
+            )
             if self.context_available is False:
                 self.notify(self.message + " Application profiles unavailable; General assignments remain active.")
             self._configure_context()
@@ -497,7 +551,9 @@ class DesktopController:
             if outcome is True:
                 self.notify(self.error or "Mouse integration disabled. Previous button behavior restored.")
             else:
-                self.notify("Mouse integration stopped; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.")
+                self.notify(
+                    "Mouse integration stopped; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery."
+                )
             waiters = getattr(self, "_stop_waiters", [])
             self._stop_waiters = []
             for callback in waiters:
@@ -556,49 +612,59 @@ class DesktopController:
         self.stop(preserve_intent=preserve_intent)
         if self.session.running or self.session.stopping:
             self._stop_waiters.append(callback)
+
             def timeout():
                 if callback in self._stop_waiters:
                     self._stop_waiters.remove(callback)
                     callback(None)
                 return GLib.SOURCE_REMOVE
+
             GLib.timeout_add(31000, timeout)
         else:
             # With no listener, the worker's clean-journal/lock check remains authoritative.
-            callback(True if self.restoration_confirmed is True or not getattr(self.session, "process", None)
-                     else getattr(self.session, "restored", None))
+            callback(
+                True
+                if self.restoration_confirmed is True or not getattr(self.session, "process", None)
+                else getattr(self.session, "restored", None)
+            )
 
     def _schedule_reconnect(self, replay=True):
         # An enabled integration remains requested while the mouse is away.
         # Disconnecting can prevent cleanup; the reconnect job must recover
         # that same unit before it can replay settings or start a listener.
-        if (self.closed or not getattr(self, "requested_enabled", False)
-                or self.reacquire_blocked
-                or getattr(self, "hardware_paused", False) or self.reconnect_source or self._reconnect_busy):
+        if (
+            self.closed
+            or not getattr(self, "requested_enabled", False)
+            or self.reacquire_blocked
+            or getattr(self, "hardware_paused", False)
+            or self.reconnect_source
+            or self._reconnect_busy
+        ):
             return
         # Fast retries cover a quick wake; hidraw changes call reconnect_now() for an immediate retry.
         delays = (1, 2, 3, 5, 10, 30)
         generation = self._intent_generation
         delay = delays[min(self.reconnect_attempt, len(delays) - 1)]
-        self.reconnect_source = GLib.timeout_add(delay * 1000,
-                                                 lambda: self._reconnect(generation, replay))
+        self.reconnect_source = GLib.timeout_add(delay * 1000, lambda: self._reconnect(generation, replay))
 
     def _await_config(self):
         """A broken desktop.json needs a file fix: poll the file, not the mouse, before reconnecting."""
         if self.closed or not self.requested_enabled or self.reacquire_blocked or self.reconnect_source:
             return
         generation = self._intent_generation
+
         def check():
             try:
                 self.store.read()
             except RuntimeError:
                 return GLib.SOURCE_CONTINUE
             return self._reconnect(generation)
+
         self.reconnect_source = GLib.timeout_add(5000, check)
 
     def _reconnect(self, generation, replay=True):
         self.reconnect_source = 0
-        if (self.closed or generation != self._intent_generation or not self.requested_enabled
-                or self.reacquire_blocked):
+        if self.closed or generation != self._intent_generation or not self.requested_enabled or self.reacquire_blocked:
             return GLib.SOURCE_REMOVE
         if self.session.running and not self.session.stopping:
             return GLib.SOURCE_REMOVE
@@ -608,11 +674,18 @@ class DesktopController:
         self.reconnect_attempt += 1
         self._reconnect_busy = True
         identity = self.target_identity
+
         def cancelled():
-            return (self.closed or generation != self._intent_generation or not self.requested_enabled
-                    or self.reacquire_blocked)
+            return (
+                self.closed
+                or generation != self._intent_generation
+                or not self.requested_enabled
+                or self.reacquire_blocked
+            )
+
         def work():
             from .profiles import replay_remembered
+
             result = self.window.backend.scan()
             device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
             if cancelled():
@@ -632,14 +705,16 @@ class DesktopController:
             if cancelled():
                 raise RuntimeError("Reconnect cancelled")
             return {**self.window.backend.scan(), "replay_error": replay_error}
+
         def loaded(result):
             self._reconnect_busy = False
             if cancelled():
                 return
             device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
             if device is None:
-                if (result["devices"] != self.window.devices
-                        or result.get("diagnostics") != self.window.shell.device_result.get("diagnostics")):
+                if result["devices"] != self.window.devices or result.get(
+                    "diagnostics"
+                ) != self.window.shell.device_result.get("diagnostics"):
                     # A receiver, device or its access came or went: drop stale rows and selection.
                     self.window.devices = result["devices"]
                     self.window.render(result)
@@ -655,11 +730,13 @@ class DesktopController:
             self.start(automatic=True)
             if result.get("replay_error"):
                 self.notify("Remembered settings were not fully applied: " + result["replay_error"])
+
         def failed(message):
             self._reconnect_busy = False
             if not cancelled():
                 self.notify(message)
                 self._schedule_reconnect(replay)
+
         self.window.job(work, loaded, "Looking for this mouse and recovering previous button reporting…", failed=failed)
         return GLib.SOURCE_REMOVE
 
@@ -692,6 +769,7 @@ class DesktopController:
         document = deepcopy(self.config)
         cycle_tokens = self._toggle_session().cycle_tokens()
         future = self.executor.submit(focused_context)
+
         def show():
             if self.closed or token != self._open_token:
                 return GLib.SOURCE_REMOVE
@@ -708,9 +786,16 @@ class DesktopController:
                     if self.session.running:
                         self._configure_context()
                 snapshot = resolve_config(document, target.get("app_id") if target else None)
-                if stale or (hardware_trigger and (not self.session.ready or self.session.stopping
+                if stale or (
+                    hardware_trigger
+                    and (
+                        not self.session.ready
+                        or self.session.stopping
                         or self._active_revision != self._context_revision
-                        or trigger is None or snapshot["ring_button"] != trigger)):
+                        or trigger is None
+                        or snapshot["ring_button"] != trigger
+                    )
+                ):
                     self._pending_motion = [0, 0]
                     self._opening_motion.clear()
                     self._pending_released = False
@@ -720,7 +805,10 @@ class DesktopController:
                 self._ring_cycle_tokens = cycle_tokens
                 if self.ring is None:
                     from .ring import ActionsRing
-                    self.ring = ActionsRing(self.window.get_application(), self.selected, self.dismissed, self.hovered, self.adjusted)
+
+                    self.ring = ActionsRing(
+                        self.window.get_application(), self.selected, self.dismissed, self.hovered, self.adjusted
+                    )
                 self._watch_ring_context()
                 self.ring.show_ring(self._ring_config, held=held, preview=preview or self.window.demo)
                 self.feedback("open", config=self._ring_config, preview=preview or self.window.demo)
@@ -733,6 +821,7 @@ class DesktopController:
             except Exception as exc:
                 self.notify(f"Cannot show Actions Ring: {exc}")
             return GLib.SOURCE_REMOVE
+
         future.add_done_callback(lambda _: GLib.idle_add(show))
 
     def hovered(self, _index):
@@ -743,16 +832,28 @@ class DesktopController:
         config = config or self.effective_config or self.config
         current = self.window.current
         # No current device means a scan is pending or failed; the ready listener still owns its mouse.
-        if (self.closed or preview or self.window.demo or not self.session.ready or self.session.stopping
-                or current and (not current.get("online") or current.get("id") != self.session.device_id)
-                or not config.get("haptic_feedback", True)
-                or not config.get("haptic_events", {}).get(source, source == "hover")):
+        if (
+            self.closed
+            or preview
+            or self.window.demo
+            or not self.session.ready
+            or self.session.stopping
+            or current
+            and (not current.get("online") or current.get("id") != self.session.device_id)
+            or not config.get("haptic_feedback", True)
+            or not config.get("haptic_events", {}).get(source, source == "hover")
+        ):
             return
         if current and config.get("haptic_power_save"):
             percent, observed = current.get("battery_percent"), current.get("battery_observed_at")
-            if (type(percent) in (int, float) and math.isfinite(percent) and 0 <= percent <= 10
-                    and type(observed) in (int, float) and math.isfinite(observed)
-                    and 0 <= time.time() - observed <= 60):
+            if (
+                type(percent) in (int, float)
+                and math.isfinite(percent)
+                and 0 <= percent <= 10
+                and type(observed) in (int, float)
+                and math.isfinite(observed)
+                and 0 <= time.time() - observed <= 60
+            ):
                 return
         self.session.feedback(config.get("haptic_waveforms", {}).get(source, 0), force=source != "hover")
 
@@ -768,11 +869,18 @@ class DesktopController:
             identity = getattr(self, "_ring_identity", None)
             if identity is None:
                 ring = self.ring
-                app_id = (getattr(ring, "context_app_id", None) if ring
-                          and not getattr(ring, "overlay_supported", True) else None)
+                app_id = (
+                    getattr(ring, "context_app_id", None)
+                    if ring and not getattr(ring, "overlay_supported", True)
+                    else None
+                )
                 self._ring_identity = identity = {"app_id": app_id, "window_id": None}
-        if (not context or not identity["app_id"] or context.get("app_id") != identity["app_id"]
-                or type(context.get("window_id")) is not int):
+        if (
+            not context
+            or not identity["app_id"]
+            or context.get("app_id") != identity["app_id"]
+            or type(context.get("window_id")) is not int
+        ):
             return False
         if identity["window_id"] is None:
             identity["window_id"] = context["window_id"]
@@ -782,18 +890,25 @@ class DesktopController:
         self._stop_ring_context()
         self._ring_focus_lost = threading.Event()
         ring = self.ring
-        app_id = (getattr(ring, "context_app_id", None) if ring
-                  and not getattr(ring, "overlay_supported", True) else None)
+        app_id = (
+            getattr(ring, "context_app_id", None) if ring and not getattr(ring, "overlay_supported", True) else None
+        )
         self._ring_identity = identity = {"app_id": app_id, "window_id": None}
         if self.observer is not None and self.context_available is not False:
             return  # Integration already owns a live observer; action boundaries also verify focus.
         token, target, lost = self._ring_context_token, deepcopy(self.target), self._ring_focus_lost
+
         def receive(event):
             context = event.get("context")
-            if (event.get("type") == "context" and context and context != target
-                    and not self._is_ring_context(context, identity)):
+            if (
+                event.get("type") == "context"
+                and context
+                and context != target
+                and not self._is_ring_context(context, identity)
+            ):
                 lost.set()  # Cancel worker delays even before GTK drains the event queue.
             self.queue_event({"type": "ring-context", "ring_context_token": token})
+
         self._ring_observer = NiriFocusObserver(receive)
         self._ring_observer.start()
 
@@ -812,17 +927,18 @@ class DesktopController:
         token = self._dispatch_token
         self._selection_pending = (token, action_id, target, preview, config, cycle_token)
         self._selection_ready = False
+
         def dispatch():
             if not self.closed and token == self._dispatch_token:
                 self._selection_ready = True
                 self._dispatch_selection()
             return GLib.SOURCE_REMOVE
+
         GLib.timeout_add(80, dispatch)  # Allow the layer surface to unmap first.
 
     def _dispatch_selection(self):
         selection = getattr(self, "_selection_pending", None)
-        if (selection is None or not self._selection_ready
-                or getattr(self, "_adjustment_running", False)):
+        if selection is None or not self._selection_ready or getattr(self, "_adjustment_running", False):
             return
         self._selection_pending = None
         token, action_id, target, preview, config, cycle_token = selection
@@ -842,9 +958,17 @@ class DesktopController:
 
     def adjusted(self, action_id, direction, preview=False):
         """Keep one running future and at most four coalesced pending wheel steps."""
-        if (self.closed or preview or self.window.demo or self.opening or self.error
-                or not self.ring or not self.ring.state.visible or direction not in ("increase", "decrease")
-                or (self.action_busy and not getattr(self, "_adjustment_running", False))):
+        if (
+            self.closed
+            or preview
+            or self.window.demo
+            or self.opening
+            or self.error
+            or not self.ring
+            or not self.ring.state.visible
+            or direction not in ("increase", "decrease")
+            or (self.action_busy and not getattr(self, "_adjustment_running", False))
+        ):
             return False
         config = self._ring_config or self.effective_config or self.config
         if not config.get("actions", {}).get(action_id, {}).get("adjustment"):
@@ -857,8 +981,13 @@ class DesktopController:
             if not pending["count"]:
                 self._adjustment_pending = None
         else:
-            self._adjustment_pending = {"key": deepcopy(key), "action": action_id, "target": deepcopy(self.target),
-                "config": deepcopy(config), "count": delta}
+            self._adjustment_pending = {
+                "key": deepcopy(key),
+                "action": action_id,
+                "target": deepcopy(self.target),
+                "config": deepcopy(config),
+                "count": delta,
+            }
         if not getattr(self, "_adjustment_active", False):
             self._adjustment_active = True
             token = self._adjustment_token
@@ -871,8 +1000,12 @@ class DesktopController:
         if token != self._adjustment_token or not self._adjustment_active:
             return GLib.SOURCE_REMOVE
         pending = self._adjustment_pending
-        if (self.closed or not self.ring or not self.ring.state.visible
-                or (pending and pending["key"][2:] != (self._open_token, self._dispatch_token, self.session.session_id))):
+        if (
+            self.closed
+            or not self.ring
+            or not self.ring.state.visible
+            or (pending and pending["key"][2:] != (self._open_token, self._dispatch_token, self.session.session_id))
+        ):
             self._cancel_adjustments()
             return GLib.SOURCE_REMOVE
         if self._adjustment_running or getattr(self, "_adjustment_resuming", False):
@@ -889,8 +1022,13 @@ class DesktopController:
         if not pending["count"]:
             self._adjustment_pending = None
         self._adjustment_running = True
-        self.execute(pending["action"], target=pending["target"], config=pending["config"],
-                     adjustment=direction, completed=lambda success: self._adjustment_finished(token, success))
+        self.execute(
+            pending["action"],
+            target=pending["target"],
+            config=pending["config"],
+            adjustment=direction,
+            completed=lambda success: self._adjustment_finished(token, success),
+        )
         return GLib.SOURCE_REMOVE
 
     def _resume_adjustment_keyboard(self, token):
@@ -903,6 +1041,7 @@ class DesktopController:
             return
         ring, target, lost = self.ring, deepcopy(self.target), self._ring_focus_lost
         self._adjustment_active = self._adjustment_resuming = True
+
         def focus_popup():
             if self.closed or token != self._adjustment_token or lost.is_set():
                 return False
@@ -912,7 +1051,9 @@ class DesktopController:
             if token != self._adjustment_token or lost.is_set():
                 return False
             return self._is_ring_context(restore_focus(identity["window_id"]), identity)
+
         future = self.executor.submit(focus_popup)
+
         def focused():
             if self.closed or token != self._adjustment_token:
                 return GLib.SOURCE_REMOVE
@@ -931,6 +1072,7 @@ class DesktopController:
                 else:
                     ring.resume_keyboard()
             return GLib.SOURCE_REMOVE
+
         future.add_done_callback(lambda _: GLib.idle_add(focused))
 
     def _adjustment_finished(self, token, success):
@@ -945,8 +1087,11 @@ class DesktopController:
         self._dispatch_selection()
 
     def _preflight_local(self, steps, origin):
-        assignments = [step for step in steps if step["type"] == "local"
-                       and step["operation"] in ("switch-profile", "adapt-to-app")]
+        assignments = [
+            step
+            for step in steps
+            if step["type"] == "local" and step["operation"] in ("switch-profile", "adapt-to-app")
+        ]
         if assignments:
             document = self.store.read()
             for step in assignments:
@@ -955,26 +1100,32 @@ class DesktopController:
     def _local_step(self, step, check, origin):
         check()
         if step["operation"] in ("switch-profile", "adapt-to-app"):
+
             def mutate(document):
                 check()
                 apply_local_assignment(document, step, origin.get("app_id") if origin else None)
+
             self.store.update(mutate)
+
             def reconcile():
                 if not self.closed:
                     self.reconcile_config()
                     if not self.error and hasattr(self.window, "desktop_config_changed"):
                         self.window.desktop_config_changed()
                 return GLib.SOURCE_REMOVE
+
             GLib.idle_add(reconcile)
             return
         done, abandoned = threading.Event(), threading.Event()
         errors = []
+
         def show():
             try:
                 if self.closed or abandoned.is_set() or self.cancelled.is_set():
                     raise RuntimeError("Local utility request was cancelled.")
                 if getattr(self, "utilities", None) is None:
                     from .local_utilities import UtilityWindows
+
                     self.utilities = UtilityWindows(self.window)
                 check()
                 self.utilities.show(step["operation"])
@@ -983,6 +1134,7 @@ class DesktopController:
             finally:
                 done.set()
             return GLib.SOURCE_REMOVE
+
         GLib.idle_add(show)
         try:
             while not done.wait(0.02):
@@ -994,12 +1146,20 @@ class DesktopController:
             abandoned.set()
             raise
 
-    def execute(self, action_id, target=None, preview=False, config=None, adjustment=None, completed=None, cycle_token=None,
-                binding=False):
+    def execute(
+        self,
+        action_id,
+        target=None,
+        preview=False,
+        config=None,
+        adjustment=None,
+        completed=None,
+        cycle_token=None,
+        binding=False,
+    ):
         if self.closed:
             return
-        if (self.action_busy or self.opening
-                or (adjustment is None and getattr(self, "_adjustment_active", False))):
+        if self.action_busy or self.opening or (adjustment is None and getattr(self, "_adjustment_active", False)):
             self.notify("A Smart Action is already running; this trigger was skipped.")
             return
         if self.error or not self.actions:
@@ -1010,8 +1170,9 @@ class DesktopController:
         state = self._toggle_session()
         try:
             with state.lock:
-                selection = ExecutionSelection(action_id, snapshot["actions"][action_id], adjustment, state,
-                                               cycle_token=cycle_token)
+                selection = ExecutionSelection(
+                    action_id, snapshot["actions"][action_id], adjustment, state, cycle_token=cycle_token
+                )
                 self._action_selection = selection
         except (KeyError, RuntimeError) as exc:
             self.action_busy = False
@@ -1022,13 +1183,19 @@ class DesktopController:
         focus_lost = getattr(self, "_ring_focus_lost", threading.Event())
         popup_identity = getattr(self, "_ring_identity", {"app_id": None, "window_id": None})
         self.notify("Previewing action…" if preview else "Running Smart Action…")
+
         def run():
             if self.closed or dispatch_token != self._dispatch_token or self.cancelled.is_set():
                 raise RuntimeError("Action cancelled before dispatch.")
             origin = None
-            runner = DesktopActions(snapshot, dry_run=preview, toggle_state=self._toggle_state, keyboard_owner=self.actions,
-                                    local_handler=lambda step, check: self._local_step(step, check, origin),
-                                    local_preflight=lambda steps: self._preflight_local(steps, origin))
+            runner = DesktopActions(
+                snapshot,
+                dry_run=preview,
+                toggle_state=self._toggle_state,
+                keyboard_owner=self.actions,
+                local_handler=lambda step, check: self._local_step(step, check, origin),
+                local_preflight=lambda steps: self._preflight_local(steps, origin),
+            )
             try:
                 steps = selection.steps
                 sends_input = steps_send_input(steps)
@@ -1036,35 +1203,53 @@ class DesktopController:
                 utilities_left = sum(step["type"] in ("date", "clipboard") for step in steps)
                 if utilities_left:
                     perform = runner._step
+
                     def counted(step, *args):
                         nonlocal utilities_left
                         result = perform(step, *args)
                         utilities_left -= step["type"] in ("date", "clipboard")
                         return result
+
                     runner._step = counted
                 if not preview:
                     if adjustment and target:
                         before = focused_context()
-                        if focus_lost.is_set() or (before != target and not self._is_ring_context(before, popup_identity)):
+                        if focus_lost.is_set() or (
+                            before != target and not self._is_ring_context(before, popup_identity)
+                        ):
                             focus_lost.set()
                             raise RuntimeError("The original window lost focus; the adjustment was cancelled.")
                     context = restore_focus(target["window_id"]) if target else focused_context()
                     origin = deepcopy(context)
                     if utilities_left and not origin:
-                        raise RuntimeError("The originating application context is unavailable; the utility was cancelled.")
+                        raise RuntimeError(
+                            "The originating application context is unavailable; the utility was cancelled."
+                        )
                     if sends_input:
                         if binding:
                             # No focused window (an empty workspace, or niri unreachable) is fine for a button.
                             if context and context["app_id"].startswith("io.github.mx4linux"):
-                                raise RuntimeError("Focus another application first: MX4 Linux windows do not receive button shortcuts or text.")
-                        elif (not context or context["app_id"].startswith("io.github.mx4linux")
-                                or (adjustment and not target)):
-                            raise RuntimeError("Open the ring from another application using the haptic panel or mx4-linux ring before sending shortcuts or text.")
+                                raise RuntimeError(
+                                    "Focus another application first: MX4 Linux windows do not receive button shortcuts or text."
+                                )
+                        elif (
+                            not context
+                            or context["app_id"].startswith("io.github.mx4linux")
+                            or (adjustment and not target)
+                        ):
+                            raise RuntimeError(
+                                "Open the ring from another application using the haptic panel or mx4-linux ring before sending shortcuts or text."
+                            )
                 if self.cancelled.is_set() or dispatch_token != self._dispatch_token:
                     raise RuntimeError("Action cancelled before execution.")
+
                 def cancelled():
-                    if (self.cancelled.is_set() or dispatch_token != self._dispatch_token or self.closed
-                            or (adjustment and focus_lost.is_set())):
+                    if (
+                        self.cancelled.is_set()
+                        or dispatch_token != self._dispatch_token
+                        or self.closed
+                        or (adjustment and focus_lost.is_set())
+                    ):
                         return True
                     if utilities_left:
                         now = focused_context()
@@ -1075,11 +1260,14 @@ class DesktopController:
                         focus_lost.set()
                         return True
                     return False
+
                 kwargs = {"adjustment": adjustment} if adjustment else {}
                 return runner.execute(action_id, cancelled=cancelled, selection=selection, **kwargs)
             finally:
                 runner.close()
+
         future = self.executor.submit(run)
+
         def finished():
             self.action_busy = False
             with state.lock:
@@ -1096,13 +1284,22 @@ class DesktopController:
                 if result.get("skipped"):
                     self.notify(result["reason"])
                 elif preview:
-                    self.notify("Preview · " + result["label"] + " · " + json.dumps(result["steps"], ensure_ascii=False))
+                    self.notify(
+                        "Preview · " + result["label"] + " · " + json.dumps(result["steps"], ensure_ascii=False)
+                    )
                 else:
-                    detail = (" System bell requested; the desktop may suppress sound."
-                              if any(step.get("operation") == "bell" for step in result.get("steps", [])) else "")
+                    detail = (
+                        " System bell requested; the desktop may suppress sound."
+                        if any(step.get("operation") == "bell" for step in result.get("steps", []))
+                        else ""
+                    )
                     self.notify(f"Completed {result['label']} · {result['completed']} steps." + detail)
-                    if (result.get("ok", True) and not self.cancelled.is_set() and session_id == self.session.session_id
-                            and dispatch_token == self._dispatch_token):
+                    if (
+                        result.get("ok", True)
+                        and not self.cancelled.is_set()
+                        and session_id == self.session.session_id
+                        and dispatch_token == self._dispatch_token
+                    ):
                         self.feedback("complete", config=snapshot)
             except Exception as exc:
                 self.notify(str(exc))
@@ -1110,6 +1307,7 @@ class DesktopController:
                 if completed:
                     completed(success)
             return GLib.SOURCE_REMOVE
+
         future.add_done_callback(lambda _: GLib.idle_add(finished))
 
     def configure(self, cid=None, page="ring"):
@@ -1130,6 +1328,7 @@ class DesktopController:
             self.ring.dismiss()
         try:
             from .desktop_editor import present_desktop_editor
+
             self.editor = present_desktop_editor(self.window, self.store, self.saved, cid=cid, page=page)
             self.editor.connect("notify::visible", self._editor_visibility_changed)
             self.editor.connect("destroy", self._editor_destroyed)
@@ -1150,8 +1349,14 @@ class DesktopController:
         self.reconcile_config()
         if hasattr(self.window, "desktop_config_changed"):
             self.window.desktop_config_changed()
-        self.notify(self.error or ("Configuration saved." if self.session.running else
-                                  "Configuration saved. Enable mouse integration to use the new assignments."))
+        self.notify(
+            self.error
+            or (
+                "Configuration saved."
+                if self.session.running
+                else "Configuration saved. Enable mouse integration to use the new assignments."
+            )
+        )
 
     def close(self):
         if getattr(self, "utilities", None) is not None:

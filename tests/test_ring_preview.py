@@ -37,8 +37,9 @@ def test_round_preview_preserves_ring_order_and_shared_geometry(preview):
         assert widget.labels[index].get_text() == action["label"]
         assert widget.icons[index].get_icon_name() == action_icon(action)
         x, y = button_center(index)
-        assert widget.get_child_position(widget.buttons[index]) == pytest.approx((320 + x - BUTTON_RADIUS,
-                                                                                 190 + y - BUTTON_RADIUS))
+        assert widget.get_child_position(widget.buttons[index]) == pytest.approx(
+            (320 + x - BUTTON_RADIUS, 190 + y - BUTTON_RADIUS)
+        )
         assert widget.buttons[index].get_tooltip_text().startswith(f"{index + 1}. ")
     assert not selected
 
@@ -70,19 +71,21 @@ def test_preview_refresh_keeps_draft_labels_and_group_icons(preview):
     assert widget.buttons[0].has_css_class("selected")
     assert not selected
 
-@pytest.mark.parametrize('scale', [75, 100, 150])
+
+@pytest.mark.parametrize("scale", [75, 100, 150])
 def test_preview_fits_620_pixels_and_keeps_saved_scale(preview, scale):
     widget, selected = preview
-    config = deepcopy(widget.config) | {'ring_scale': scale}
+    config = deepcopy(widget.config) | {"ring_scale": scale}
     widget.update_config(config)
     widget.allocate(620, 390, -1, None)
-    assert widget.config['ring_scale'] == scale
+    assert widget.config["ring_scale"] == scale
     assert widget.measure(Gtk.Orientation.HORIZONTAL, -1).minimum <= 620
     for child in widget.buttons + widget.labels + [widget.center]:
         x, _ = widget.get_child_position(child)
         assert x >= 0
         assert x + child.get_width() <= 620
     assert not selected
+
 
 def test_narrow_preview_actual_label_allocations_fit_even_long_native_text(preview):
     widget, _ = preview
@@ -96,7 +99,7 @@ def test_narrow_preview_actual_label_allocations_fit_even_long_native_text(previ
 def test_captions_sit_beside_their_faces_on_one_line(preview):
     widget, _ = preview
     config = deepcopy(widget.config)
-    config['actions'][config['ring'][2]]['label'] = 'A very long action name that must never wrap'
+    config["actions"][config["ring"][2]]["label"] = "A very long action name that must never wrap"
     widget.update_config(config)
     widget.allocate(640, 390, -1, None)
     for index, (button, label) in enumerate(zip(widget.buttons, widget.labels)):
@@ -146,8 +149,14 @@ def test_editor_preview_arrows_keep_focus_until_native_activation(preview, activ
     try:
         widget.buttons[0].grab_focus()
         assert editor.get_focus() is widget.buttons[0]
-        for key, index in [(Gdk.KEY_Right, 1), (Gdk.KEY_Right, 2), (Gdk.KEY_8, 7),
-                           (Gdk.KEY_Home, 0), (Gdk.KEY_End, 7), (Gdk.KEY_Left, 6)]:
+        for key, index in [
+            (Gdk.KEY_Right, 1),
+            (Gdk.KEY_Right, 2),
+            (Gdk.KEY_8, 7),
+            (Gdk.KEY_Home, 0),
+            (Gdk.KEY_End, 7),
+            (Gdk.KEY_Left, 6),
+        ]:
             assert widget.key_pressed(None, key, 0, 0)
             assert widget.selected == index
             assert editor.get_focus() is widget.buttons[index]
@@ -164,6 +173,7 @@ def test_editor_preview_arrows_keep_focus_until_native_activation(preview, activ
 
 def test_preview_motion_is_finite_and_unmap_disconnects_settings(preview, monkeypatch):
     from mx4_linux import ring_preview
+
     widget, _ = preview
     original_motion = widget.settings.get_property("gtk-enable-animations")
     removed = []
@@ -175,7 +185,7 @@ def test_preview_motion_is_finite_and_unmap_disconnects_settings(preview, monkey
         widget.mapped()
         assert widget.tick_id == 42 and widget._settings_handler
         widget.select(2)
-        deadline = max(t.started + t.duration for t in (widget.reveal, widget.selection_reveal)) + .01
+        deadline = max(t.started + t.duration for t in (widget.reveal, widget.selection_reveal)) + 0.01
         monkeypatch.setattr(ring_preview, "monotonic", lambda: deadline)
         assert widget.tick(None, None) is False
         assert widget.tick_id == 0

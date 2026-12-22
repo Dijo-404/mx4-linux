@@ -11,22 +11,24 @@ def test_vendor_error_keeps_diagnostic_without_guessing_hardware_fault():
     error = FeatureCallError(number=2, request=2893, error=5, params=b"\x00")
     message = format_hardware_error(error)
     assert message == (
-        "The mouse rejected this request with a device-specific error. "
-        "(HID++ error 0x05, request 0x0B4D)"
+        "The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0B4D)"
     )
 
 
-@pytest.mark.parametrize(("code", "meaning"), [
-    (ErrorCode.UNKNOWN, "unknown error"),
-    (ErrorCode.INVALID_ARGUMENT, "request parameter"),
-    (ErrorCode.OUT_OF_RANGE, "supported range"),
-    (ErrorCode.HARDWARE_ERROR, "hardware error"),
-    (ErrorCode.INVALID_FEATURE_INDEX, "requested feature"),
-    (ErrorCode.INVALID_FUNCTION, "requested operation"),
-    (ErrorCode.BUSY, "busy. Try again"),
-    (ErrorCode.UNSUPPORTED, "does not support"),
-    (0xFE, "rejected this request"),
-])
+@pytest.mark.parametrize(
+    ("code", "meaning"),
+    [
+        (ErrorCode.UNKNOWN, "unknown error"),
+        (ErrorCode.INVALID_ARGUMENT, "request parameter"),
+        (ErrorCode.OUT_OF_RANGE, "supported range"),
+        (ErrorCode.HARDWARE_ERROR, "hardware error"),
+        (ErrorCode.INVALID_FEATURE_INDEX, "requested feature"),
+        (ErrorCode.INVALID_FUNCTION, "requested operation"),
+        (ErrorCode.BUSY, "busy. Try again"),
+        (ErrorCode.UNSUPPORTED, "does not support"),
+        (0xFE, "rejected this request"),
+    ],
+)
 def test_protocol_errors_keep_their_specific_meaning_and_code(code, meaning):
     message = format_hardware_error(FeatureCallError(error=code, request=0x023D))
     assert meaning in message

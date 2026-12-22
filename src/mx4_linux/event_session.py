@@ -69,9 +69,15 @@ class EventSession:
         with self._lock:
             if self.running:
                 raise RuntimeError("Mouse integration is already running.")
-            process = subprocess.Popen([sys.executable, "-m", "mx4_linux.event_worker"],
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       text=True, encoding="utf-8", bufsize=1)
+            process = subprocess.Popen(
+                [sys.executable, "-m", "mx4_linux.event_worker"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
             self.process = process
             self.device_id = device_id
             self.session_id += 1
@@ -113,7 +119,11 @@ class EventSession:
                             raise ValueError("Invalid event")
                     except ValueError:
                         diagnosed = True
-                        self._emit(process, session_id, {"type": "error", "message": "Invalid response from the mouse event worker."})
+                        self._emit(
+                            process,
+                            session_id,
+                            {"type": "error", "message": "Invalid response from the mouse event worker."},
+                        )
                         self._stop_process(process, session_id)
                         break
                     if event["type"] == "stopped":
@@ -131,7 +141,9 @@ class EventSession:
                         break
             except (OSError, ValueError, UnicodeError) as exc:
                 diagnosed = True
-                self._emit(process, session_id, {"type": "error", "message": f"Cannot read mouse listener events: {exc}"})
+                self._emit(
+                    process, session_id, {"type": "error", "message": f"Cannot read mouse listener events: {exc}"}
+                )
                 self._stop_process(process, session_id)
             finally:
                 with self._lock:
@@ -157,7 +169,11 @@ class EventSession:
                 if stopped_event is None and not expected_stop and not diagnosed:
                     with errors_lock:
                         detail = " ".join(errors)
-                    self._emit(process, session_id, {"type": "error", "message": "Mouse listener exited unexpectedly. " + detail})
+                    self._emit(
+                        process,
+                        session_id,
+                        {"type": "error", "message": "Mouse listener exited unexpectedly. " + detail},
+                    )
                 restored = stopped_event.get("restored") if stopped_event else None
                 restored = restored if type(restored) is bool else None
                 if code != 0:
@@ -165,15 +181,22 @@ class EventSession:
                 with self._lock:
                     if self._current(process, session_id):
                         self.restored = restored
-                self._emit(process, session_id, {**(stopped_event or {"type": "stopped"}),
-                                                "restored": restored, "exit_code": code})
+                self._emit(
+                    process,
+                    session_id,
+                    {**(stopped_event or {"type": "stopped"}), "restored": restored, "exit_code": code},
+                )
 
         threading.Thread(target=events, daemon=True, name="mx4-event-reader").start()
 
     def _send(self, process, session_id, request):
         with self._lock:
-            if (not self._current(process, session_id) or process.poll() is not None
-                    or not process.stdin or process.stdin.closed):
+            if (
+                not self._current(process, session_id)
+                or process.poll() is not None
+                or not process.stdin
+                or process.stdin.closed
+            ):
                 return False
             try:
                 process.stdin.write(json.dumps(request) + "\n")
@@ -209,7 +232,7 @@ class EventSession:
                 return
             if not force:
                 now = time.monotonic()
-                if now - self._feedback_time < .075:
+                if now - self._feedback_time < 0.075:
                     return
                 self._feedback_time = now
             self.send({"op": "haptic", "waveform": waveform})
@@ -235,9 +258,15 @@ class EventSession:
                     process.terminate()  # SIGTERM uses the restoration path.
                     process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    self._emit(process, session_id, {"type": "error", "message":
-                        "The mouse listener is still restoring device reporting after 30 seconds. "
-                        "Reconnect the mouse or receiver if its buttons remain unavailable."})
+                    self._emit(
+                        process,
+                        session_id,
+                        {
+                            "type": "error",
+                            "message": "The mouse listener is still restoring device reporting after 30 seconds. "
+                            "Reconnect the mouse or receiver if its buttons remain unavailable.",
+                        },
+                    )
                     # A wedged HID call ignores SIGTERM. Its journal survives a kill,
                     # so the next reconnect recovers the mouse before starting again.
                     try:

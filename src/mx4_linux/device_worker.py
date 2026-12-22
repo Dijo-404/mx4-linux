@@ -43,12 +43,14 @@ _MAX_REQUEST_BYTES = 65536
 
 def _load_solaar():
     modules = (
-        "base", "device", "receiver", "settings_templates", "hidpp10",
+        "base",
+        "device",
+        "receiver",
+        "settings_templates",
+        "hidpp10",
         "hidpp20_constants",
     )
-    api = SimpleNamespace(**{
-        name: importlib.import_module(f"logitech_receiver.{name}") for name in modules
-    })
+    api = SimpleNamespace(**{name: importlib.import_module(f"logitech_receiver.{name}") for name in modules})
     api.configuration = importlib.import_module("solaar.configuration")
     return api
 
@@ -94,7 +96,7 @@ def _isolated_solaar(api, software_id=0x0C):
     if old_find_paired is not None:
         # The receiver handle works while a paired udev node appears. Solaar's
         # one-second busy wait otherwise repeats for every request and scan.
-        api.base.find_paired_node = lambda path, number, timeout: old_find_paired(path, number, min(timeout, .01))
+        api.base.find_paired_node = lambda path, number, timeout: old_find_paired(path, number, min(timeout, 0.01))
     if has_software_id:
         api.base.SOLAAR_SOFTWARE_ID = software_id
     try:
@@ -363,8 +365,8 @@ def _easy_switch(dev):
                 size = min(14, length - offset)
                 if not isinstance(part, bytes) or len(part) < 2 + size or part[:2] != bytes((index, offset)):
                     raise ValueError("Invalid host-name chunk")
-                chunks.append(part[2:2 + size])
-            name = b"".join(chunks).decode('utf-8')
+                chunks.append(part[2 : 2 + size])
+            name = b"".join(chunks).decode("utf-8")
             if name.strip() and all(c.isprintable() for c in name):
                 host["name"] = name
         except Exception:
@@ -392,13 +394,19 @@ def _target_request(request, api):
                 try:
                     return {"ok": True, "stable_id": identity, **_battery(dev)}
                 except Exception:
-                    return {"ok": True, "stable_id": identity, "battery": None,
-                            "battery_percent": None, "battery_observed_at": None}
+                    return {
+                        "ok": True,
+                        "stable_id": identity,
+                        "battery": None,
+                        "battery_percent": None,
+                        "battery_observed_at": None,
+                    }
             with configuration_lock(identity), Ownership(identity) as ownership:
                 if op == "recover":
                     from .event_worker import recover_reporting
-                    if not hasattr(api, 'hidpp20'):
-                        api.hidpp20 = importlib.import_module('logitech_receiver.hidpp20')
+
+                    if not hasattr(api, "hidpp20"):
+                        api.hidpp20 = importlib.import_module("logitech_receiver.hidpp20")
                     recover_reporting(dev, api, ownership)
                     return {"ok": True, "restored": True}
                 if ownership.read() is not None:
@@ -429,8 +437,11 @@ def _scan(api):
                 "online": bool(dev.online),
                 "path": str(path),
                 "number": int(dev.number),
-                "battery": None, "battery_percent": None, "battery_observed_at": None,
-                "stable_id": None, "identity_source": None,
+                "battery": None,
+                "battery_percent": None,
+                "battery_observed_at": None,
+                "stable_id": None,
+                "identity_source": None,
                 "easy_switch": {"supported": False, "count": 0, "current": None, "hosts": []},
                 "settings": [],
             }
@@ -522,7 +533,9 @@ def _write(request, api):
             if name == "smart-shift" and descriptor["value"] == 1:
                 ratchet = next((item for item in settings if item.name == "scroll-ratchet"), None)
                 if ratchet is not None and _read_live(ratchet, dev, api) == 1:
-                    raise ValueError("The wheel is in free spin. Switch it to Ratcheted to change the SmartShift threshold")
+                    raise ValueError(
+                        "The wheel is in free spin. Switch it to Ratcheted to change the SmartShift threshold"
+                    )
             if name == "haptic-play":
                 status = dev.feature_request(api.hidpp20_constants.SupportedFeature.HAPTIC, 0x10)
                 if isinstance(status, bytes) and status and not status[0] & 1:

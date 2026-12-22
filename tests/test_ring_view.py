@@ -57,8 +57,7 @@ def placed(window, widget):
     window.allocate(window.geometry.size(ring.WIDTH), window.geometry.size(ring.HEIGHT), -1, None)
     ok, bounds = widget.compute_bounds(window.labels)
     assert ok
-    return window.geometry.logical(bounds.get_x() + bounds.get_width() / 2,
-                                   bounds.get_y() + bounds.get_height() / 2)
+    return window.geometry.logical(bounds.get_x() + bounds.get_width() / 2, bounds.get_y() + bounds.get_height() / 2)
 
 
 def settle(window):
@@ -88,12 +87,18 @@ def place_on_output(window, monkeypatch, scale, pointer, *, groups=False):
         config["ring_groups"] = {str(slot): list(config["actions"])[:6] for slot in range(8)}
     window.show_ring(config, preview=True)
     monitors, anchors, margins = [], [], []
-    monkeypatch.setattr(ring, "Layer", SimpleNamespace(
-        set_keyboard_mode=lambda *_: None, set_monitor=lambda _window, monitor: monitors.append(monitor),
-        set_anchor=lambda _window, edge, value: anchors.append((edge, value)),
-        set_margin=lambda _window, edge, value: margins.append((edge, value)),
-        KeyboardMode=SimpleNamespace(EXCLUSIVE=1, NONE=0),
-        Edge=SimpleNamespace(LEFT=0, TOP=1, RIGHT=2, BOTTOM=3)))
+    monkeypatch.setattr(
+        ring,
+        "Layer",
+        SimpleNamespace(
+            set_keyboard_mode=lambda *_: None,
+            set_monitor=lambda _window, monitor: monitors.append(monitor),
+            set_anchor=lambda _window, edge, value: anchors.append((edge, value)),
+            set_margin=lambda _window, edge, value: margins.append((edge, value)),
+            KeyboardMode=SimpleNamespace(EXCLUSIVE=1, NONE=0),
+            Edge=SimpleNamespace(LEFT=0, TOP=1, RIGHT=2, BOTTOM=3),
+        ),
+    )
     # Monitor geometry is global; pointer enter and child allocations are local.
     monitor = SimpleNamespace(get_geometry=lambda: SimpleNamespace(x=1920, y=-300, width=1440, height=900))
     window.overlay_supported = True
@@ -118,10 +123,10 @@ def test_corner_placement_clamps_visible_faces_and_hits_their_allocated_centers(
     assert (window.get_width(), window.get_height()) == (1440, 900)
     center = output_bounds(window, window.close_button)
     radius = 96 * scale / 100
-    expected = (radius if pointer[0] == 0 else 1440 - radius,
-                radius if pointer[1] == 0 else 900 - radius)
-    assert (center.get_x() + center.get_width() / 2,
-            center.get_y() + center.get_height() / 2) == pytest.approx(expected, abs=1)
+    expected = (radius if pointer[0] == 0 else 1440 - radius, radius if pointer[1] == 0 else 900 - radius)
+    assert (center.get_x() + center.get_width() / 2, center.get_y() + center.get_height() / 2) == pytest.approx(
+        expected, abs=1
+    )
     for index, button in enumerate(window.buttons):
         bounds = output_bounds(window, button)
         assert 0 <= bounds.get_x() <= 1440 - bounds.get_width()
@@ -190,14 +195,20 @@ def test_pointer_timeout_replaces_previous_corner_origin_with_centered_fallback(
     window = preview.window
     placed_output = place_on_output(window, monkeypatch, 150, (0, 0))
     display = Gdk.Display.get_default()
-    monkeypatch.setattr(ring.Gdk.Display, "get_default", lambda: SimpleNamespace(
-        get_monitors=lambda: SimpleNamespace(get_item=lambda _index: placed_output.monitor), flush=display.flush))
+    monkeypatch.setattr(
+        ring.Gdk.Display,
+        "get_default",
+        lambda: SimpleNamespace(
+            get_monitors=lambda: SimpleNamespace(get_item=lambda _index: placed_output.monitor), flush=display.flush
+        ),
+    )
     window.present_at_pointer()
     settle(window)
     window.allocate(1440, 900, -1, None)
     bounds = output_bounds(window, window.close_button)
-    assert (bounds.get_x() + bounds.get_width() / 2,
-            bounds.get_y() + bounds.get_height() / 2) == pytest.approx((720, 450), abs=1)
+    assert (bounds.get_x() + bounds.get_width() / 2, bounds.get_y() + bounds.get_height() / 2) == pytest.approx(
+        (720, 450), abs=1
+    )
     assert window.pointer_target(720, 450) == ("center", None)
 
 
@@ -237,8 +248,7 @@ def test_corner_of_native_button_allocation_cannot_run_an_action(preview):
     assert not preview.selected
 
 
-@pytest.mark.parametrize("coordinate", [(0, 0), (ring.CENTER_X, ring.CENTER_Y),
-                                         (ring.WIDTH - 1, ring.HEIGHT - 1)])
+@pytest.mark.parametrize("coordinate", [(0, 0), (ring.CENTER_X, ring.CENTER_Y), (ring.WIDTH - 1, ring.HEIGHT - 1)])
 def test_right_click_on_background_or_close_dot_dismisses_without_selecting(preview, coordinate):
     window = preview.window
     gestures = [gesture for gesture in controllers(window.surface, Gtk.GestureClick) if gesture.get_button() == 3]
@@ -332,10 +342,18 @@ def test_repeated_show_cancels_old_pointer_placement_before_presenting(preview, 
         locators.append(locator)
 
     monkeypatch.setattr(ring.PointerLocator, "locate", locate)
-    monkeypatch.setattr(ring, "Layer", SimpleNamespace(
-        set_keyboard_mode=lambda *_: None, set_monitor=lambda *_: None,
-        set_anchor=lambda *_: None, set_margin=lambda *_: None,
-        KeyboardMode=SimpleNamespace(EXCLUSIVE=1), Edge=SimpleNamespace(LEFT=0, TOP=1, RIGHT=2, BOTTOM=3)))
+    monkeypatch.setattr(
+        ring,
+        "Layer",
+        SimpleNamespace(
+            set_keyboard_mode=lambda *_: None,
+            set_monitor=lambda *_: None,
+            set_anchor=lambda *_: None,
+            set_margin=lambda *_: None,
+            KeyboardMode=SimpleNamespace(EXCLUSIVE=1),
+            Edge=SimpleNamespace(LEFT=0, TOP=1, RIGHT=2, BOTTOM=3),
+        ),
+    )
     monkeypatch.setattr(window, "present", lambda: presented.append(True))
     window.overlay_supported = True
     window.show_ring(default_config(), preview=True)
@@ -456,12 +474,15 @@ def test_resting_on_another_face_switches_or_closes_the_group(preview):
     assert window.group_slot is None and window.state.selected == 4
 
 
-@pytest.mark.parametrize("interrupt", [
-    lambda window: window.pointer_motion(None, *main_position(window, 2)),
-    lambda window: window.pointer_leave(),
-    lambda window: window.pointer_press(None, 1, *main_position(window, 4)),
-    lambda window: window.hide_ring(),
-])
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        lambda window: window.pointer_motion(None, *main_position(window, 2)),
+        lambda window: window.pointer_leave(),
+        lambda window: window.pointer_press(None, 1, *main_position(window, 4)),
+        lambda window: window.hide_ring(),
+    ],
+)
 def test_group_dwell_is_cancelled_when_the_pointer_moves_on(preview, interrupt):
     window = show_group(preview)
     window.pointer_motion(None, *main_position(window, 2))
@@ -667,7 +688,7 @@ def test_finite_group_animation_stops_after_all_transitions_finish(preview, monk
     window = show_group(preview)
     window.commit(2)
     assert window.tick_id
-    deadline = max(t.started + t.duration for t in window.transitions()) + .01
+    deadline = max(t.started + t.duration for t in window.transitions()) + 0.01
     monkeypatch.setattr(ring, "monotonic", lambda: deadline)
     window.stop_animation()  # The unmapped fixture has no frame clock to invoke the registered callback.
     assert window.tick(None, None) is False
@@ -675,10 +696,11 @@ def test_finite_group_animation_stops_after_all_transitions_finish(preview, monk
     assert window.group_reveal.value(deadline) == 1
     assert window.child_positions[0] != window.child_positions[1]
 
-@pytest.mark.parametrize('scale', [75, 100, 150])
+
+@pytest.mark.parametrize("scale", [75, 100, 150])
 def test_scaled_faces_hit_geometry_and_motion_share_logical_space(preview, scale):
     window = preview.window
-    config = default_config() | {'ring_scale': scale, 'ring_motion_gain': 1, 'ring_deadzone': 50}
+    config = default_config() | {"ring_scale": scale, "ring_motion_gain": 1, "ring_deadzone": 50}
     window.show_ring(config, preview=True)
     settle(window)
     window.allocate(round(ring.WIDTH * scale / 100), round(ring.HEIGHT * scale / 100), -1, None)
@@ -688,14 +710,16 @@ def test_scaled_faces_hit_geometry_and_motion_share_logical_space(preview, scale
     window.pointer_motion(None, x, y)
     assert window.state.selected == 0
     window.pointer_click(None, 1, x, y)
-    assert preview.selected == [('overview', True)]
+    assert preview.selected == [("overview", True)]
 
 
 def adjustment_config():
     config = default_config()
-    config['actions']['copy']['adjustment'] = {
-        'increase': [{'type': 'text', 'text': '+'}], 'decrease': [{'type': 'text', 'text': '-'}]}
-    config['ring'][0] = 'copy'
+    config["actions"]["copy"]["adjustment"] = {
+        "increase": [{"type": "text", "text": "+"}],
+        "decrease": [{"type": "text", "text": "-"}],
+    }
+    config["ring"][0] = "copy"
     return config
 
 
@@ -707,13 +731,13 @@ def test_scroll_uses_fresh_circle_hit_and_keeps_ring_open(preview):
     settle(window)
     x, y = main_position(window, 0)
     assert window.adjust_at(x, y, 0, -1)
-    assert adjusted == [('copy', 'increase', False)]
+    assert adjusted == [("copy", "increase", False)]
     assert window.state.visible and not preview.selected
     assert not window.adjust_at(x + 26, y + 26, 0, 1)
     assert not window.adjust_at(0, 0, 0, 1)
-    assert not window.adjust_at(x, y, 0, float('nan'))
+    assert not window.adjust_at(x, y, 0, float("nan"))
     assert not window.adjust_at(x, y, 0, 0)
-    assert 'Scroll to adjust' in window.buttons[0].get_tooltip_text()
+    assert "Scroll to adjust" in window.buttons[0].get_tooltip_text()
 
 
 def test_scroll_child_requires_revealed_nonoverlap_and_preview_is_inert(preview):
@@ -721,7 +745,7 @@ def test_scroll_child_requires_revealed_nonoverlap_and_preview_is_inert(preview)
     adjusted = []
     window.on_adjusted = lambda *args: adjusted.append(args) or True
     config = adjustment_config()
-    config['ring_groups'] = {'2': ['copy', 'paste']}
+    config["ring_groups"] = {"2": ["copy", "paste"]}
     window.show_ring(config, preview=False)
     settle(window)
     window.commit(2)
@@ -731,7 +755,7 @@ def test_scroll_child_requires_revealed_nonoverlap_and_preview_is_inert(preview)
     window.group_reveal.move(1, animate=False)
     settle(window)
     assert window.adjust_at(*window.child_positions[0], 1, 0)
-    assert adjusted == [('copy', 'increase', False)]
+    assert adjusted == [("copy", "increase", False)]
     window.show_ring(config, preview=True)
     settle(window)
     assert not window.adjust_at(*main_position(window, 0), 0, -1)
@@ -751,12 +775,13 @@ def test_adjusted_hold_release_latches_and_next_open_restores_normal_release(pre
     window.show_ring(adjustment_config(), held=True, preview=False)
     window.motion(0, -100)
     window.release_button()
-    assert preview.selected == [('copy', False)]
+    assert preview.selected == [("copy", False)]
 
-@pytest.mark.parametrize('scale', [75, 150])
+
+@pytest.mark.parametrize("scale", [75, 150])
 def test_scaled_group_heading_and_faces_fit_allocation(preview, scale):
     window = preview.window
-    config = default_config() | {'ring_scale': scale, 'ring_groups': {'2': list(default_config()['actions'])[:6]}}
+    config = default_config() | {"ring_scale": scale, "ring_groups": {"2": list(default_config()["actions"])[:6]}}
     window.show_ring(config, preview=True)
     settle(window)
     window.commit(2)
@@ -770,12 +795,13 @@ def test_scaled_group_heading_and_faces_fit_allocation(preview, scale):
         assert bounds.get_x() + bounds.get_width() <= width
         assert bounds.get_y() + bounds.get_height() <= height
 
+
 def test_emerging_child_face_cannot_scroll_an_underlying_root(preview):
     window = preview.window
     config = adjustment_config()
-    config['ring'][2] = 'copy'
-    config['ring_groups'] = {'0': ['paste']}
-    window.on_adjusted = lambda *_: pytest.fail('Overlapping painted child must remain inert')
+    config["ring"][2] = "copy"
+    config["ring_groups"] = {"0": ["paste"]}
+    window.on_adjusted = lambda *_: pytest.fail("Overlapping painted child must remain inert")
     window.show_ring(config, preview=False)
     settle(window)
     window.commit(0)
@@ -787,21 +813,22 @@ def test_emerging_child_face_cannot_scroll_an_underlying_root(preview):
 
 def test_fallback_resume_does_not_request_another_gtk_activation(preview, monkeypatch):
     from unittest.mock import Mock
+
     window = preview.window
     present = Mock()
-    monkeypatch.setattr(window, 'present', present)
+    monkeypatch.setattr(window, "present", present)
     window.yield_keyboard()
     window.resume_keyboard()
     present.assert_not_called()  # Controller already restored the exact popup through Niri.
     assert not window._keyboard_yielded
 
 
-@pytest.mark.parametrize('scale', [75, 100, 150])
+@pytest.mark.parametrize("scale", [75, 100, 150])
 def test_primary_horizontal_drag_pins_root_suppresses_release_and_scales(preview, scale):
     window = preview.window
     adjusted = []
     window.on_adjusted = lambda *args: adjusted.append(args) or True
-    window.show_ring(adjustment_config() | {'ring_scale': scale}, preview=False)
+    window.show_ring(adjustment_config() | {"ring_scale": scale}, preview=False)
     settle(window)
     x, y = window.geometry.point(*main_position(window, 0))
     window.pointer_press(None, 1, x, y)
@@ -809,7 +836,7 @@ def test_primary_horizontal_drag_pins_root_suppresses_release_and_scales(preview
     window.pointer_motion(None, *window.geometry.point(*main_position(window, 2)))
     window.pointer_drag(None, 10 * scale / 100, 0)
     window.pointer_click(None, 1, x + 10 * scale / 100, y)
-    assert adjusted == [('copy', 'increase', False), ('copy', 'increase', False), ('copy', 'decrease', False)]
+    assert adjusted == [("copy", "increase", False), ("copy", "increase", False), ("copy", "decrease", False)]
     assert window.state.visible and not preview.selected
 
 
@@ -817,13 +844,13 @@ def test_below_threshold_primary_motion_retains_one_click(preview):
     window = preview.window
     window.show_ring(adjustment_config(), preview=False)
     settle(window)
-    window.on_adjusted = lambda *_: pytest.fail('Below threshold is an ordinary click')
+    window.on_adjusted = lambda *_: pytest.fail("Below threshold is an ordinary click")
     x, y = main_position(window, 0)
     window.pointer_press(None, 1, x, y)
     window.pointer_drag(None, 9, 2)
     window.pointer_click(None, 1, x + 9, y + 2)
-    window.buttons[0].emit('clicked')
-    assert preview.selected == [('copy', False)]
+    window.buttons[0].emit("clicked")
+    assert preview.selected == [("copy", False)]
 
 
 def test_failed_drag_and_reversal_never_run_main_and_reopen_resets(preview):
@@ -841,12 +868,12 @@ def test_failed_drag_and_reversal_never_run_main_and_reopen_resets(preview):
     window.show_ring(adjustment_config(), preview=False)
     settle(window)
     window.pointer_click(None, 1, *main_position(window, 0))
-    assert preview.selected == [('copy', False)]
+    assert preview.selected == [("copy", False)]
 
 
 def test_child_drag_keeps_group_and_initial_action_across_hover_and_leave(preview):
     window = preview.window
-    config = adjustment_config() | {'ring_groups': {'2': ['copy', 'paste']}}
+    config = adjustment_config() | {"ring_groups": {"2": ["copy", "paste"]}}
     window.show_ring(config, preview=False)
     settle(window)
     window.commit(2)
@@ -860,14 +887,14 @@ def test_child_drag_keeps_group_and_initial_action_across_hover_and_leave(previe
     window.pointer_leave(None)
     assert window.group_slot == 2
     window.pointer_click(None, 1, x - 22, y)
-    assert adjusted == [('copy', 'decrease', False), ('copy', 'decrease', False)]
+    assert adjusted == [("copy", "decrease", False), ("copy", "decrease", False)]
     assert not preview.selected and window.state.visible
 
 
 def test_drag_preview_gap_group_head_emerging_and_nonfinite_are_inert(preview):
     window = preview.window
-    config = adjustment_config() | {'ring_groups': {'2': ['copy', 'paste']}}
-    window.on_adjusted = lambda *_: pytest.fail('Rejected drag cannot execute')
+    config = adjustment_config() | {"ring_groups": {"2": ["copy", "paste"]}}
+    window.on_adjusted = lambda *_: pytest.fail("Rejected drag cannot execute")
     for is_preview, where in [(True, 0), (False, 2), (False, None)]:
         window.show_ring(config, preview=is_preview)
         settle(window)
@@ -883,12 +910,12 @@ def test_drag_preview_gap_group_head_emerging_and_nonfinite_are_inert(preview):
     window.pointer_press(None, 1, *window.child_positions[0])
     window.pointer_drag(None, 50, 0)
     window.cancel_pointer()
-    window.pointer_press(None, 1, float('nan'), 0)
-    window.pointer_drag(None, float('inf'), 0)
+    window.pointer_press(None, 1, float("nan"), 0)
+    window.pointer_drag(None, float("inf"), 0)
     assert not preview.selected
 
 
-@pytest.mark.parametrize('start,end', [(None, 0), (1, 0), (0, None)])
+@pytest.mark.parametrize("start,end", [(None, 0), (1, 0), (0, None)])
 def test_captured_click_needs_the_same_initial_painted_face(preview, start, end):
     window = preview.window
     settle(window)
@@ -909,13 +936,13 @@ def test_cancelled_drag_and_late_native_release_are_inert(preview):
     window.pointer_drag(None, 22, 0)
     window.cancel_pointer()
     window.pointer_click(object(), 1, x, y)
-    window.buttons[0].emit('clicked')
+    window.buttons[0].emit("clicked")
     assert not preview.selected and window.state.visible
 
 
 def test_switching_group_cancels_captured_child_before_more_adjustment(preview):
     window = preview.window
-    config = adjustment_config() | {'ring_groups': {'2': ['copy'], '3': ['copy']}}
+    config = adjustment_config() | {"ring_groups": {"2": ["copy"], "3": ["copy"]}}
     window.show_ring(config, preview=False)
     settle(window)
     window.commit(2)
@@ -926,10 +953,10 @@ def test_switching_group_cancels_captured_child_before_more_adjustment(preview):
     window.pointer_drag(None, 10, 0)
     window.open_group(3)
     window.pointer_drag(None, 22, 0)
-    assert adjusted == [('copy', 'increase', False)]
+    assert adjusted == [("copy", "increase", False)]
 
 
-@pytest.mark.parametrize("elapsed", [0, .03, .10, .22])
+@pytest.mark.parametrize("elapsed", [0, 0.03, 0.10, 0.22])
 def test_opening_targets_are_visible_and_stay_at_their_final_positions(preview, elapsed):
     window = preview.window
     positions = [placed(window, button) for button in window.buttons]
@@ -939,7 +966,7 @@ def test_opening_targets_are_visible_and_stay_at_their_final_positions(preview, 
         dx, dy = button_center(index)
         x, y = ring.CENTER_X + dx, ring.CENTER_Y + dy
         assert window.pointer_target(x, y) == ("root", index)
-        assert .72 <= button.get_opacity() <= 1
+        assert 0.72 <= button.get_opacity() <= 1
         assert placed(window, button) == pytest.approx(positions[index])
         assert placed(window, button) == pytest.approx((x, y), abs=1)  # Allocations are whole pixels.
     window.pointer_click(None, 1, ring.CENTER_X, ring.CENTER_Y - ORBIT_RADIUS)
@@ -1035,7 +1062,7 @@ def test_choosing_flashes_the_face_collapses_then_hides_after_running(preview, m
     shift = window.labels.poses[window.buttons[3]].shift
     assert 0 < shift[0] / -dx < 1 and 0 < shift[1] / -dy < 1
     assert not window.pointer_target(*main_position(window, 3))
-    monkeypatch.setattr(ring, "monotonic", lambda: start + ring.EXIT_DURATION + .01)
+    monkeypatch.setattr(ring, "monotonic", lambda: start + ring.EXIT_DURATION + 0.01)
     window.stop_animation()
     assert window.tick(None, None) is False
     assert not window._exiting and not window.get_visible()
@@ -1045,7 +1072,9 @@ def test_choosing_flashes_the_face_collapses_then_hides_after_running(preview, m
 def test_reopening_during_the_collapse_hides_the_old_surface_until_placed(preview, monkeypatch):
     window = preview.window
     place_on_output(window, monkeypatch, 100, (1000, 600))
-    monkeypatch.setattr(ring, "PointerLocator", lambda _ready: SimpleNamespace(locate=lambda: None, cancel=lambda: None))
+    monkeypatch.setattr(
+        ring, "PointerLocator", lambda _ready: SimpleNamespace(locate=lambda: None, cancel=lambda: None)
+    )
     window.dismiss()
     assert window._exiting
     visible = []
@@ -1070,7 +1099,7 @@ def test_labels_wait_before_fading_in_on_the_outward_side(preview):
     assert window.callout_label.get_text() == window.config["actions"][window.config["ring"][2]]["label"]
     started = window.label_reveal.started
     assert started > monotonic() + ring.LABEL_DELAY / 2
-    window.apply_frame(started - .01)
+    window.apply_frame(started - 0.01)
     assert window.callout.get_opacity() == 0
     window.apply_frame(started + ring.LABEL_FADE)
     assert window.callout.get_opacity() == 1
@@ -1087,10 +1116,10 @@ def test_tick_paints_every_display_frame_and_stops_once_settled(preview, monkeyp
     painted = []
     monkeypatch.setattr(window, "apply_frame", lambda now: painted.append(now))
     window.stop_animation()
-    for elapsed in (0, .005, .010, .017):
+    for elapsed in (0, 0.005, 0.010, 0.017):
         monkeypatch.setattr(ring, "monotonic", lambda elapsed=elapsed: start + elapsed)
         assert window.tick(None, None)
-    assert painted == [start, start + .005, start + .010, start + .017]
+    assert painted == [start, start + 0.005, start + 0.010, start + 0.017]
     monkeypatch.setattr(ring, "monotonic", lambda: start + 5)
     assert not window.tick(None, None)
     assert painted[-1] == start + 5

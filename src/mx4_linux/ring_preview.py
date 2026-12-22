@@ -35,15 +35,19 @@ class RingPreview(Gtk.Box):
         self.on_selected = on_selected
         self.selected = None
         self.tick_id = 0
-        self.reveal = Transition(1, duration=.24)
-        self.selection_reveal = Transition(1, duration=.16)
+        self.reveal = Transition(1, duration=0.24)
+        self.selection_reveal = Transition(1, duration=0.16)
         self.settings = Gtk.Settings.get_default()
         self._settings_handler = 0
         self._preview_scale = 1
         self._cy = 190
         self.add_css_class("mx4-ring-preview")
-        self.update_property([Gtk.AccessibleProperty.LABEL], [
-            "Actions Ring assignment preview. Arrow keys or numbers 1 through 8 select; Enter or Space edits the assignment."])
+        self.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [
+                "Actions Ring assignment preview. Arrow keys or numbers 1 through 8 select; Enter or Space edits the assignment."
+            ],
+        )
         display = Gdk.Display.get_default()
         if display not in self._style_providers:
             css = Gtk.CssProvider()
@@ -129,8 +133,7 @@ class RingPreview(Gtk.Box):
                     transform: none;
                 }
             """)
-            Gtk.StyleContext.add_provider_for_display(display, css,
-                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
             self._style_providers[display] = css
         self.canvas = Gtk.DrawingArea()
         self.canvas.set_can_target(False)
@@ -147,16 +150,24 @@ class RingPreview(Gtk.Box):
             button.set_child(icon)
             button.connect("clicked", self._clicked, index)
             self.put(button, 320 + x - BUTTON_RADIUS, 190 + y - BUTTON_RADIUS)
-            label = Gtk.Label(single_line_mode=True, ellipsize=Pango.EllipsizeMode.END, max_width_chars=22,
-                              xalign=0 if 0 < index < 4 else 1 if index > 4 else .5)
+            label = Gtk.Label(
+                single_line_mode=True,
+                ellipsize=Pango.EllipsizeMode.END,
+                max_width_chars=22,
+                xalign=0 if 0 < index < 4 else 1 if index > 4 else 0.5,
+            )
             label.add_css_class("preview-ring-label")
             label.set_can_target(False)
             self.put(label, 0, 0)
             self.buttons.append(button)
             self.icons.append(icon)
             self.labels.append(label)
-        self.center = center = Gtk.Image(icon_name="window-close-symbolic", pixel_size=12,
-                                         width_request=CENTER_RADIUS * 2, height_request=CENTER_RADIUS * 2)
+        self.center = center = Gtk.Image(
+            icon_name="window-close-symbolic",
+            pixel_size=12,
+            width_request=CENTER_RADIUS * 2,
+            height_request=CENTER_RADIUS * 2,
+        )
         center.add_css_class("preview-ring-center")
         center.set_can_target(False)
         center.update_state([Gtk.AccessibleState.HIDDEN], [True])
@@ -236,7 +247,9 @@ class RingPreview(Gtk.Box):
 
     def mapped(self, *_):
         if not self._settings_handler:
-            self._settings_handler = self.settings.connect("notify::gtk-enable-animations", self.motion_preference_changed)
+            self._settings_handler = self.settings.connect(
+                "notify::gtk-enable-animations", self.motion_preference_changed
+            )
         self.motion_preference_changed()
         self.reveal.move(0, animate=False)
         self.reveal.move(1, animate=self.animations_enabled())
@@ -271,7 +284,7 @@ class RingPreview(Gtk.Box):
     def apply_frame(self, now):
         progress = self.reveal.value(now)
         for index, (button, label) in enumerate(zip(self.buttons, self.labels)):
-            opacity = max(0, min(1, (progress - .025 * index) / (1 - .025 * index)))
+            opacity = max(0, min(1, (progress - 0.025 * index) / (1 - 0.025 * index)))
             button.set_opacity(opacity)
             label.set_opacity(opacity)
         self.canvas.queue_draw()
@@ -288,17 +301,22 @@ class RingPreview(Gtk.Box):
         scale = self._preview_scale
         cx, cy = width / 2, self._cy
         cr.set_line_width(1)
-        cr.set_source_rgba(.49, .47, .47, .25)
+        cr.set_source_rgba(0.49, 0.47, 0.47, 0.25)
         cr.arc(cx, cy, 116 * scale, 0, math.tau)
         cr.stroke()
         if self.selected is not None:
             x, y = button_center(self.selected)
             progress = self.selection_reveal.value()
-            cr.set_source_rgba(.467, .675, .875, .35 + .35 * progress)
+            cr.set_source_rgba(0.467, 0.675, 0.875, 0.35 + 0.35 * progress)
             cr.set_line_width(1.5)
-            cr.arc(cx + x * scale, cy + y * scale,
-                   # Grows outward to radius + 4 so it never crosses the selected caption.
-                   BUTTON_RADIUS * scale + 2 + 2 * progress, 0, math.tau)
+            cr.arc(
+                cx + x * scale,
+                cy + y * scale,
+                # Grows outward to radius + 4 so it never crosses the selected caption.
+                BUTTON_RADIUS * scale + 2 + 2 * progress,
+                0,
+                math.tau,
+            )
             cr.stroke()
 
     def _scene(self, width):
@@ -340,8 +358,13 @@ class RingPreview(Gtk.Box):
                 w = max(minimum, min(natural, round(fx - outward - 2)))
                 lx = fx - outward - w
             h = label.measure(Gtk.Orientation.VERTICAL, w).natural
-            ly = (fy - outward - CAPTION_LIFT - h if index == 0 else fy + outward + CAPTION_LIFT if index == 4
-                  else fy - h / 2)
+            ly = (
+                fy - outward - CAPTION_LIFT - h
+                if index == 0
+                else fy + outward + CAPTION_LIFT
+                if index == 4
+                else fy - h / 2
+            )
             self._widths[label] = w
             self.move(label, lx, max(0, min(ly, self._preview_height - h)))
         diameter = round(CENTER_RADIUS * 2 * scale)

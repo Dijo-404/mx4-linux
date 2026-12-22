@@ -6,17 +6,23 @@ DBus activation and terminal applications without reparsing an Exec command.
 
 
 def valid_desktop_id(value):
-    return (isinstance(value, str) and 8 < len(value) <= 256
-            and value.endswith(".desktop") and value.isprintable()
-            and not any(character in value for character in ("/", "\\")))
+    return (
+        isinstance(value, str)
+        and 8 < len(value) <= 256
+        and value.endswith(".desktop")
+        and value.isprintable()
+        and not any(character in value for character in ("/", "\\"))
+    )
 
 
 def _app_info_type():
     try:
         from gi.repository import GioUnix
+
         return GioUnix.DesktopAppInfo
     except ImportError:
         from gi.repository import Gio
+
         return Gio.DesktopAppInfo
 
 
@@ -32,7 +38,9 @@ def installed_applications():
                 "description": application.get_description() or "",
                 "icon": application.get_icon(),
             }
-    return sorted(applications.values(), key=lambda application: (application["name"].casefold(), application["desktop_id"]))
+    return sorted(
+        applications.values(), key=lambda application: (application["name"].casefold(), application["desktop_id"])
+    )
 
 
 def launch_application(desktop_id):

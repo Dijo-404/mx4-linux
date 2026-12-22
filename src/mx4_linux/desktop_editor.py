@@ -17,22 +17,36 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from .actions import BUTTON_NAMES, SHOW_RING, set_button_assignment, ACTION_ID, MAX_ACTIONS, MAX_GROUP_ACTIONS, MAX_STEPS, resolve_config, validate_config
+from .actions import (
+    BUTTON_NAMES,
+    SHOW_RING,
+    set_button_assignment,
+    ACTION_ID,
+    MAX_ACTIONS,
+    MAX_GROUP_ACTIONS,
+    MAX_STEPS,
+    resolve_config,
+    validate_config,
+)
 from .applications import installed_applications
 from .ring_preview import RingPreview
 
 
-SLOT_NAMES = ("Top", "Upper right", "Right", "Lower right", "Bottom",
-              "Lower left", "Left", "Upper left")
+SLOT_NAMES = ("Top", "Upper right", "Right", "Lower right", "Bottom", "Lower left", "Left", "Upper left")
 TEMPLATES = (
     ("Keyboard shortcut", "shortcut", "Keyboard shortcut", [{"type": "shortcut", "keys": ["CTRL", "C"]}]),
     ("Open application", "launch", "Open application", []),
     ("Insert text", "text", "Insert text", [{"type": "text", "text": "Hello from MX4 Linux"}]),
-    ("Multiple steps", "routine", "Copy and paste", [
-        {"type": "shortcut", "keys": ["CTRL", "C"]},
-        {"type": "delay", "milliseconds": 150},
-        {"type": "shortcut", "keys": ["CTRL", "V"]},
-    ]),
+    (
+        "Multiple steps",
+        "routine",
+        "Copy and paste",
+        [
+            {"type": "shortcut", "keys": ["CTRL", "C"]},
+            {"type": "delay", "milliseconds": 150},
+            {"type": "shortcut", "keys": ["CTRL", "V"]},
+        ],
+    ),
 )
 STEP_TYPES = (
     ("Keyboard shortcut", "shortcut", {"type": "shortcut", "keys": ["CTRL", "C"]}),
@@ -79,13 +93,13 @@ def _values_step(values):
     return {"type": kind, "action": value, "args": shlex.split(values["extra"])}
 
 
-
 def _limit_length(row, length):
     """Cap an EntryRow; libadwaita before 1.6 only exposes the limit on its Gtk.Text delegate."""
     if hasattr(row, "set_max_length"):
         row.set_max_length(length)
     else:
         row.get_delegate().set_max_length(length)
+
 
 class _DraftError(ValueError):
     def __init__(self, action_id, message):
@@ -102,8 +116,14 @@ def _label(text, *, dim=False, alert=False):
 
 
 def _page():
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24,
-                  margin_start=24, margin_end=24, margin_top=24, margin_bottom=24)
+    box = Gtk.Box(
+        orientation=Gtk.Orientation.VERTICAL,
+        spacing=24,
+        margin_start=24,
+        margin_end=24,
+        margin_top=24,
+        margin_bottom=24,
+    )
     box.add_css_class("mx4-editor-page")
     clamp = Adw.Clamp(maximum_size=760, tightening_threshold=560)
     clamp.set_child(box)
@@ -114,6 +134,7 @@ def _page():
 
 def _action_dropdown(*, accessible_name, **kwargs):
     from .reference_shell import bounded_dropdown
+
     choice = bounded_dropdown([], accessible_name=accessible_name)
     for name, value in kwargs.items():
         choice.set_property(name.replace("_", "-"), value)
@@ -144,8 +165,9 @@ class ApplicationPicker(Gtk.Box):
         self.search.connect("search-changed", self._search_changed)
         self.search.connect("stop-search", lambda *_: on_cancel())
         header.append(self.search)
-        cancel = Gtk.Button(icon_name="window-close-symbolic", valign=Gtk.Align.CENTER,
-                            tooltip_text="Cancel application selection")
+        cancel = Gtk.Button(
+            icon_name="window-close-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Cancel application selection"
+        )
         cancel.update_property([Gtk.AccessibleProperty.LABEL], ["Cancel application selection"])
         cancel.connect("clicked", lambda *_: on_cancel())
         header.append(cancel)
@@ -155,21 +177,36 @@ class ApplicationPicker(Gtk.Box):
         self.list.connect("row-activated", lambda _list, row: self.on_selected(row.application))
         self.rows = []
         for application in self.applications:
-            row = Adw.ActionRow(title=application["name"], subtitle=application["desktop_id"],
-                                use_markup=False, activatable=True, title_lines=1, subtitle_lines=1)
+            row = Adw.ActionRow(
+                title=application["name"],
+                subtitle=application["desktop_id"],
+                use_markup=False,
+                activatable=True,
+                title_lines=1,
+                subtitle_lines=1,
+            )
             row.application = application
-            row.search_text = " ".join((application["name"], application["desktop_id"], application["description"])).casefold()
-            icon = (Gtk.Image.new_from_gicon(application["icon"]) if application["icon"]
-                    else Gtk.Image.new_from_icon_name("application-x-executable-symbolic"))
+            row.search_text = " ".join(
+                (application["name"], application["desktop_id"], application["description"])
+            ).casefold()
+            icon = (
+                Gtk.Image.new_from_gicon(application["icon"])
+                if application["icon"]
+                else Gtk.Image.new_from_icon_name("application-x-executable-symbolic")
+            )
             icon.set_pixel_size(24)
             row.add_prefix(icon)
             row.add_suffix(Gtk.Image.new_from_icon_name("list-add-symbolic"))
             self.list.append(row)
             self.rows.append(row)
         self.list.set_filter_func(lambda row: self.search.get_text().casefold().strip() in row.search_text)
-        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                         min_content_height=180, max_content_height=270,
-                                         propagate_natural_height=True, child=self.list)
+        self.scroll = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            min_content_height=180,
+            max_content_height=270,
+            propagate_natural_height=True,
+            child=self.list,
+        )
         self.append(self.scroll)
         self.empty = _label("No installed applications found. You can add a Run command step instead.", dim=True)
         self.append(self.empty)
@@ -181,14 +218,22 @@ class ApplicationPicker(Gtk.Box):
         any_match = any(query in row.search_text for row in self.rows)
         self.scroll.set_visible(any_match)
         self.empty.set_visible(not any_match)
-        self.empty.set_text("No applications match your search." if self.applications
-                            else "No installed applications found. You can add a Run command step instead.")
+        self.empty.set_text(
+            "No applications match your search."
+            if self.applications
+            else "No installed applications found. You can add a Run command step instead."
+        )
 
 
 class DesktopEditor(Adw.Window):
     def __init__(self, parent, store, on_saved):
-        super().__init__(title="Actions Ring and Smart Actions", transient_for=parent,
-                         modal=True, default_width=840, default_height=760)
+        super().__init__(
+            title="Actions Ring and Smart Actions",
+            transient_for=parent,
+            modal=True,
+            default_width=840,
+            default_height=760,
+        )
         self.add_css_class("mx4-shell")
         self.add_css_class("mx4-editor")
         self.style = Adw.StyleManager.get_default()
@@ -204,9 +249,12 @@ class DesktopEditor(Adw.Window):
         self.config = deepcopy(store.read())
         self.opened_config = deepcopy(self.config)
         self.drafts = {
-            action_id: {"id": action_id, "label": action["label"],
-                        "app_id": action.get("app_id", ""),
-                        "steps_text": json.dumps(action["steps"], indent=2, ensure_ascii=False)}
+            action_id: {
+                "id": action_id,
+                "label": action["label"],
+                "app_id": action.get("app_id", ""),
+                "steps_text": json.dumps(action["steps"], indent=2, ensure_ascii=False),
+            }
             for action_id, action in self.config["actions"].items()
         }
         self.selected_id = next(iter(self.drafts))
@@ -228,8 +276,9 @@ class DesktopEditor(Adw.Window):
 
         toolbar = Adw.ToolbarView()
         header = Adw.HeaderBar()
-        self.window_title = Adw.WindowTitle(title="Actions Ring and Smart Actions",
-                                           subtitle="Customize your mouse workflow")
+        self.window_title = Adw.WindowTitle(
+            title="Actions Ring and Smart Actions", subtitle="Customize your mouse workflow"
+        )
         header.set_title_widget(self.window_title)
         self.save_button = Gtk.Button(label="Save changes", sensitive=False)
         self.save_button.set_tooltip_text("Save changes · Ctrl+S")
@@ -243,8 +292,7 @@ class DesktopEditor(Adw.Window):
         self.stack = Gtk.Stack(vexpand=True)
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self._sync_motion()
-        switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER,
-                                     margin_top=10, margin_bottom=10)
+        switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER, margin_top=10, margin_bottom=10)
         content.append(switcher)
         self._build_ring()
         self._build_actions()
@@ -323,6 +371,7 @@ class DesktopEditor(Adw.Window):
 
     def _choice_row(self, title, subtitle, choice):
         from .reference_shell import choice_row
+
         row = choice_row(title, subtitle, choice)
         body = row.get_child()
         copy = body.get_first_child()
@@ -371,8 +420,14 @@ class DesktopEditor(Adw.Window):
             self.update_integration_status()
         self.ring_preview = RingPreview(self.config, on_selected=self._preview_selected)
         page.append(self.ring_preview)
-        application_controls = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                                       margin_start=4, margin_end=4, margin_top=12, margin_bottom=12)
+        application_controls = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=12,
+            margin_start=4,
+            margin_end=4,
+            margin_top=12,
+            margin_bottom=12,
+        )
         self.add_application_button = Gtk.Button(label="Add application", valign=Gtk.Align.CENTER)
         self.add_application_button.set_tooltip_text("Put an installed application on a ring position")
         self.add_application_button.connect("clicked", self._open_ring_application_picker)
@@ -385,15 +440,22 @@ class DesktopEditor(Adw.Window):
         application_row = Adw.PreferencesRow(child=application_controls, activatable=False, focusable=False)
 
         def sync_application_row(*_):
-            application_row.set_visible(self.ring_application_box.get_visible() or self.application_notice.get_visible())
+            application_row.set_visible(
+                self.ring_application_box.get_visible() or self.application_notice.get_visible()
+            )
+
         for child in (self.ring_application_box, self.application_notice):
             child.connect("notify::visible", sync_application_row)
         sync_application_row()
-        group = Adw.PreferencesGroup(title="Ring positions", description="Clockwise from the top. Edit steps in Smart Actions.")
+        group = Adw.PreferencesGroup(
+            title="Ring positions", description="Clockwise from the top. Edit steps in Smart Actions."
+        )
         group.set_header_suffix(self.add_application_button)
         group.add(application_row)
         for index, name in enumerate(SLOT_NAMES):
-            choice = _action_dropdown(accessible_name=f"Action at {name.lower()} ring position", valign=Gtk.Align.CENTER)
+            choice = _action_dropdown(
+                accessible_name=f"Action at {name.lower()} ring position", valign=Gtk.Align.CENTER
+            )
             choice.set_tooltip_text(f"Action at ring position {index + 1}: {name}")
             choice.connect("notify::selected", self._ring_changed, index)
             self.ring_choices.append(choice)
@@ -401,34 +463,44 @@ class DesktopEditor(Adw.Window):
         page.append(group)
 
         self.groups_expander = Adw.ExpanderRow(
-            title="Action groups", use_markup=False,
+            title="Action groups",
+            use_markup=False,
             subtitle="Optional. Turn a ring position into a submenu of up to six routines, in display order. "
-                     "Leave a position empty to run its action directly.")
+            "Leave a position empty to run its action directly.",
+        )
         self.groups_expander.set_subtitle_lines(0)
         group.add(self.groups_expander)
         for index, name in enumerate(SLOT_NAMES):
             row = Adw.ExpanderRow(title=name, use_markup=False)
             choices = []
             for child in range(MAX_GROUP_ACTIONS):
-                choice = _action_dropdown(accessible_name=f"Group action {child + 1} at {name.lower()} ring position",
-                                          valign=Gtk.Align.CENTER)
+                choice = _action_dropdown(
+                    accessible_name=f"Group action {child + 1} at {name.lower()} ring position", valign=Gtk.Align.CENTER
+                )
                 choice.connect("notify::selected", self._group_changed, index)
                 row.add_row(self._choice_row(f"Action {child + 1}", "", choice))
                 choices.append(choice)
             self.group_choices.append((row, choices))
             self.groups_expander.add_row(row)
 
-        behavior = Adw.PreferencesGroup(title="General assignments", description=(
-            "A General assignment profile is active, so the ring and buttons edited here take effect only after it is cleared."
-            if self.config.get("active_profiles", {}).get("*") else
-            "Used in every app. For one app, switch from General on the device page."
-            if self.config.get("active_profiles") else
-            "Used in every app."))
+        behavior = Adw.PreferencesGroup(
+            title="General assignments",
+            description=(
+                "A General assignment profile is active, so the ring and buttons edited here take effect only after it is cleared."
+                if self.config.get("active_profiles", {}).get("*")
+                else "Used in every app. For one app, switch from General on the device page."
+                if self.config.get("active_profiles")
+                else "Used in every app."
+            ),
+        )
         self.trigger_row = Adw.ActionRow(use_markup=False, title="Button that opens the ring")
         behavior.add(self.trigger_row)
-        feedback = Adw.ActionRow(use_markup=False, title="Actions Ring feedback",
-                                 subtitle="Turns all ring pulses on or off. Choose events on the Haptic feedback page.",
-                                 subtitle_lines=0)
+        feedback = Adw.ActionRow(
+            use_markup=False,
+            title="Actions Ring feedback",
+            subtitle="Turns all ring pulses on or off. Choose events on the Haptic feedback page.",
+            subtitle_lines=0,
+        )
         self.haptics = Gtk.Switch(active=self.config["haptic_feedback"], valign=Gtk.Align.CENTER)
         self.haptics.update_property([Gtk.AccessibleProperty.LABEL], ["Actions Ring feedback"])
         self.haptics.connect("notify::active", self._haptics_changed)
@@ -437,8 +509,11 @@ class DesktopEditor(Adw.Window):
         behavior.add(feedback)
         page.append(behavior)
 
-        shortcuts = Adw.ExpanderRow(title="Button shortcuts", use_markup=False,
-                                    subtitle="A shortcut replaces that button's normal function while mouse integration is enabled.")
+        shortcuts = Adw.ExpanderRow(
+            title="Button shortcuts",
+            use_markup=False,
+            subtitle="A shortcut replaces that button's normal function while mouse integration is enabled.",
+        )
         shortcuts.set_subtitle_lines(0)
         self.shortcuts_expander = shortcuts
         for cid, name in BUTTON_NAMES.items():
@@ -455,18 +530,24 @@ class DesktopEditor(Adw.Window):
         name = BUTTON_NAMES.get(self.config["ring_button"])
         self.ring_intro.set_text(
             f"Press the {name.lower()} once, then click an action in the ring. Choose what each position does below."
-            if name else
-            "Set a button to Show Actions Ring under Button shortcuts below, then press it and click an action.")
-        self.trigger_row.set_subtitle(f"{name} · change it in Button shortcuts" if name
-                                      else "No button · set one in Button shortcuts")
+            if name
+            else "Set a button to Show Actions Ring under Button shortcuts below, then press it and click an action."
+        )
+        self.trigger_row.set_subtitle(
+            f"{name} · change it in Button shortcuts" if name else "No button · set one in Button shortcuts"
+        )
 
     def _build_actions(self):
         page, scroll = _page()
         self.page_boxes.append(page)
-        page.append(_intro("Make a shortcut your own",
-                           "Choose a routine, name it, then add the steps you need. "
-                           "Assign it to a ring position or mouse button in Actions Ring. "
-                           "Editing and saving never run a routine."))
+        page.append(
+            _intro(
+                "Make a shortcut your own",
+                "Choose a routine, name it, then add the steps you need. "
+                "Assign it to a ring position or mouse button in Actions Ring. "
+                "Editing and saving never run a routine.",
+            )
+        )
         chooser = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         chooser_title = _label("Routine")
         chooser_title.add_css_class("heading")
@@ -493,8 +574,9 @@ class DesktopEditor(Adw.Window):
         self.template_choice.set_tooltip_text("Starting point for a new routine")
         self.template_choice.set_hexpand(True)
         add_row.append(self.template_choice)
-        self.add_routine_button = Gtk.Button(label="Create", valign=Gtk.Align.CENTER,
-                                             tooltip_text="Create a routine from this template")
+        self.add_routine_button = Gtk.Button(
+            label="Create", valign=Gtk.Align.CENTER, tooltip_text="Create a routine from this template"
+        )
         self.add_routine_button.update_property([Gtk.AccessibleProperty.LABEL], ["Create routine"])
         self.add_routine_button.connect("clicked", self._add_routine)
         add_row.append(self.add_routine_button)
@@ -504,8 +586,12 @@ class DesktopEditor(Adw.Window):
         chooser.append(self.action_application_box)
         page.append(chooser)
 
-        fields = Adw.PreferencesGroup(title="Routine details", description=(
-            "Leave the application empty to run anywhere. To limit a routine, enter the exact focused Niri app ID."))
+        fields = Adw.PreferencesGroup(
+            title="Routine details",
+            description=(
+                "Leave the application empty to run anywhere. To limit a routine, enter the exact focused Niri app ID."
+            ),
+        )
         self.name_entry = Adw.EntryRow(title="Name")
         _limit_length(self.name_entry, 80)
         self.id_entry = Adw.EntryRow(title="Action ID")
@@ -523,7 +609,9 @@ class DesktopEditor(Adw.Window):
         page.append(self.details_error)
 
         steps_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.steps_group = Adw.PreferencesGroup(title="Steps", description="Run from top to bottom. Expand a step to edit it.")
+        self.steps_group = Adw.PreferencesGroup(
+            title="Steps", description="Run from top to bottom. Expand a step to edit it."
+        )
         steps_section.append(self.steps_group)
         self.step_rows = []
         self.step_error = _label("", alert=True)
@@ -551,9 +639,14 @@ class DesktopEditor(Adw.Window):
         title = _label("Steps (JSON)")
         title.add_css_class("heading")
         steps_box.append(title)
-        self.steps_view = Gtk.TextView(monospace=True, wrap_mode=Gtk.WrapMode.NONE,
-                                       left_margin=12, right_margin=12,
-                                       top_margin=12, bottom_margin=12)
+        self.steps_view = Gtk.TextView(
+            monospace=True,
+            wrap_mode=Gtk.WrapMode.NONE,
+            left_margin=12,
+            right_margin=12,
+            top_margin=12,
+            bottom_margin=12,
+        )
         self.steps_view.set_accepts_tab(False)
         self.steps_view.update_property([Gtk.AccessibleProperty.LABEL], ["Routine steps JSON"])
         self.steps_buffer = self.steps_view.get_buffer()
@@ -577,18 +670,29 @@ class DesktopEditor(Adw.Window):
 
         advanced = Adw.ExpanderRow(title="Advanced routine settings", use_markup=False)
         advanced.add_row(self.id_entry)
-        advanced.add_row(Adw.ActionRow(subtitle="Action IDs use lowercase letters, numbers, hyphens and underscores. "
-                                       "Ring positions and button assignments follow ID changes automatically.",
-                                       subtitle_lines=0, use_markup=False))
+        advanced.add_row(
+            Adw.ActionRow(
+                subtitle="Action IDs use lowercase letters, numbers, hyphens and underscores. "
+                "Ring positions and button assignments follow ID changes automatically.",
+                subtitle_lines=0,
+                use_markup=False,
+            )
+        )
         self.advanced = advanced
         more.add(advanced)
 
         help_expander = Adw.ExpanderRow(title="Step examples and help", use_markup=False)
-        help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                           margin_end=4, margin_top=12, margin_bottom=12)
-        help_box.append(_label("Use a JSON array containing one or more steps. Command arguments are literal strings. "
-                               "Text and in-app shortcuts need wtype; niri commands and application conditions need niri. "
-                               "Saving a routine does not execute it.", dim=True))
+        help_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_end=4, margin_top=12, margin_bottom=12
+        )
+        help_box.append(
+            _label(
+                "Use a JSON array containing one or more steps. Command arguments are literal strings. "
+                "Text and in-app shortcuts need wtype; niri commands and application conditions need niri. "
+                "Saving a routine does not execute it.",
+                dim=True,
+            )
+        )
         examples = [
             {"type": "shortcut", "keys": ["CTRL", "SHIFT", "S"]},
             {"type": "command", "argv": ["kitty"]},
@@ -596,15 +700,29 @@ class DesktopEditor(Adw.Window):
             {"type": "delay", "milliseconds": 500},
             {"type": "niri", "action": "focus-workspace-down", "args": []},
         ]
-        code = Gtk.Label(label=json.dumps(examples, indent=2), xalign=0, selectable=True,
-                         wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=1,
-                         margin_start=12, margin_end=12, margin_top=8, margin_bottom=8)
+        code = Gtk.Label(
+            label=json.dumps(examples, indent=2),
+            xalign=0,
+            selectable=True,
+            wrap=True,
+            wrap_mode=Pango.WrapMode.WORD_CHAR,
+            max_width_chars=1,
+            margin_start=12,
+            margin_end=12,
+            margin_top=8,
+            margin_bottom=8,
+        )
         code.add_css_class("monospace")
         help_box.append(code)
-        help_box.append(_label("Use Linux key names such as CTRL, ALT, SHIFT, SUPER, ENTER and F1. "
-                               "Super, media, volume, brightness and Print keys, and Alt+Tab, Alt+Grave and Alt+F4, need the optional input-access rule. "
-                               "Without it, use a niri or command step. "
-                               "A routine can contain up to 64 steps. Each delay is at most 30 seconds, with 60 seconds total.", dim=True))
+        help_box.append(
+            _label(
+                "Use Linux key names such as CTRL, ALT, SHIFT, SUPER, ENTER and F1. "
+                "Super, media, volume, brightness and Print keys, and Alt+Tab, Alt+Grave and Alt+F4, need the optional input-access rule. "
+                "Without it, use a niri or command step. "
+                "A routine can contain up to 64 steps. Each delay is at most 30 seconds, with 60 seconds total.",
+                dim=True,
+            )
+        )
         # A plain row: static help must not be activatable or add a Tab stop.
         help_expander.add_row(Gtk.ListBoxRow(child=help_box, activatable=False, focusable=False))
         more.add(help_expander)
@@ -619,12 +737,23 @@ class DesktopEditor(Adw.Window):
         active = desktop.integration_active()
         self.integration_toggle.set_label("Disable" if active else "Enable")
         self.integration_toggle.set_sensitive(
-            not desktop.window.demo and not desktop.session.stopping
-            and (active or (not desktop.starting and not desktop.window.busy
-                            and not desktop.window.pending_hardware
-                            and bool(desktop.window.current and desktop.window.current.get("online")))))
-        self.integration_toggle.set_tooltip_text("Use the saved ring and button assignments" if not active
-                                                 else "Restore the mouse's previous button behavior")
+            not desktop.window.demo
+            and not desktop.session.stopping
+            and (
+                active
+                or (
+                    not desktop.starting
+                    and not desktop.window.busy
+                    and not desktop.window.pending_hardware
+                    and bool(desktop.window.current and desktop.window.current.get("online"))
+                )
+            )
+        )
+        self.integration_toggle.set_tooltip_text(
+            "Use the saved ring and button assignments"
+            if not active
+            else "Restore the mouse's previous button behavior"
+        )
 
     def _toggle_integration(self, *_):
         if self.integration.integration_active():
@@ -662,7 +791,8 @@ class DesktopEditor(Adw.Window):
         position.set_selected(self.ring_preview.selected or 0)
         picker = self._show_application_picker(
             self.ring_application_box,
-            lambda application: self._add_application(application, ring_index=position.get_selected()))
+            lambda application: self._add_application(application, ring_index=position.get_selected()),
+        )
         if picker is None:
             return
         target = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -679,8 +809,12 @@ class DesktopEditor(Adw.Window):
         # Shared assignment validators use this working document while the
         # editable draft can still contain incomplete form values.
         self.config["actions"][action_id] = {"label": label[:80], "steps": deepcopy(steps)}
-        self.drafts[action_id] = {"id": action_id, "label": label[:80], "app_id": "",
-                                  "steps_text": json.dumps(steps, indent=2)}
+        self.drafts[action_id] = {
+            "id": action_id,
+            "label": label[:80],
+            "app_id": "",
+            "steps_text": json.dumps(steps, indent=2),
+        }
         self.selected_id = action_id
         self._mark_dirty()
         return action_id
@@ -688,13 +822,16 @@ class DesktopEditor(Adw.Window):
     def _add_application(self, application, *, ring_index=None):
         if len(self.drafts) >= MAX_ACTIONS:
             return
-        action_id = self._new_draft("application", application["name"],
-                                    [{"type": "application", "desktop_id": application["desktop_id"]}])
+        action_id = self._new_draft(
+            "application", application["name"], [{"type": "application", "desktop_id": application["desktop_id"]}]
+        )
         if ring_index is not None:
             self.config["ring"][ring_index] = action_id
             self.config.get("ring_groups", {}).pop(str(ring_index), None)
             self.ring_preview.select(ring_index)
-            self.application_notice.set_text(f"{application['name']} assigned to {SLOT_NAMES[ring_index].lower()}. Save changes to use it.")
+            self.application_notice.set_text(
+                f"{application['name']} assigned to {SLOT_NAMES[ring_index].lower()}. Save changes to use it."
+            )
             self.application_notice.set_visible(True)
         self.ring_application_box.set_visible(False)
         self.action_application_box.set_visible(False)
@@ -713,8 +850,11 @@ class DesktopEditor(Adw.Window):
 
         def chosen(application):
             # A picker must not replace a different draft if a routine changed.
-            if (action_id != self.selected_id or self.drafts[action_id].get("form_values") is not values
-                    or (target is not None and not any(value is target for value in values))):
+            if (
+                action_id != self.selected_id
+                or self.drafts[action_id].get("form_values") is not values
+                or (target is not None and not any(value is target for value in values))
+            ):
                 box.set_visible(False)
                 return
             value = _step_values({"type": "application", "desktop_id": application["desktop_id"]})
@@ -776,9 +916,16 @@ class DesktopEditor(Adw.Window):
             self._show_step_error()
             return False
         try:
-            steps = (self._form_steps(draft["form_values"]) if draft.get("form_values") is not None
-                     else json.loads(draft["steps_text"]))
-            action = {**deepcopy(self.config["actions"].get(self.selected_id, {})), "label": draft["label"], "steps": steps}
+            steps = (
+                self._form_steps(draft["form_values"])
+                if draft.get("form_values") is not None
+                else json.loads(draft["steps_text"])
+            )
+            action = {
+                **deepcopy(self.config["actions"].get(self.selected_id, {})),
+                "label": draft["label"],
+                "steps": steps,
+            }
             action.pop("app_id", None)
             if draft["app_id"]:
                 action["app_id"] = draft["app_id"]
@@ -796,17 +943,21 @@ class DesktopEditor(Adw.Window):
             self.steps_group.remove(row)
         self.step_rows.clear()
         values = self.drafts[self.selected_id].get("form_values") or []
-        self.steps_group.set_description("Run from top to bottom. Expand a step to edit it." if values
-                                         else "Add your first step below.")
+        self.steps_group.set_description(
+            "Run from top to bottom. Expand a step to edit it." if values else "Add your first step below."
+        )
         self.add_step_button.set_sensitive(len(values) < MAX_STEPS)
         for index, value in enumerate(values):
-            row = Adw.ExpanderRow(title=f"{index + 1}. {STEP_NAMES[value['type']]}",
-                                  subtitle=self._step_summary(value), use_markup=False)
+            row = Adw.ExpanderRow(
+                title=f"{index + 1}. {STEP_NAMES[value['type']]}", subtitle=self._step_summary(value), use_markup=False
+            )
             row.set_title_lines(2)
             row.set_subtitle_lines(1)
-            for icon, label, offset in (("user-trash-symbolic", "Remove step", 0),
-                                        ("go-down-symbolic", "Move step down", 1),
-                                        ("go-up-symbolic", "Move step up", -1)):
+            for icon, label, offset in (
+                ("user-trash-symbolic", "Remove step", 0),
+                ("go-down-symbolic", "Move step down", 1),
+                ("go-up-symbolic", "Move step up", -1),
+            ):
                 button = Gtk.Button(icon_name=icon, tooltip_text=f"{label}: step {index + 1}", valign=Gtk.Align.CENTER)
                 button.update_property([Gtk.AccessibleProperty.LABEL], [f"{label}: step {index + 1}"])
                 button.add_css_class("flat")
@@ -815,8 +966,14 @@ class DesktopEditor(Adw.Window):
                 row.add_suffix(button)
             kind = value["type"]
             if kind == "text":
-                text = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False,
-                                    top_margin=10, bottom_margin=10, left_margin=12, right_margin=12)
+                text = Gtk.TextView(
+                    wrap_mode=Gtk.WrapMode.WORD_CHAR,
+                    accepts_tab=False,
+                    top_margin=10,
+                    bottom_margin=10,
+                    left_margin=12,
+                    right_margin=12,
+                )
                 text.set_tooltip_text("Text to insert, including line breaks")
                 text.update_property([Gtk.AccessibleProperty.LABEL], [f"Text to insert in step {index + 1}"])
                 text.get_buffer().set_text(value["value"])
@@ -825,12 +982,17 @@ class DesktopEditor(Adw.Window):
                 scroll.set_child(text)
                 row.add_row(scroll)
             elif kind == "application":
-                application_row = Adw.ActionRow(title="Installed application", subtitle=value["value"],
-                                                use_markup=False, subtitle_lines=0)
+                application_row = Adw.ActionRow(
+                    title="Installed application", subtitle=value["value"], use_markup=False, subtitle_lines=0
+                )
                 row.add_row(application_row)
             else:
-                title = {"shortcut": "Keys, separated by +", "command": "Application and arguments",
-                         "delay": "Wait in milliseconds (0–30000)", "niri": "Niri action"}[kind]
+                title = {
+                    "shortcut": "Keys, separated by +",
+                    "command": "Application and arguments",
+                    "delay": "Wait in milliseconds (0–30000)",
+                    "niri": "Niri action",
+                }[kind]
                 entry = Adw.EntryRow(title=title, text=value["value"])
                 entry.connect("changed", self._step_changed, index, "value", row)
                 row.add_row(entry)
@@ -839,21 +1001,31 @@ class DesktopEditor(Adw.Window):
                     arguments.connect("changed", self._step_changed, index, "extra", row)
                     row.add_row(arguments)
             if kind in ("application", "command"):
-                application_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                                          margin_start=12, margin_end=12, margin_top=12, margin_bottom=12)
+                application_box = Gtk.Box(
+                    orientation=Gtk.Orientation.VERTICAL,
+                    spacing=12,
+                    margin_start=12,
+                    margin_end=12,
+                    margin_top=12,
+                    margin_bottom=12,
+                )
                 choose = Gtk.Button(label="Choose application", halign=Gtk.Align.START, valign=Gtk.Align.CENTER)
                 picker_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, visible=False)
-                choose.connect("clicked", lambda _button, step=index, container=picker_box:
-                               self._choose_step_application(step, container))
+                choose.connect(
+                    "clicked",
+                    lambda _button, step=index, container=picker_box: self._choose_step_application(step, container),
+                )
                 application_box.append(choose)
                 application_box.append(picker_box)
                 row.add_row(application_box)
-            hint = {"shortcut": "For example: CTRL + SHIFT + S. Use Linux key names such as ENTER, F1 and SPACE.",
-                    "command": 'For example: kitty --title "My terminal". Quote arguments with spaces; commands run directly.',
-                    "application": "Opens the installed application's desktop launcher when this routine runs.",
-                    "text": "Insert this text into the focused application. Line breaks are preserved.",
-                    "delay": "1000 milliseconds = 1 second. Keep waits short for responsive routines.",
-                    "niri": "For example: toggle-overview or focus-workspace-down. Requires Niri."}[kind]
+            hint = {
+                "shortcut": "For example: CTRL + SHIFT + S. Use Linux key names such as ENTER, F1 and SPACE.",
+                "command": 'For example: kitty --title "My terminal". Quote arguments with spaces; commands run directly.',
+                "application": "Opens the installed application's desktop launcher when this routine runs.",
+                "text": "Insert this text into the focused application. Line breaks are preserved.",
+                "delay": "1000 milliseconds = 1 second. Keep waits short for responsive routines.",
+                "niri": "For example: toggle-overview or focus-workspace-down. Requires Niri.",
+            }[kind]
             row.add_row(Adw.ActionRow(subtitle=hint, subtitle_lines=0, use_markup=False))
             self.steps_group.add(row)
             self.step_rows.append(row)
@@ -929,8 +1101,12 @@ class DesktopEditor(Adw.Window):
             self.json_toggle.set_active(not use_json)
             self.loading = False
             # Only date, clipboard, pointer and local steps lack the fields the builder reads.
-            self._show_step_error("This routine uses steps the builder can't edit (date, clipboard, pointer or local). "
-                                  "Keep editing it as JSON." if isinstance(exc, KeyError) else str(exc))
+            self._show_step_error(
+                "This routine uses steps the builder can't edit (date, clipboard, pointer or local). "
+                "Keep editing it as JSON."
+                if isinstance(exc, KeyError)
+                else str(exc)
+            )
             return
         draft["json_mode"] = use_json
         self.steps_group.set_visible(not use_json)
@@ -948,7 +1124,9 @@ class DesktopEditor(Adw.Window):
             choice.set_selected(self.choice_ids.index(self.config["ring"][index]))
         for index, (row, choices) in enumerate(self.group_choices):
             children = self.config.get("ring_groups", {}).get(str(index), [])
-            row.set_subtitle(f"{len(children)} actions · opens a submenu" if children else "No group · runs the assigned action")
+            row.set_subtitle(
+                f"{len(children)} actions · opens a submenu" if children else "No group · runs the assigned action"
+            )
             for child, choice in enumerate(choices):
                 choice.set_model(Gtk.StringList.new(["No action"] + labels))
                 choice.set_selected(self.choice_ids.index(children[child]) + 1 if child < len(children) else 0)
@@ -958,7 +1136,9 @@ class DesktopEditor(Adw.Window):
             if model is None or values != [model.get_string(i) for i in range(model.get_n_items())]:
                 choice.set_model(Gtk.StringList.new(values))
             binding = self.config["button_bindings"].get(str(cid))
-            choice.set_selected(1 if cid == self.config["ring_button"] else self.choice_ids.index(binding) + 2 if binding else 0)
+            choice.set_selected(
+                1 if cid == self.config["ring_button"] else self.choice_ids.index(binding) + 2 if binding else 0
+            )
         self.action_choice.set_model(Gtk.StringList.new(labels))
         self.action_choice.set_selected(self.choice_ids.index(self.selected_id))
         self.delete.set_sensitive(len(self.drafts) > 1)
@@ -984,8 +1164,9 @@ class DesktopEditor(Adw.Window):
 
     def _refresh_ring_preview(self):
         config = deepcopy(self.config)
-        config["actions"] = {key: {**self.config["actions"].get(key, {}), "label": draft["label"]}
-                             for key, draft in self.drafts.items()}
+        config["actions"] = {
+            key: {**self.config["actions"].get(key, {}), "label": draft["label"]} for key, draft in self.drafts.items()
+        }
         self.ring_preview.update_config(config)
 
     def _preview_selected(self, index):
@@ -1047,7 +1228,9 @@ class DesktopEditor(Adw.Window):
         for child, choice in enumerate(choices):
             choice.set_selected(self.choice_ids.index(children[child]) + 1 if child < len(children) else 0)
         self.loading = False
-        row.set_subtitle(f"{len(children)} actions · opens a submenu" if children else "No group · runs the assigned action")
+        row.set_subtitle(
+            f"{len(children)} actions · opens a submenu" if children else "No group · runs the assigned action"
+        )
         self._mark_dirty()
         self._refresh_ring_preview()
 
@@ -1060,11 +1243,14 @@ class DesktopEditor(Adw.Window):
         if self.loading or self.syncing_steps:
             return
         start, end = self.steps_buffer.get_bounds()
-        self.drafts[self.selected_id].update({
-            "id": self.id_entry.get_text(), "label": self.name_entry.get_text(),
-            "app_id": self.app_entry.get_text(),
-            "steps_text": self.steps_buffer.get_text(start, end, True),
-        })
+        self.drafts[self.selected_id].update(
+            {
+                "id": self.id_entry.get_text(),
+                "label": self.name_entry.get_text(),
+                "app_id": self.app_entry.get_text(),
+                "steps_text": self.steps_buffer.get_text(start, end, True),
+            }
+        )
         self._mark_dirty()
         if source == self.name_entry:
             self._refresh_labels()
@@ -1121,6 +1307,7 @@ class DesktopEditor(Adw.Window):
         fallback = next(key for key in self.drafts if key != action_id)
         label = self.drafts[action_id]["label"] or action_id
         replacement = self.drafts[fallback]["label"] or fallback
+
         def answered(_dialog, response):
             if response != "delete":
                 return
@@ -1128,11 +1315,13 @@ class DesktopEditor(Adw.Window):
             self.config["actions"].pop(action_id, None)
             for assignments in (self.config, *self.config.get("assignment_profiles", {}).values()):
                 assignments["ring"] = [fallback if item == action_id else item for item in assignments["ring"]]
-                assignments["button_bindings"] = {cid: item for cid, item in assignments["button_bindings"].items()
-                                                  if item != action_id}
+                assignments["button_bindings"] = {
+                    cid: item for cid, item in assignments["button_bindings"].items() if item != action_id
+                }
                 if "ring_groups" in assignments:
                     assignments["ring_groups"] = {
-                        position: remaining for position, children in assignments["ring_groups"].items()
+                        position: remaining
+                        for position, children in assignments["ring_groups"].items()
                         if (remaining := [item for item in children if item != action_id])
                     }
             self.selected_id = fallback
@@ -1141,9 +1330,14 @@ class DesktopEditor(Adw.Window):
             self._load_selected()
 
         self.delete_dialog = confirm_dialog(
-            self, f"Delete {label}?",
+            self,
+            f"Delete {label}?",
             f"Its ring positions will use {replacement}. Its button shortcuts and group entries will be removed. Changes apply when you save.",
-            "Cancel", "delete", "Delete routine", answered)
+            "Cancel",
+            "delete",
+            "Delete routine",
+            answered,
+        )
 
     def _candidate(self):
         candidate = deepcopy(self.config)
@@ -1154,8 +1348,11 @@ class DesktopEditor(Adw.Window):
             if action_id in actions:
                 raise _DraftError(original_id, f"Action ID {action_id!r} is used by more than one routine.")
             try:
-                steps = (self._form_steps(draft["form_values"]) if draft.get("form_values") is not None
-                         else json.loads(draft["steps_text"]))
+                steps = (
+                    self._form_steps(draft["form_values"])
+                    if draft.get("form_values") is not None
+                    else json.loads(draft["steps_text"])
+                )
             except (ValueError, RecursionError) as exc:
                 raise _DraftError(original_id, f"Cannot read steps for {draft['label'] or original_id}: {exc}") from exc
             action = {**deepcopy(self.config["actions"].get(original_id, {})), "label": draft["label"], "steps": steps}
@@ -1173,10 +1370,14 @@ class DesktopEditor(Adw.Window):
         candidate["actions"] = actions
         for assignments in (candidate, *candidate.get("assignment_profiles", {}).values()):
             assignments["ring"] = [renames[item] for item in assignments["ring"]]
-            assignments["button_bindings"] = {cid: renames[item] for cid, item in assignments["button_bindings"].items()}
+            assignments["button_bindings"] = {
+                cid: renames[item] for cid, item in assignments["button_bindings"].items()
+            }
             if "ring_groups" in assignments:
-                assignments["ring_groups"] = {position: [renames[item] for item in children]
-                                              for position, children in assignments["ring_groups"].items()}
+                assignments["ring_groups"] = {
+                    position: [renames[item] for item in children]
+                    for position, children in assignments["ring_groups"].items()
+                }
         return candidate
 
     def _save(self, *_):
@@ -1190,8 +1391,11 @@ class DesktopEditor(Adw.Window):
                 self._refresh_choices()
                 self._load_selected()
                 self.stack.set_visible_child_name("actions")
-            self.error.set_text(self.details_error.get_text() if isinstance(exc, _DraftError) and self.details_error.get_visible()
-                                else str(exc).removeprefix("Invalid desktop configuration: "))
+            self.error.set_text(
+                self.details_error.get_text()
+                if isinstance(exc, _DraftError) and self.details_error.get_visible()
+                else str(exc).removeprefix("Invalid desktop configuration: ")
+            )
             self.error.set_visible(True)
             self.error.grab_focus()
             return
@@ -1203,6 +1407,7 @@ class DesktopEditor(Adw.Window):
         self.error.set_visible(False)
 
         opened = self.opened_config
+
         def merge(document):
             # Apply only fields edited here onto the latest file: bound routines
             # and the CLI may have changed other fields since the editor opened.
@@ -1268,17 +1473,26 @@ class DesktopEditor(Adw.Window):
                 self.allow_close = True
                 self.close()
 
-        self.close_dialog = confirm_dialog(self, "Discard unsaved changes?",
-                                           "Your ring assignments and routines have not been saved.",
-                                           "Keep editing", "discard", "Discard changes", answered)
+        self.close_dialog = confirm_dialog(
+            self,
+            "Discard unsaved changes?",
+            "Your ring assignments and routines have not been saved.",
+            "Keep editing",
+            "discard",
+            "Discard changes",
+            answered,
+        )
         return True
 
 
 def confirm_dialog(parent, heading, body, cancel_label, response, response_label, answered):
     """Ask before a destructive step; Adw.AlertDialog needs libadwaita 1.5, so 1.4 keeps MessageDialog."""
     alert = hasattr(Adw, "AlertDialog")
-    dialog = (Adw.AlertDialog(heading=heading, body=body) if alert
-              else Adw.MessageDialog(transient_for=parent, modal=True, heading=heading, body=body))
+    dialog = (
+        Adw.AlertDialog(heading=heading, body=body)
+        if alert
+        else Adw.MessageDialog(transient_for=parent, modal=True, heading=heading, body=body)
+    )
     dialog.add_response("cancel", cancel_label)
     dialog.add_response(response, response_label)
     dialog.set_response_appearance(response, Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1300,8 +1514,9 @@ def present_desktop_editor(parent, store, on_saved, cid=None, page="ring"):
         target = next((choice for key, choice in window.binding_choices if key == cid), window.ring_preview)
         if page == "ring":
             window.connect("map", lambda *_: target.grab_focus())
-        elif bound := resolve_config(window.config, parent.shell.context_app,
-                                     for_editing=True)["button_bindings"].get(str(cid)):
+        elif bound := resolve_config(window.config, parent.shell.context_app, for_editing=True)["button_bindings"].get(
+            str(cid)
+        ):
             window.action_choice.set_selected(window.choice_ids.index(bound))
         window.window_title.set_subtitle(f"General · {BUTTON_NAMES.get(cid, f'button {cid}')}")
     window.present()

@@ -51,34 +51,52 @@ def test_native_chord_uses_literal_keys_and_releases_in_reverse(monkeypatch):
     monkeypatch.setattr(actions.subprocess, "run", lambda argv, **kwargs: calls.append((argv, kwargs)))
     executor = DesktopActions(routine([{"type": "shortcut", "keys": ["CTRL", "SHIFT", "C"]}]))
     assert executor.execute("test")["completed"] == 1
-    assert calls[0][0] == ["/helper/wtype", "-M", "ctrl", "-M", "shift", "-P", "c", "-s", "25",
-                           "-p", "c", "-m", "shift", "-m", "ctrl"]
+    assert calls[0][0] == [
+        "/helper/wtype",
+        "-M",
+        "ctrl",
+        "-M",
+        "shift",
+        "-P",
+        "c",
+        "-s",
+        "25",
+        "-p",
+        "c",
+        "-m",
+        "shift",
+        "-m",
+        "ctrl",
+    ]
     assert calls[0][1]["shell"] is False
     assert 0 < calls[0][1]["timeout"] <= 5
     assert executor._keyboard is None
 
 
-@pytest.mark.parametrize("linux_keys,symbols", [
-    (["ALT", "LEFT"], ["alt", "Left"]),
-    (["CTRL", "ENTER"], ["ctrl", "Return"]),
-    (["KEY_RIGHTALT", "1"], ["altgr", "1"]),
-    (["F12"], ["F12"]),
-    (["PGDN"], ["Next"]),
-    (["KEY_KPENTER"], ["KP_Enter"]),
-    (["ESC"], ["Escape"]),
-    # wtype's one-level keymap needs the shifted symbol; U0047 because it ignores the case of "G".
-    (["SHIFT", "G"], ["shift", "U0047"]),
-    (["SHIFT", "1"], ["shift", "exclam"]),
-    (["SHIFT", "SLASH"], ["shift", "question"]),
-    (["SHIFT", "TAB"], ["shift", "Tab"]),
-    (["CTRL", "SHIFT", "EQUAL"], ["ctrl", "shift", "equal"]),
-])
+@pytest.mark.parametrize(
+    "linux_keys,symbols",
+    [
+        (["ALT", "LEFT"], ["alt", "Left"]),
+        (["CTRL", "ENTER"], ["ctrl", "Return"]),
+        (["KEY_RIGHTALT", "1"], ["altgr", "1"]),
+        (["F12"], ["F12"]),
+        (["PGDN"], ["Next"]),
+        (["KEY_KPENTER"], ["KP_Enter"]),
+        (["ESC"], ["Escape"]),
+        # wtype's one-level keymap needs the shifted symbol; U0047 because it ignores the case of "G".
+        (["SHIFT", "G"], ["shift", "U0047"]),
+        (["SHIFT", "1"], ["shift", "exclam"]),
+        (["SHIFT", "SLASH"], ["shift", "question"]),
+        (["SHIFT", "TAB"], ["shift", "Tab"]),
+        (["CTRL", "SHIFT", "EQUAL"], ["ctrl", "shift", "equal"]),
+    ],
+)
 def test_common_linux_keys_map_to_xkb_symbols(monkeypatch, linux_keys, symbols):
     native_only(monkeypatch)
     calls = []
     monkeypatch.setattr(actions, "_run", lambda argv, **kwargs: calls.append(argv))
     DesktopActions(routine([{"type": "shortcut", "keys": linux_keys}])).execute("test")
-    assert calls[0][2:2 + len(symbols) * 2:2] == symbols
+    assert calls[0][2 : 2 + len(symbols) * 2 : 2] == symbols
 
 
 def test_unmapped_valid_linux_key_uses_uinput_without_partial_native_input(monkeypatch):
@@ -91,19 +109,34 @@ def test_unmapped_valid_linux_key_uses_uinput_without_partial_native_input(monke
     monkeypatch.setattr(executor, "_delay", lambda *_a: None)
     assert executor.execute("test")["ok"]
     assert [(code, value) for _kind, code, value in events] == [
-        (evdev.ecodes.KEY_LEFTCTRL, 1), (evdev.ecodes.KEY_PROG1, 1),
-        (evdev.ecodes.KEY_PROG1, 0), (evdev.ecodes.KEY_LEFTCTRL, 0),
+        (evdev.ecodes.KEY_LEFTCTRL, 1),
+        (evdev.ecodes.KEY_PROG1, 1),
+        (evdev.ecodes.KEY_PROG1, 0),
+        (evdev.ecodes.KEY_LEFTCTRL, 0),
     ]
 
 
-@pytest.mark.parametrize("keys", [["SUPER", "T"], ["VOLUMEUP"], ["PLAYPAUSE"], ["BRIGHTNESSUP"], ["SYSRQ"],
-                                  ["ALT", "TAB"], ["ALT", "SHIFT", "TAB"], ["ALT", "F4"]])
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ["SUPER", "T"],
+        ["VOLUMEUP"],
+        ["PLAYPAUSE"],
+        ["BRIGHTNESSUP"],
+        ["SYSRQ"],
+        ["ALT", "TAB"],
+        ["ALT", "SHIFT", "TAB"],
+        ["ALT", "F4"],
+    ],
+)
 def test_desktop_level_shortcut_without_uinput_fails_instead_of_completing(monkeypatch, keys):
     # Niri key bindings never see wtype input, although wtype itself exits successfully.
     monkeypatch.setattr(actions, "_native_wtype", lambda: "/helper/wtype")
     monkeypatch.setattr(actions, "_run", lambda *_a, **_k: pytest.fail("wtype cannot reach desktop bindings"))
+
     def denied(*_a, **_k):
         raise evdev.UInputError('"/dev/uinput" cannot be opened for writing')
+
     monkeypatch.setattr(evdev, "UInput", denied)
     with pytest.raises(RuntimeError, match="/dev/uinput.*install-input-access.sh"):
         DesktopActions(routine([{"type": "shortcut", "keys": keys}])).execute("test")
@@ -125,8 +158,12 @@ def test_default_actions_and_presets_need_no_uinput(monkeypatch):
 
 def test_native_failure_does_not_retry_shortcut_via_another_backend(monkeypatch):
     native_only(monkeypatch)
+
     def disconnected(*_a, **_k):
-        raise actions.subprocess.CalledProcessError(1, "wtype", stderr="Compositor does not support the virtual keyboard protocol")
+        raise actions.subprocess.CalledProcessError(
+            1, "wtype", stderr="Compositor does not support the virtual keyboard protocol"
+        )
+
     monkeypatch.setattr(actions.subprocess, "run", disconnected)
     with pytest.raises(RuntimeError, match="virtual keyboard protocol"):
         DesktopActions().execute("copy")
@@ -134,8 +171,10 @@ def test_native_failure_does_not_retry_shortcut_via_another_backend(monkeypatch)
 
 def test_native_timeout_reports_error_and_never_retries(monkeypatch):
     native_only(monkeypatch)
+
     def timeout(*_a, **_k):
         raise actions.subprocess.TimeoutExpired("wtype", 5)
+
     monkeypatch.setattr(actions.subprocess, "run", timeout)
     with pytest.raises(RuntimeError, match="did not respond"):
         DesktopActions().execute("copy")

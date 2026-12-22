@@ -11,19 +11,23 @@ from mx4_linux.cli import main, select_device
 def test_worker_timeout_becomes_actionable_error(monkeypatch):
     def timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(args[0], 90)
+
     monkeypatch.setattr(subprocess, "run", timeout)
     with pytest.raises(BackendError, match="Wake it"):
         Backend().scan()
 
 
 def test_worker_malformed_response_surfaces_stderr(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr="missing Solaar"))
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1, stdout="", stderr="missing Solaar")
+    )
     with pytest.raises(BackendError, match="missing Solaar"):
         Backend().scan()
 
 
 def test_confirmed_write_is_remembered_even_when_a_related_read_failed(monkeypatch, tmp_path):
     from mx4_linux.profiles import RememberedSettingsStore
+
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setattr(Backend, "request", lambda _self, _payload: {"ok": True, "value": 25, "refresh_required": True})
     seen = []
@@ -35,6 +39,7 @@ def test_confirmed_write_is_remembered_even_when_a_related_read_failed(monkeypat
 @pytest.mark.parametrize("broken", ["content", "directory"])
 def test_unwritable_remembered_settings_do_not_fail_confirmed_writes(monkeypatch, tmp_path, broken):
     from mx4_linux.profiles import RememberedSettingsStore, apply_profile
+
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     path = RememberedSettingsStore().path
     if broken == "content":
@@ -46,11 +51,13 @@ def test_unwritable_remembered_settings_do_not_fail_confirmed_writes(monkeypatch
     path.write_text('{"version": 2, "units": {}}')
     device = {**DemoBackend().device, "stable_id": "unit:a1b2c3d4"}
     sent = []
+
     def request(_self, payload):
         if payload["op"] == "scan":
             return {"ok": True, "devices": [device]}
         sent.append((payload["setting"], payload["value"]))
         return {"ok": True, "value": payload["value"]}
+
     monkeypatch.setattr(Backend, "request", request)
     response = Backend().write("demo", "dpi", 1600, expected_stable_id="unit:a1b2c3d4")
     assert response["value"] == 1600 and str(path) in response["remember_error"]
@@ -78,7 +85,9 @@ def test_cli_rejects_unparsed_values_before_worker(monkeypatch, capsys):
 
 def test_cli_forwards_numeric_key_and_boolean(monkeypatch, capsys):
     seen = []
-    monkeypatch.setattr(Backend, "scan", lambda _self: {"devices": [{"id": "id", "online": True, "stable_id": "unit:a1b2c3d4"}]})
+    monkeypatch.setattr(
+        Backend, "scan", lambda _self: {"devices": [{"id": "id", "online": True, "stable_id": "unit:a1b2c3d4"}]}
+    )
     monkeypatch.setattr(Backend, "write", lambda *args, **kw: seen.append(args) or {"ok": True})
     assert main(["set", "id", "reprogrammable-keys", "86", "--key", "83"]) == 0
     assert seen[0][1:] == ("id", "reprogrammable-keys", 86, 83)
@@ -87,6 +96,7 @@ def test_cli_forwards_numeric_key_and_boolean(monkeypatch, capsys):
 def test_cli_profile_saves_and_applies_by_name(monkeypatch, tmp_path, capsys):
     from mx4_linux import cli
     from mx4_linux.profiles import ProfileStore
+
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     backend = DemoBackend()
     monkeypatch.setattr(cli, "Backend", lambda: backend)
@@ -111,6 +121,7 @@ def test_actions_cli_dry_run_never_runs_a_desktop_command(monkeypatch, tmp_path,
 
 def test_actions_cli_rejects_bad_import_without_overwriting_config(monkeypatch, tmp_path, capsys):
     from mx4_linux.actions import DesktopConfigStore, default_config
+
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     store = DesktopConfigStore()
     store.save(default_config())
@@ -132,8 +143,12 @@ def test_gui_background_flag_reaches_application(monkeypatch):
 
 def test_doctor_reports_missing_persistent_rule_and_running_solaar(monkeypatch, tmp_path, capsys):
     from mx4_linux import cli
+
     proc = tmp_path / "proc"
-    for pid, cmdline in [("10", b"python3\0-m\0mx4_linux.event_worker\0"), ("11", b"python3\0/usr/bin/solaar\0--window=hide\0")]:
+    for pid, cmdline in [
+        ("10", b"python3\0-m\0mx4_linux.event_worker\0"),
+        ("11", b"python3\0/usr/bin/solaar\0--window=hide\0"),
+    ]:
         (proc / pid).mkdir(parents=True)
         (proc / pid / "cmdline").write_bytes(cmdline)
     assert cli.solaar_running(proc)
@@ -151,6 +166,7 @@ def test_doctor_reports_missing_persistent_rule_and_running_solaar(monkeypatch, 
 
 def test_doctor_reports_installed_rule_and_docs_fallback(monkeypatch, tmp_path, capsys):
     from mx4_linux import cli
+
     rule = tmp_path / "70-mx4-linux.rules"
     rule.write_text("")
     monkeypatch.setattr(cli, "UDEV_RULES", (tmp_path / "absent.rules", rule))

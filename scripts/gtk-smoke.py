@@ -109,8 +109,7 @@ def main():
             ring.show_ring(config, preview=True)
             ring.pointer_motion(None, CENTER_X + dx, CENTER_Y + dy)
             assert ring.tick_id == 0 and ring.group_slot == 2
-            assert not any(transition.active() for transition in
-                           (ring.reveal, ring.group_reveal, ring.label_reveal))
+            assert not any(transition.active() for transition in (ring.reveal, ring.group_reveal, ring.label_reveal))
             ring.dismiss()
             window.wheel.spin(1)
             assert window.wheel.tick_id == 0
@@ -119,12 +118,16 @@ def main():
             window.wheel.spin(1)
             window.wheel.set_visible(False)
             wait_until(lambda: window.wheel.tick_id == 0)
-            editor = present_desktop_editor(window, DesktopConfigStore(Path(directory) / "desktop.json"), lambda: None, cid=83)
+            editor = present_desktop_editor(
+                window, DesktopConfigStore(Path(directory) / "desktop.json"), lambda: None, cid=83
+            )
             wait_until(editor.get_mapped)
             assert len(editor.ring_choices) == 8
             assert not editor.dirty
             assert editor.shortcuts_expander.get_expanded()
-            print("GTK smoke passed: stylesheet, light/dark, demo settings, wheel, ring groups, reduced motion, editor, cleanup.")
+            print(
+                "GTK smoke passed: stylesheet, light/dark, demo settings, wheel, ring groups, reduced motion, editor, cleanup."
+            )
         finally:
             settings.set_property("gtk-enable-animations", animations)
             if editor is not None:

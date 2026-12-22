@@ -11,8 +11,11 @@ from . import __version__
 SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 DOCS_URL = "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access"
 # Solaar's distro package ships the second rule; either grants hidraw access at every boot.
-UDEV_RULES = tuple(Path(directory, name) for directory in ("/etc/udev/rules.d", "/usr/lib/udev/rules.d")
-                   for name in ("70-mx4-linux.rules", "42-logitech-unify-permissions.rules"))
+UDEV_RULES = tuple(
+    Path(directory, name)
+    for directory in ("/etc/udev/rules.d", "/usr/lib/udev/rules.d")
+    for name in ("70-mx4-linux.rules", "42-logitech-unify-permissions.rules")
+)
 
 
 def install_script(name):
@@ -36,19 +39,23 @@ def doctor():
     nodes = []
     for path in sorted(Path("/sys/class/hidraw").glob("hidraw*")):
         try:
-            fields = dict(line.split("=", 1) for line in (path / "device/uevent").read_text().splitlines() if "=" in line)
+            fields = dict(
+                line.split("=", 1) for line in (path / "device/uevent").read_text().splitlines() if "=" in line
+            )
         except OSError:
             continue
         if ":0000046D:" not in fields.get("HID_ID", ""):
             continue
         node = str(Path("/dev") / path.name)
-        nodes.append({"path": node, "name": fields.get("HID_NAME"),
-                      "accessible": os.access(node, os.R_OK | os.W_OK)})
-    return {"session": os.environ.get("XDG_SESSION_TYPE", "unknown"),
-            "desktop": os.environ.get("XDG_CURRENT_DESKTOP", "unknown"), "logitech_nodes": nodes,
-            "udev_rule": next((str(rule) for rule in UDEV_RULES if rule.exists()), None),
-            "solaar_running": solaar_running(),
-            "permission_help": f"Run {install_script('install-udev-rule.sh')}, then refresh the app."}
+        nodes.append({"path": node, "name": fields.get("HID_NAME"), "accessible": os.access(node, os.R_OK | os.W_OK)})
+    return {
+        "session": os.environ.get("XDG_SESSION_TYPE", "unknown"),
+        "desktop": os.environ.get("XDG_CURRENT_DESKTOP", "unknown"),
+        "logitech_nodes": nodes,
+        "udev_rule": next((str(rule) for rule in UDEV_RULES if rule.exists()), None),
+        "solaar_running": solaar_running(),
+        "permission_help": f"Run {install_script('install-udev-rule.sh')}, then refresh the app.",
+    }
 
 
 def select_device(scan, device_id=None):
@@ -66,9 +73,14 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command")
     gui = commands.add_parser("gui", help="Open the native GTK 4 control panel (default)")
     gui.add_argument("--demo", action="store_true", help="Preview without accessing hardware")
-    gui.add_argument("--background", action="store_true",
-                     help="Start hidden and resume integration saved by Enable (for login autostart)")
-    ring = commands.add_parser("ring", help="Open Actions Ring for the focused application (also usable in a desktop key binding)")
+    gui.add_argument(
+        "--background",
+        action="store_true",
+        help="Start hidden and resume integration saved by Enable (for login autostart)",
+    )
+    ring = commands.add_parser(
+        "ring", help="Open Actions Ring for the focused application (also usable in a desktop key binding)"
+    )
     ring.add_argument("--preview", action="store_true", help="Select actions without executing them")
     actions = commands.add_parser("actions", help="Configure, inspect and run Smart Actions")
     action_commands = actions.add_subparsers(dest="action_command", required=True)
@@ -81,7 +93,10 @@ def main(argv=None):
     for name in ("import", "validate"):
         action_command = action_commands.add_parser(name, help=f"{name.capitalize()} a desktop configuration JSON file")
         action_command.add_argument("path")
-    for name, help_text in [("devices", "Read MX Master 4 devices and supported settings"), ("doctor", "Check Logitech device access")]:
+    for name, help_text in [
+        ("devices", "Read MX Master 4 devices and supported settings"),
+        ("doctor", "Check Logitech device access"),
+    ]:
         cmd = commands.add_parser(name, help=help_text)
         cmd.add_argument("--json", action="store_true", help="Machine-readable output")
     write = commands.add_parser("set", help="Apply one setting to a selected mouse")
@@ -97,8 +112,13 @@ def main(argv=None):
     try:
         if args.command in (None, "gui", "ring"):
             from .gui import run
-            return run(demo=getattr(args, "demo", False), show_ring=args.command == "ring",
-                       preview_ring=getattr(args, "preview", False), background=getattr(args, "background", False))
+
+            return run(
+                demo=getattr(args, "demo", False),
+                show_ring=args.command == "ring",
+                preview_ring=getattr(args, "preview", False),
+                background=getattr(args, "background", False),
+            )
         if args.command == "doctor":
             result = doctor()
         elif args.command == "devices":
@@ -110,10 +130,12 @@ def main(argv=None):
                 raise BackendError("Use an integer choice ID or a JSON boolean (true/false).") from exc
             backend = Backend()
             device = select_device(backend.scan(), args.device)
-            result = backend.write(device["id"], args.setting, value, args.key,
-                                   expected_stable_id=device.get("stable_id"))
+            result = backend.write(
+                device["id"], args.setting, value, args.key, expected_stable_id=device.get("stable_id")
+            )
         elif args.command == "actions":
             from .actions import DesktopActions, DesktopConfigStore, validate_config, MAX_CONFIG_BYTES
+
             store = DesktopConfigStore()
             if args.action_command in ("import", "validate"):
                 path = Path(args.path)
@@ -126,7 +148,10 @@ def main(argv=None):
             else:
                 data = store.read()
                 if args.action_command == "list":
-                    result = {key: {"label": value["label"], "steps": len(value["steps"])} for key, value in data["actions"].items()}
+                    result = {
+                        key: {"label": value["label"], "steps": len(value["steps"])}
+                        for key, value in data["actions"].items()
+                    }
                 elif args.action_command == "show":
                     if args.id and args.id not in data["actions"]:
                         raise RuntimeError(f"Unknown action: {args.id}")
@@ -160,15 +185,21 @@ def main(argv=None):
         elif args.command == "doctor":
             print(f"Desktop: {result['desktop']} ({result['session']})")
             for node in result["logitech_nodes"]:
-                print(f"{node['path']} · {node['name']} · {'accessible' if node['accessible'] else 'permission denied'}")
+                print(
+                    f"{node['path']} · {node['name']} · {'accessible' if node['accessible'] else 'permission denied'}"
+                )
             if not result["logitech_nodes"]:
                 print("No Logitech hidraw devices found.")
-            print(f"Persistent access rule: {result['udev_rule'] or 'not installed; manual access is lost after reboot or replug'}")
+            print(
+                f"Persistent access rule: {result['udev_rule'] or 'not installed; manual access is lost after reboot or replug'}"
+            )
             if not result["udev_rule"] or any(not n["accessible"] for n in result["logitech_nodes"]):
                 print(result["permission_help"])
             if result["solaar_running"]:
-                print("Warning: Solaar is running and may change button reporting. Quit it fully, "
-                      "including its tray icon, and disable its login autostart.")
+                print(
+                    "Warning: Solaar is running and may change button reporting. Quit it fully, "
+                    "including its tray icon, and disable its login autostart."
+                )
         else:
             for device in result["devices"]:
                 print(f"{device['name']} [{device['id']}] · {'online' if device['online'] else 'offline'}")
@@ -183,5 +214,8 @@ def main(argv=None):
         print(f"mx4-linux: {exc}", file=sys.stderr)
         return 1
     except ImportError as exc:
-        print(f"mx4-linux: Missing dependency: {exc}. Run ./scripts/setup.sh and install GTK 4 / Libadwaita.", file=sys.stderr)
+        print(
+            f"mx4-linux: Missing dependency: {exc}. Run ./scripts/setup.sh and install GTK 4 / Libadwaita.",
+            file=sys.stderr,
+        )
         return 1

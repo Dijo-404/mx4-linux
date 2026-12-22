@@ -23,17 +23,26 @@ class WheelPreview(Gtk.Box):
         scroll.connect("scroll", self.scroll)
         self.canvas.add_controller(scroll)
         self.append(self.canvas)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                          valign=Gtk.Align.CENTER, hexpand=True,
-                          margin_top=16, margin_bottom=16, margin_end=16)
+        content = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=6,
+            valign=Gtk.Align.CENTER,
+            hexpand=True,
+            margin_top=16,
+            margin_bottom=16,
+            margin_end=16,
+        )
         title = Gtk.Label(label="Make every scroll feel right", xalign=0, wrap=True)
         title.add_css_class("title-3")
         content.append(title)
         self.detail = Gtk.Label(xalign=0, wrap=True)
         self.detail.add_css_class("dim-label")
         content.append(self.detail)
-        self.try_button = Gtk.Button(label="Try the wheel", halign=Gtk.Align.START,
-                                     tooltip_text="Animate a preview without changing mouse settings")
+        self.try_button = Gtk.Button(
+            label="Try the wheel",
+            halign=Gtk.Align.START,
+            tooltip_text="Animate a preview without changing mouse settings",
+        )
         self.try_button.add_css_class("pill")
         self.try_button.connect("clicked", lambda *_: self.spin(2))
         content.append(self.try_button)
@@ -45,8 +54,9 @@ class WheelPreview(Gtk.Box):
 
     def configure(self, free_spin):
         self.free_spin = free_spin
-        self.detail.set_text("Free spin · coast through long pages." if free_spin
-                             else "Ratchet · precise steps, one line at a time.")
+        self.detail.set_text(
+            "Free spin · coast through long pages." if free_spin else "Ratchet · precise steps, one line at a time."
+        )
 
     def motion_changed(self, *_):
         enabled = self.settings.get_property("gtk-enable-animations")

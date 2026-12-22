@@ -21,14 +21,17 @@ from mx4_linux.actions import BUTTON_NAMES, CLIPBOARD_OPERATIONS, default_config
 from mx4_linux.desktop_editor import ApplicationPicker, DesktopEditor, _DraftError, _step_values, _values_step
 
 
-@pytest.mark.parametrize("step", [
-    {"type": "shortcut", "keys": ["CTRL", "SHIFT", "S"]},
-    {"type": "command", "argv": ["kitty", "--title", "Hello $(touch nope)", ""]},
-    {"type": "application", "desktop_id": "org.example.Editor.desktop"},
-    {"type": "text", "text": "Hello\n世界"},
-    {"type": "delay", "milliseconds": 150},
-    {"type": "niri", "action": "focus-workspace", "args": ["work space"]},
-])
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"type": "shortcut", "keys": ["CTRL", "SHIFT", "S"]},
+        {"type": "command", "argv": ["kitty", "--title", "Hello $(touch nope)", ""]},
+        {"type": "application", "desktop_id": "org.example.Editor.desktop"},
+        {"type": "text", "text": "Hello\n世界"},
+        {"type": "delay", "milliseconds": 150},
+        {"type": "niri", "action": "focus-workspace", "args": ["work space"]},
+    ],
+)
 def test_step_fields_preserve_values_and_literal_arguments(step):
     assert _values_step(_step_values(step)) == step
 
@@ -69,7 +72,6 @@ def iterate_until(predicate, timeout=2):
             context.iteration(False)
         sleep(0.001)
     assert predicate(), "GTK callback did not complete in time"
-
 
 
 def answer(dialog, response):
@@ -211,9 +213,24 @@ def test_deleting_routine_removes_group_references_and_empty_groups(editor):
     assert editor.store.saved is None
 
 
-@pytest.mark.parametrize("editor", [{**default_config(), "assignment_profiles": {"term": {
-    "label": "Terminal", "app_id": "kitty", "ring": ["copy"] * 8, "button_bindings": {"83": "copy", "86": "paste"},
-    "ring_groups": {"0": ["copy", "paste"], "1": ["copy"]}}}}], indirect=True)
+@pytest.mark.parametrize(
+    "editor",
+    [
+        {
+            **default_config(),
+            "assignment_profiles": {
+                "term": {
+                    "label": "Terminal",
+                    "app_id": "kitty",
+                    "ring": ["copy"] * 8,
+                    "button_bindings": {"83": "copy", "86": "paste"},
+                    "ring_groups": {"0": ["copy", "paste"], "1": ["copy"]},
+                }
+            },
+        }
+    ],
+    indirect=True,
+)
 def test_assignment_profiles_follow_routine_renames_and_deletion(editor):
     select(editor, "copy")
     editor.id_entry.set_text("copy-x")
@@ -229,11 +246,23 @@ def test_assignment_profiles_follow_routine_renames_and_deletion(editor):
     assert profile["ring_groups"] == {"0": ["paste"]}
 
 
-@pytest.mark.parametrize(("editor", "switchable"), [
-    (default_config(), False),
-    ({**default_config(), "active_profiles": {"kitty": "term"}, "assignment_profiles": {"term": {
-        "label": "Terminal", "app_id": "kitty", "ring": ["copy"] * 8, "button_bindings": {}}}}, True),
-], indirect=["editor"])
+@pytest.mark.parametrize(
+    ("editor", "switchable"),
+    [
+        (default_config(), False),
+        (
+            {
+                **default_config(),
+                "active_profiles": {"kitty": "term"},
+                "assignment_profiles": {
+                    "term": {"label": "Terminal", "app_id": "kitty", "ring": ["copy"] * 8, "button_bindings": {}}
+                },
+            },
+            True,
+        ),
+    ],
+    indirect=["editor"],
+)
 def test_general_assignments_mention_switching_only_with_an_application_profile(editor, switchable):
     description = editor.trigger_row.get_ancestor(Adw.PreferencesGroup).get_description()
     assert description.startswith("Used in every app")
@@ -250,14 +279,32 @@ def test_json_only_steps_explain_why_the_builder_cannot_open(editor):
     assert "Keep editing it as JSON" in editor.step_error.get_text()
 
 
-@pytest.mark.parametrize("editor,app", [
-    ({**default_config(), "button_bindings": {"83": "paste"}}, None),
-    ({**default_config(), "button_bindings": {"83": "copy"}, "active_profiles": {"kitty": "term"},
-      "assignment_profiles": {"term": {"label": "Term", "app_id": "kitty", "ring": default_config()["ring"],
-                                       "button_bindings": {"83": "paste"}}}}, "kitty"),
-], indirect=["editor"])
+@pytest.mark.parametrize(
+    "editor,app",
+    [
+        ({**default_config(), "button_bindings": {"83": "paste"}}, None),
+        (
+            {
+                **default_config(),
+                "button_bindings": {"83": "copy"},
+                "active_profiles": {"kitty": "term"},
+                "assignment_profiles": {
+                    "term": {
+                        "label": "Term",
+                        "app_id": "kitty",
+                        "ring": default_config()["ring"],
+                        "button_bindings": {"83": "paste"},
+                    }
+                },
+            },
+            "kitty",
+        ),
+    ],
+    indirect=["editor"],
+)
 def test_smart_actions_opens_the_routine_bound_to_the_button(editor, app, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     monkeypatch.setattr(module, "DesktopEditor", lambda *_: editor)
     monkeypatch.setattr(editor, "present", lambda: None)
     parent = SimpleNamespace(shell=SimpleNamespace(context_app=app))
@@ -439,61 +486,73 @@ def test_clearing_group_entry_compacts_the_visible_order_to_match_shortcuts(edit
 
 def test_manual_trigger_and_all_six_button_rows_preserve_overrides_and_adjustments(editor):
     from mx4_linux.actions import SHOW_RING
+
     assert {cid for cid, _choice in editor.binding_choices} == {82, 83, 86, 195, 196, 416}
     choice = dict(editor.binding_choices)[416]
-    assert choice.get_model().get_string(1) == 'Show Actions Ring'
-    choice.set_selected(editor.choice_ids.index('copy') + 2)
-    assert editor.config['ring_button'] is None
-    assert editor.config['button_bindings']['416'] == 'copy'
-    assert editor.trigger_row.get_subtitle() == 'No button · set one in Button shortcuts'
-    assert 'Show Actions Ring under Button shortcuts' in editor.ring_intro.get_text()
+    assert choice.get_model().get_string(1) == "Show Actions Ring"
+    choice.set_selected(editor.choice_ids.index("copy") + 2)
+    assert editor.config["ring_button"] is None
+    assert editor.config["button_bindings"]["416"] == "copy"
+    assert editor.trigger_row.get_subtitle() == "No button · set one in Button shortcuts"
+    assert "Show Actions Ring under Button shortcuts" in editor.ring_intro.get_text()
     dict(editor.binding_choices)[83].set_selected(1)
-    assert editor.config['ring_button'] == 83
+    assert editor.config["ring_button"] == 83
     name = BUTTON_NAMES[83]
     assert editor.trigger_row.get_subtitle().startswith(name)
-    assert f'Press the {name.lower()} once' in editor.ring_intro.get_text()
-    assert '83' not in editor.config['button_bindings']
-    assert editor.config['button_bindings']['416'] == 'copy'
+    assert f"Press the {name.lower()} once" in editor.ring_intro.get_text()
+    assert "83" not in editor.config["button_bindings"]
+    assert editor.config["button_bindings"]["416"] == "copy"
     assert SHOW_RING not in editor.config.values()
 
 
 def test_existing_action_icon_adjustment_and_profile_override_survive_trigger_edit(editor):
-    editor.config['actions']['copy']['icon'] = 'edit-copy-symbolic'
-    editor.config['actions']['copy']['adjustment'] = {
-        'increase': [{'type': 'command', 'argv': ['/usr/bin/true']}],
-        'decrease': [{'type': 'command', 'argv': ['/usr/bin/true']}],
+    editor.config["actions"]["copy"]["icon"] = "edit-copy-symbolic"
+    editor.config["actions"]["copy"]["adjustment"] = {
+        "increase": [{"type": "command", "argv": ["/usr/bin/true"]}],
+        "decrease": [{"type": "command", "argv": ["/usr/bin/true"]}],
     }
-    editor.config['assignment_profiles'] = {'p': {'label': 'P', 'app_id': 'app.p',
-        'ring': editor.config['ring'][:], 'button_bindings': {}, 'ring_button': None}}
+    editor.config["assignment_profiles"] = {
+        "p": {
+            "label": "P",
+            "app_id": "app.p",
+            "ring": editor.config["ring"][:],
+            "button_bindings": {},
+            "ring_button": None,
+        }
+    }
     candidate = editor._candidate()
-    assert candidate['actions']['copy']['icon'] == 'edit-copy-symbolic'
-    assert candidate['actions']['copy']['adjustment'] == editor.config['actions']['copy']['adjustment']
-    assert candidate['assignment_profiles']['p']['ring_button'] is None
+    assert candidate["actions"]["copy"]["icon"] == "edit-copy-symbolic"
+    assert candidate["actions"]["copy"]["adjustment"] == editor.config["actions"]["copy"]["adjustment"]
+    assert candidate["assignment_profiles"]["p"]["ring_button"] is None
 
 
 def test_utility_steps_and_toggle_metadata_remain_lossless_without_execution(editor):
-    editor.config['assignment_profiles'] = {'work': {'label': 'Work', 'app_id': '*',
-        'ring': editor.config['ring'][:], 'button_bindings': {}}}
-    action = editor.config['actions']['copy']
-    action['icon'] = 'edit-copy-symbolic'
-    action['steps'] = [{'type': 'local', 'operation': 'switch-profile', 'profile_id': 'work'}]
-    action['toggle_steps'] = [[{'type': 'date', 'format': 'moon-phase'}]]
-    action['adjustment'] = {'increase': [{'type': 'clipboard', 'operation': 'upper'}],
-                            'decrease': [{'type': 'clipboard', 'operation': 'lower'}]}
-    editor.drafts['copy']['steps_text'] = json.dumps(action['steps'])
-    editor.drafts['copy'].pop('form_values', None)
-    select(editor, 'copy')
+    editor.config["assignment_profiles"] = {
+        "work": {"label": "Work", "app_id": "*", "ring": editor.config["ring"][:], "button_bindings": {}}
+    }
+    action = editor.config["actions"]["copy"]
+    action["icon"] = "edit-copy-symbolic"
+    action["steps"] = [{"type": "local", "operation": "switch-profile", "profile_id": "work"}]
+    action["toggle_steps"] = [[{"type": "date", "format": "moon-phase"}]]
+    action["adjustment"] = {
+        "increase": [{"type": "clipboard", "operation": "upper"}],
+        "decrease": [{"type": "clipboard", "operation": "lower"}],
+    }
+    editor.drafts["copy"]["steps_text"] = json.dumps(action["steps"])
+    editor.drafts["copy"].pop("form_values", None)
+    select(editor, "copy")
     assert editor.json_toggle.get_active()
     assert editor._validate_selected()
-    assert editor._candidate()['actions']['copy'] == action
-    editor.name_entry.set_text('New label')
+    assert editor._candidate()["actions"]["copy"] == action
+    editor.name_entry.set_text("New label")
     candidate = editor._candidate()
-    assert candidate['actions']['copy'] == {**action, 'label': 'New label'}
+    assert candidate["actions"]["copy"] == {**action, "label": "New label"}
     validate_config(candidate)
 
 
 def test_adding_application_assigns_selected_slot_and_preserves_other_drafts(editor, monkeypatch):
     import mx4_linux.actions as actions
+
     monkeypatch.setattr(actions, "launch_application", lambda *_: pytest.fail("Editing must not launch applications"))
     select(editor, "copy")
     editor.name_entry.set_text("Copy selection")
@@ -503,7 +562,9 @@ def test_adding_application_assigns_selected_slot_and_preserves_other_drafts(edi
     candidate = validate_config(editor._candidate())
     assert candidate["ring"][2] == action_id
     assert candidate["actions"][action_id] == {
-        "label": "Editor", "steps": [{"type": "application", "desktop_id": "org.example.Editor.desktop"}]}
+        "label": "Editor",
+        "steps": [{"type": "application", "desktop_id": "org.example.Editor.desktop"}],
+    }
     assert candidate["actions"]["copy"]["label"] == "Copy selection"
     assert candidate["ring_groups"] == {"5": ["paste"]}
     assert editor.application_notice.get_visible()
@@ -515,6 +576,7 @@ def test_adding_application_assigns_selected_slot_and_preserves_other_drafts(edi
 
 def test_application_picker_search_and_selection_are_read_only(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     applications = [
         {"name": "Browser", "desktop_id": "browser.desktop", "description": "Visit the web", "icon": None},
         {"name": "Editor", "desktop_id": "org.editor.desktop", "description": "Edit code", "icon": None},
@@ -536,6 +598,7 @@ def test_application_picker_search_and_selection_are_read_only(editor, monkeypat
 
 def test_launch_template_waits_for_selection_and_cancel_keeps_draft(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     monkeypatch.setattr(module, "installed_applications", lambda: [])
     original = deepcopy(editor.drafts)
     editor.template_choice.set_selected(1)
@@ -549,6 +612,7 @@ def test_launch_template_waits_for_selection_and_cancel_keeps_draft(editor, monk
 
 def test_escape_dismisses_application_picker_before_leaving_editor(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     monkeypatch.setattr(module, "installed_applications", lambda: [])
     closed = []
     monkeypatch.setattr(editor, "close", lambda: closed.append(True))
@@ -565,6 +629,7 @@ def test_escape_dismisses_application_picker_before_leaving_editor(editor, monke
 
 def test_choosing_application_step_preserves_invalid_command_and_other_steps(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     application = {"name": "Editor", "desktop_id": "editor.desktop", "description": "", "icon": None}
     monkeypatch.setattr(module, "installed_applications", lambda: [application])
     select(editor, "terminal")
@@ -581,6 +646,7 @@ def test_choosing_application_step_preserves_invalid_command_and_other_steps(edi
 
 def test_stale_application_picker_does_not_edit_another_routine(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     application = {"name": "Editor", "desktop_id": "editor.desktop", "description": "", "icon": None}
     monkeypatch.setattr(module, "installed_applications", lambda: [application])
     select(editor, "terminal")
@@ -594,6 +660,7 @@ def test_stale_application_picker_does_not_edit_another_routine(editor, monkeypa
 
 def test_application_picker_is_cancelled_when_json_replaces_the_step_draft(editor, monkeypatch):
     import mx4_linux.desktop_editor as module
+
     application = {"name": "Editor", "desktop_id": "editor.desktop", "description": "", "icon": None}
     monkeypatch.setattr(module, "installed_applications", lambda: [application])
     select(editor, "copy")
@@ -607,18 +674,29 @@ def test_application_picker_is_cancelled_when_json_replaces_the_step_draft(edito
     assert editor.drafts == before and not editor.dirty
 
 
-@pytest.mark.parametrize("running,busy,online,enabled,requested", [(False, False, True, True, False),
-                                                                   (True, True, False, True, False),
-                                                                   (False, True, True, False, False),
-                                                                   (False, False, False, False, False),
-                                                                   (False, True, False, True, True)])
-def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled,
-                                                                                 requested):
+@pytest.mark.parametrize(
+    "running,busy,online,enabled,requested",
+    [
+        (False, False, True, True, False),
+        (True, True, False, True, False),
+        (False, True, True, False, False),
+        (False, False, False, False, False),
+        (False, True, False, True, True),
+    ],
+)
+def test_integration_retry_remains_available_after_error_and_disable_while_busy(
+    editor, running, busy, online, enabled, requested
+):
     from mx4_linux.desktop import DesktopController
+
     editor.integration = SimpleNamespace(
-        message="Disconnected; wake the mouse and retry", error="Read failed", starting=False,
-        requested_enabled=requested, session=SimpleNamespace(running=running, stopping=False),
-        window=SimpleNamespace(demo=False, busy=busy, pending_hardware=False, current={"online": online}))
+        message="Disconnected; wake the mouse and retry",
+        error="Read failed",
+        starting=False,
+        requested_enabled=requested,
+        session=SimpleNamespace(running=running, stopping=False),
+        window=SimpleNamespace(demo=False, busy=busy, pending_hardware=False, current={"online": online}),
+    )
     editor.integration.integration_active = lambda: DesktopController.integration_active(editor.integration)
     editor.integration_status = Adw.ActionRow()
     editor.integration_toggle = Gtk.Button()
@@ -639,12 +717,17 @@ def test_new_routine_can_be_assigned_to_a_button_before_first_save(editor):
 
 def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
     from mx4_linux.actions import MAX_ACTIONS
+
     for number in range(MAX_ACTIONS - len(editor.drafts)):
         action_id = f"extra-{number}"
         action = {"label": action_id, "steps": [{"type": "delay", "milliseconds": 0}]}
         editor.config["actions"][action_id] = action
-        editor.drafts[action_id] = {"id": action_id, "label": action_id, "app_id": "",
-                                    "steps_text": json.dumps(action["steps"])}
+        editor.drafts[action_id] = {
+            "id": action_id,
+            "label": action_id,
+            "app_id": "",
+            "steps_text": json.dumps(action["steps"]),
+        }
     editor._refresh_choices()
     select(editor, "extra-0")
     editor._delete_selected()
@@ -652,11 +735,14 @@ def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
     editor._add_application({"name": "Editor", "desktop_id": "editor.desktop"}, ring_index=0)
     candidate = validate_config(editor._candidate())
     assert len(candidate["actions"]) == MAX_ACTIONS
-    assert candidate["actions"][candidate["ring"][0]]["steps"] == [{"type": "application", "desktop_id": "editor.desktop"}]
+    assert candidate["actions"][candidate["ring"][0]]["steps"] == [
+        {"type": "application", "desktop_id": "editor.desktop"}
+    ]
 
 
 def test_length_limit_uses_text_delegate_before_libadwaita_1_6():
     from mx4_linux.desktop_editor import _limit_length
+
     limits = []
     delegate = SimpleNamespace(set_max_length=limits.append)
     _limit_length(SimpleNamespace(get_delegate=lambda: delegate), 64)

@@ -15,7 +15,7 @@ from .gtk_support import Gdk, GLib, Gtk
 
 import gi
 
-gi.require_version('GdkPixbuf', '2.0')
+gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
 
 
@@ -24,7 +24,7 @@ LOG = logging.getLogger(__name__)
 # set. The last renderer to release its context deletes it.
 TEXTURES = {}
 TEXTURE_USERS = set()
-VERTEX_SHADER = '''#version 330 core
+VERTEX_SHADER = """#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec4 tangent;
@@ -48,8 +48,8 @@ void main() {
     vPosition = p;
     vUV = uv;
 }
-'''
-FRAGMENT_SHADER = '''#version 330 core
+"""
+FRAGMENT_SHADER = """#version 330 core
 in vec3 vNormal;
 in vec3 vTangent;
 in float vHandedness;
@@ -125,15 +125,15 @@ void main() {
     if (alpha < 0.01) discard;
     color = vec4(srgb(filmic(lit*1.3))*alpha,alpha);
 }
-'''
-SHADOW_VERTEX = '''#version 330 core
+"""
+SHADOW_VERTEX = """#version 330 core
 out vec2 position;
 void main() {
     position = vec2(gl_VertexID & 1, gl_VertexID >> 1)*2.0-1.0;
     gl_Position = vec4(position, 0.0, 1.0);
 }
-'''
-SHADOW_FRAGMENT = '''#version 330 core
+"""
+SHADOW_FRAGMENT = """#version 330 core
 in vec2 position;
 uniform vec4 ellipse;
 out vec4 color;
@@ -143,50 +143,78 @@ void main() {
     // Wide penumbra plus a tighter contact core, premultiplied black.
     color = vec4(0.0,0.0,0.0, 0.16*exp(-r*1.6) + 0.30*exp(-r*7.0));
 }
-'''
+"""
 
 
 class GL:
     """Typed libepoxy entry points; resolved only with a current GL context."""
+
     def __init__(self):
-        self.library = C.CDLL(find_library('epoxy') or 'libepoxy.so.0')
+        self.library = C.CDLL(find_library("epoxy") or "libepoxy.so.0")
         u, i, f, p, b = C.c_uint, C.c_int, C.c_float, C.c_void_p, C.c_ubyte
         signatures = {
-            'CreateShader': (u, u), 'ShaderSource': (None, u, i, p, p),
-            'CompileShader': (None, u), 'GetShaderiv': (None, u, u, p),
-            'GetShaderInfoLog': (None, u, i, p, p), 'DeleteShader': (None, u),
-            'CreateProgram': (u,), 'AttachShader': (None, u, u), 'LinkProgram': (None, u),
-            'GetProgramiv': (None, u, u, p), 'GetProgramInfoLog': (None, u, i, p, p),
-            'DeleteProgram': (None, u), 'UseProgram': (None, u),
-            'GenBuffers': (None, i, p), 'BindBuffer': (None, u, u),
-            'BufferData': (None, u, C.c_ssize_t, p, u), 'DeleteBuffers': (None, i, p),
-            'GenVertexArrays': (None, i, p), 'BindVertexArray': (None, u),
-            'DeleteVertexArrays': (None, i, p), 'EnableVertexAttribArray': (None, u),
-            'VertexAttribPointer': (None, u, i, u, b, i, p),
-            'GenTextures': (None, i, p), 'BindTexture': (None, u, u),
-            'TexImage2D': (None, u, i, i, i, i, i, u, u, p),
-            'TexParameteri': (None, u, u, i), 'GenerateMipmap': (None, u),
-            'PixelStorei': (None, u, i), 'DeleteTextures': (None, i, p),
-            'ActiveTexture': (None, u), 'GetUniformLocation': (i, u, C.c_char_p),
-            'UniformMatrix4fv': (None, i, i, b, p), 'Uniform3f': (None, i, f, f, f),
-            'Uniform4f': (None, i, f, f, f, f), 'Uniform2f': (None, i, f, f),
-            'Uniform1i': (None, i, i), 'Viewport': (None, i, i, i, i),
-            'ClearColor': (None, f, f, f, f), 'Clear': (None, u),
-            'Enable': (None, u), 'Disable': (None, u), 'DepthFunc': (None, u),
-            'DepthMask': (None, b), 'BlendFunc': (None, u, u),
-            'DrawElements': (None, u, i, u, p), 'DrawArrays': (None, u, i, i), 'GetError': (u,),
-            'ReadPixels': (None, i, i, i, i, u, u, p),
-            'GetIntegerv': (None, u, p), 'GenFramebuffers': (None, i, p),
-            'BindFramebuffer': (None, u, u), 'DeleteFramebuffers': (None, i, p),
-            'GenRenderbuffers': (None, i, p), 'BindRenderbuffer': (None, u, u),
-            'DeleteRenderbuffers': (None, i, p),
-            'RenderbufferStorageMultisample': (None, u, i, u, i, i),
-            'FramebufferRenderbuffer': (None, u, u, u, u),
-            'CheckFramebufferStatus': (u, u),
-            'BlitFramebuffer': (None, i, i, i, i, i, i, i, i, u, u),
+            "CreateShader": (u, u),
+            "ShaderSource": (None, u, i, p, p),
+            "CompileShader": (None, u),
+            "GetShaderiv": (None, u, u, p),
+            "GetShaderInfoLog": (None, u, i, p, p),
+            "DeleteShader": (None, u),
+            "CreateProgram": (u,),
+            "AttachShader": (None, u, u),
+            "LinkProgram": (None, u),
+            "GetProgramiv": (None, u, u, p),
+            "GetProgramInfoLog": (None, u, i, p, p),
+            "DeleteProgram": (None, u),
+            "UseProgram": (None, u),
+            "GenBuffers": (None, i, p),
+            "BindBuffer": (None, u, u),
+            "BufferData": (None, u, C.c_ssize_t, p, u),
+            "DeleteBuffers": (None, i, p),
+            "GenVertexArrays": (None, i, p),
+            "BindVertexArray": (None, u),
+            "DeleteVertexArrays": (None, i, p),
+            "EnableVertexAttribArray": (None, u),
+            "VertexAttribPointer": (None, u, i, u, b, i, p),
+            "GenTextures": (None, i, p),
+            "BindTexture": (None, u, u),
+            "TexImage2D": (None, u, i, i, i, i, i, u, u, p),
+            "TexParameteri": (None, u, u, i),
+            "GenerateMipmap": (None, u),
+            "PixelStorei": (None, u, i),
+            "DeleteTextures": (None, i, p),
+            "ActiveTexture": (None, u),
+            "GetUniformLocation": (i, u, C.c_char_p),
+            "UniformMatrix4fv": (None, i, i, b, p),
+            "Uniform3f": (None, i, f, f, f),
+            "Uniform4f": (None, i, f, f, f, f),
+            "Uniform2f": (None, i, f, f),
+            "Uniform1i": (None, i, i),
+            "Viewport": (None, i, i, i, i),
+            "ClearColor": (None, f, f, f, f),
+            "Clear": (None, u),
+            "Enable": (None, u),
+            "Disable": (None, u),
+            "DepthFunc": (None, u),
+            "DepthMask": (None, b),
+            "BlendFunc": (None, u, u),
+            "DrawElements": (None, u, i, u, p),
+            "DrawArrays": (None, u, i, i),
+            "GetError": (u,),
+            "ReadPixels": (None, i, i, i, i, u, u, p),
+            "GetIntegerv": (None, u, p),
+            "GenFramebuffers": (None, i, p),
+            "BindFramebuffer": (None, u, u),
+            "DeleteFramebuffers": (None, i, p),
+            "GenRenderbuffers": (None, i, p),
+            "BindRenderbuffer": (None, u, u),
+            "DeleteRenderbuffers": (None, i, p),
+            "RenderbufferStorageMultisample": (None, u, i, u, i, i),
+            "FramebufferRenderbuffer": (None, u, u, u, u),
+            "CheckFramebufferStatus": (u, u),
+            "BlitFramebuffer": (None, i, i, i, i, i, i, i, i, u, u),
         }
         for name, (result, *arguments) in signatures.items():
-            address = C.c_void_p.in_dll(self.library, 'epoxy_gl'+name).value
+            address = C.c_void_p.in_dll(self.library, "epoxy_gl" + name).value
             setattr(self, name, C.CFUNCTYPE(result, *arguments)(address))
 
     def shader(self, kind, source):
@@ -200,7 +228,7 @@ class GL:
             message = C.create_string_buffer(4096)
             self.GetShaderInfoLog(shader, len(message), None, message)
             self.DeleteShader(shader)
-            raise RuntimeError(message.value.decode(errors='replace'))
+            raise RuntimeError(message.value.decode(errors="replace"))
         return shader
 
     def program(self, vertex=VERTEX_SHADER, fragment=FRAGMENT_SHADER):
@@ -218,7 +246,7 @@ class GL:
             if not status.value:
                 message = C.create_string_buffer(4096)
                 self.GetProgramInfoLog(program, len(message), None, message)
-                raise RuntimeError(message.value.decode(errors='replace'))
+                raise RuntimeError(message.value.decode(errors="replace"))
             return program
         except Exception:
             if program:
@@ -231,17 +259,18 @@ class GL:
 
 class ModelRenderer(Gtk.GLArea):
     """Transparent mouse viewport. The host owns all interaction and timing."""
+
     def __init__(self):
         super().__init__(hexpand=True, vexpand=True, can_target=False)
         self.set_required_version(3, 3)
-        if hasattr(self, 'set_allowed_apis'):
+        if hasattr(self, "set_allowed_apis"):
             self.set_allowed_apis(Gdk.GLAPI.GL)
         else:
             self.set_use_es(False)
         self.set_has_depth_buffer(True)
         self.set_auto_render(False)
-        self.orientation = POSES['overview']
-        self.zoom = 1.
+        self.orientation = POSES["overview"]
+        self.zoom = 1.0
         self.ready = False
         self.failure = None
         self.on_ready = None
@@ -261,10 +290,10 @@ class ModelRenderer(Gtk.GLArea):
         self.render_size = (0, 0)
         self.samples = 0
         self.disposed = False
-        self.connect('realize', self._realize)
-        self.connect('unrealize', self._unrealize)
-        self.connect('render', self._render)
-        self.connect('resize', lambda *_: self.queue_render())
+        self.connect("realize", self._realize)
+        self.connect("unrealize", self._unrealize)
+        self.connect("render", self._render)
+        self.connect("resize", lambda *_: self.queue_render())
 
     def set_orientation(self, orientation):
         rotation_matrix(orientation)  # Reject nonfinite quaternions before GL upload.
@@ -274,7 +303,7 @@ class ModelRenderer(Gtk.GLArea):
     def set_zoom(self, zoom):
         if not math.isfinite(zoom):
             return
-        self.zoom = max(.65, min(1.8, zoom))
+        self.zoom = max(0.65, min(1.8, zoom))
         self.queue_render()
 
     def project_anchor(self, name):
@@ -284,18 +313,18 @@ class ModelRenderer(Gtk.GLArea):
 
     def anchor_visible(self, name):
         rotation = rotation_matrix(self.orientation)
-        if name in ('easy_switch', 'power') or name.startswith('channel_'):
-            normal = (0., -1., 0.)
-        elif name in ('haptic_panel', 'forward_button', 'back_button', 'extra_thumb_button', 'thumb_wheel'):
-            normal = (-.9, .45, 0.)
+        if name in ("easy_switch", "power") or name.startswith("channel_"):
+            normal = (0.0, -1.0, 0.0)
+        elif name in ("haptic_panel", "forward_button", "back_button", "extra_thumb_button", "thumb_wheel"):
+            normal = (-0.9, 0.45, 0.0)
         else:
-            normal = (0., 1., 0.)
-        return sum(rotation[8+i]*normal[i] for i in range(3)) > .10
+            normal = (0.0, 1.0, 0.0)
+        return sum(rotation[8 + i] * normal[i] for i in range(3)) > 0.10
 
     def _fail(self, error):
         self.failure = str(error)
         self.ready = False
-        LOG.warning('Native mouse rendering unavailable: %s', error)
+        LOG.warning("Native mouse rendering unavailable: %s", error)
         if self.on_failure:
             self.on_failure(self.failure)
 
@@ -318,24 +347,39 @@ class ModelRenderer(Gtk.GLArea):
             TEXTURE_USERS.add(self)
             self.program = gl.program()
             self.shadow_program = gl.program(SHADOW_VERTEX, SHADOW_FRAGMENT)
-            self.locations['ellipse'] = gl.GetUniformLocation(self.shadow_program, b'ellipse')
+            self.locations["ellipse"] = gl.GetUniformLocation(self.shadow_program, b"ellipse")
             gl.GenVertexArrays(1, C.byref(self.shadow_vao))
             maximum = C.c_int()
             gl.GetIntegerv(0x8D57, C.byref(maximum))
             self.samples = min(4, maximum.value)
-            for name in ('node', 'rotation', 'center', 'scale', 'baseMap', 'normalMap', 'ormMap',
-                         'emissiveMap', 'baseFactor', 'materialFactors', 'emissiveFactor', 'transparent'):
+            for name in (
+                "node",
+                "rotation",
+                "center",
+                "scale",
+                "baseMap",
+                "normalMap",
+                "ormMap",
+                "emissiveMap",
+                "baseFactor",
+                "materialFactors",
+                "emissiveFactor",
+                "transparent",
+            ):
                 self.locations[name] = gl.GetUniformLocation(self.program, name.encode())
             gl.GenBuffers(1, C.byref(self.buffer))
             gl.BindBuffer(0x8892, self.buffer.value)
-            geometry_end = max(a.offset+(a.count-1)*a.stride+a.size*({5121: 1, 5123: 2}.get(a.component, 4))
-                               for primitive in self.model.primitives
-                               for a in (*primitive.attributes.values(), primitive.indices))
+            geometry_end = max(
+                a.offset + (a.count - 1) * a.stride + a.size * ({5121: 1, 5123: 2}.get(a.component, 4))
+                for primitive in self.model.primitives
+                for a in (*primitive.attributes.values(), primitive.indices)
+            )
             data = self.model.binary[:geometry_end]
             gl.BufferData(0x8892, len(data), data, 0x88E4)
             # Opaque surfaces establish depth before the two transparent button covers.
-            primitives = sorted(self.model.primitives,
-                                key=lambda p: self.model.materials[p.material].get('alphaMode') == 'BLEND')
+            primitives = sorted(
+                self.model.primitives, key=lambda p: self.model.materials[p.material].get("alphaMode") == "BLEND"
+            )
             for primitive in primitives:
                 vao = C.c_uint()
                 gl.GenVertexArrays(1, C.byref(vao))
@@ -343,22 +387,32 @@ class ModelRenderer(Gtk.GLArea):
                 gl.BindVertexArray(vao.value)
                 gl.BindBuffer(0x8892, self.buffer.value)
                 gl.BindBuffer(0x8893, self.buffer.value)
-                for location, name in enumerate(('POSITION', 'NORMAL', 'TANGENT', 'TEXCOORD_0')):
+                for location, name in enumerate(("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0")):
                     attribute = primitive.attributes[name]
                     gl.EnableVertexAttribArray(location)
-                    gl.VertexAttribPointer(location, attribute.size, attribute.component,
-                                           attribute.normalized, attribute.stride, C.c_void_p(attribute.offset))
+                    gl.VertexAttribPointer(
+                        location,
+                        attribute.size,
+                        attribute.component,
+                        attribute.normalized,
+                        attribute.stride,
+                        C.c_void_p(attribute.offset),
+                    )
                 material = self.model.materials[primitive.material]
-                pbr = material.get('pbrMetallicRoughness', {})
-                for texture in (pbr.get('baseColorTexture'), material.get('normalTexture'),
-                                pbr.get('metallicRoughnessTexture'), material.get('emissiveTexture')):
-                    if texture and texture['index'] not in self.textures:
-                        self._upload_texture(texture['index'])
+                pbr = material.get("pbrMetallicRoughness", {})
+                for texture in (
+                    pbr.get("baseColorTexture"),
+                    material.get("normalTexture"),
+                    pbr.get("metallicRoughnessTexture"),
+                    material.get("emissiveTexture"),
+                ):
+                    if texture and texture["index"] not in self.textures:
+                        self._upload_texture(texture["index"])
             gl.BindVertexArray(0)
             gl.BindBuffer(0x8892, 0)
             error = gl.GetError()
             if error:
-                raise RuntimeError(f'OpenGL setup error 0x{error:04x}')
+                raise RuntimeError(f"OpenGL setup error 0x{error:04x}")
             self.failure = None
             self.queue_render()
         except Exception as error:
@@ -371,16 +425,16 @@ class ModelRenderer(Gtk.GLArea):
         loader.close()
         pixbuf = loader.get_pixbuf()
         if not pixbuf:
-            raise ValueError('Embedded material texture could not be decoded')
+            raise ValueError("Embedded material texture could not be decoded")
         if not pixbuf.get_has_alpha():
             pixbuf = pixbuf.add_alpha(False, 0, 0, 0)
         width, height = pixbuf.get_width(), pixbuf.get_height()
         if width > 2048 or height > 2048:
-            raise ValueError('Embedded material texture exceeds the product texture limit')
+            raise ValueError("Embedded material texture exceeds the product texture limit")
         pixels = pixbuf.get_pixels()
         stride = pixbuf.get_rowstride()
-        if stride != width*4:
-            pixels = b''.join(pixels[row*stride:row*stride+width*4] for row in range(height))
+        if stride != width * 4:
+            pixels = b"".join(pixels[row * stride : row * stride + width * 4] for row in range(height))
         texture = C.c_uint()
         gl = self.gl
         gl.GenTextures(1, C.byref(texture))
@@ -401,14 +455,13 @@ class ModelRenderer(Gtk.GLArea):
         gl = self.gl
         gl.GenFramebuffers(1, C.byref(self.multisample))
         gl.BindFramebuffer(0x8D40, self.multisample.value)
-        for buffer, format_, attachment in ((self.color_buffer, 0x8058, 0x8CE0),
-                                             (self.depth_buffer, 0x81A6, 0x8D00)):
+        for buffer, format_, attachment in ((self.color_buffer, 0x8058, 0x8CE0), (self.depth_buffer, 0x81A6, 0x8D00)):
             gl.GenRenderbuffers(1, C.byref(buffer))
             gl.BindRenderbuffer(0x8D41, buffer.value)
             gl.RenderbufferStorageMultisample(0x8D41, self.samples, format_, width, height)
             gl.FramebufferRenderbuffer(0x8D40, attachment, 0x8D41, buffer.value)
         if gl.CheckFramebufferStatus(0x8D40) != 0x8CD5:
-            raise RuntimeError('Multisample product framebuffer is incomplete')
+            raise RuntimeError("Multisample product framebuffer is incomplete")
         gl.BindRenderbuffer(0x8D41, 0)
         self.render_size = (width, height)
 
@@ -424,7 +477,7 @@ class ModelRenderer(Gtk.GLArea):
         self.render_size = (0, 0)
 
     def _matrix(self, location, value):
-        self.gl.UniformMatrix4fv(self.locations[location], 1, True, (C.c_float*16)(*value))
+        self.gl.UniformMatrix4fv(self.locations[location], 1, True, (C.c_float * 16)(*value))
 
     def _render(self, _area, _context):
         if self.disposed or self.failure or not self.program:
@@ -435,7 +488,7 @@ class ModelRenderer(Gtk.GLArea):
             width, height = max(1, self.get_width()), max(1, self.get_height())
             factor = self.get_scale_factor()
             gl.GetIntegerv(0x8CA6, C.byref(target))
-            pixel_width, pixel_height = width*factor, height*factor
+            pixel_width, pixel_height = width * factor, height * factor
             self._ensure_multisample(pixel_width, pixel_height)
             if self.multisample.value:
                 gl.BindFramebuffer(0x8D40, self.multisample.value)
@@ -443,7 +496,7 @@ class ModelRenderer(Gtk.GLArea):
             gl.Viewport(0, 0, pixel_width, pixel_height)
             gl.Disable(0x0C11)
             gl.Disable(0x8DB9)  # Shader writes sRGB, matching GTK's legacy GLArea texture.
-            gl.ClearColor(0., 0., 0., 0.)
+            gl.ClearColor(0.0, 0.0, 0.0, 0.0)
             gl.DepthMask(True)
             gl.Clear(0x4000 | 0x0100)
             gl.Enable(0x0B71)
@@ -451,53 +504,62 @@ class ModelRenderer(Gtk.GLArea):
             gl.Disable(0x0B44)
             gl.Enable(0x0BE2)
             gl.BlendFunc(1, 0x0303)  # Premultiplied alpha, including the GTK texture.
-            aspect = width/height
+            aspect = width / height
             # The floor shadow is drawn first, beneath the product and its depth.
             gl.Disable(0x0B71)
             gl.UseProgram(self.shadow_program)
-            gl.Uniform4f(loc['ellipse'], *contact_shadow(self.model.samples, self.orientation, self.zoom, aspect))
+            gl.Uniform4f(loc["ellipse"], *contact_shadow(self.model.samples, self.orientation, self.zoom, aspect))
             gl.BindVertexArray(self.shadow_vao.value)
             gl.DrawArrays(5, 0, 4)
             gl.Enable(0x0B71)
             gl.UseProgram(self.program)
-            self._matrix('rotation', rotation_matrix(self.orientation))
-            gl.Uniform3f(loc['center'], *self.model.center)
-            gl.Uniform2f(loc['scale'], 2*self.zoom/(EXTENT*max(1., aspect)),
-                         2*self.zoom/(EXTENT*max(1., 1/aspect)))
+            self._matrix("rotation", rotation_matrix(self.orientation))
+            gl.Uniform3f(loc["center"], *self.model.center)
+            gl.Uniform2f(
+                loc["scale"],
+                2 * self.zoom / (EXTENT * max(1.0, aspect)),
+                2 * self.zoom / (EXTENT * max(1.0, 1 / aspect)),
+            )
             for vao, primitive in self.vertex_arrays:
                 gl.BindVertexArray(vao.value)
-                self._matrix('node', primitive.matrix)
+                self._matrix("node", primitive.matrix)
                 material = self.model.materials[primitive.material]
-                pbr = material.get('pbrMetallicRoughness', {})
-                transparent = material.get('alphaMode') == 'BLEND'
-                gl.Uniform1i(loc['transparent'], transparent)
+                pbr = material.get("pbrMetallicRoughness", {})
+                transparent = material.get("alphaMode") == "BLEND"
+                gl.Uniform1i(loc["transparent"], transparent)
                 gl.DepthMask(not transparent)
-                gl.Uniform4f(loc['baseFactor'], *pbr.get('baseColorFactor', (1., 1., 1., 1.)))
-                gl.Uniform2f(loc['materialFactors'], pbr.get('metallicFactor', 1.), pbr.get('roughnessFactor', 1.))
-                emissive = material.get('emissiveTexture')
-                gl.Uniform3f(loc['emissiveFactor'], *(material.get('emissiveFactor', (0., 0., 0.)) if emissive
-                                                      else (0., 0., 0.)))
-                for unit, (uniform, spec) in enumerate((('baseMap', pbr.get('baseColorTexture')),
-                                                        ('normalMap', material.get('normalTexture')),
-                                                        ('ormMap', pbr.get('metallicRoughnessTexture')),
-                                                        ('emissiveMap', emissive))):
-                    gl.ActiveTexture(0x84C0+unit)
-                    gl.BindTexture(0x0DE1, self.textures[spec['index']].value if spec else 0)
+                gl.Uniform4f(loc["baseFactor"], *pbr.get("baseColorFactor", (1.0, 1.0, 1.0, 1.0)))
+                gl.Uniform2f(loc["materialFactors"], pbr.get("metallicFactor", 1.0), pbr.get("roughnessFactor", 1.0))
+                emissive = material.get("emissiveTexture")
+                gl.Uniform3f(
+                    loc["emissiveFactor"],
+                    *(material.get("emissiveFactor", (0.0, 0.0, 0.0)) if emissive else (0.0, 0.0, 0.0)),
+                )
+                for unit, (uniform, spec) in enumerate(
+                    (
+                        ("baseMap", pbr.get("baseColorTexture")),
+                        ("normalMap", material.get("normalTexture")),
+                        ("ormMap", pbr.get("metallicRoughnessTexture")),
+                        ("emissiveMap", emissive),
+                    )
+                ):
+                    gl.ActiveTexture(0x84C0 + unit)
+                    gl.BindTexture(0x0DE1, self.textures[spec["index"]].value if spec else 0)
                     gl.Uniform1i(loc[uniform], unit)
-                gl.DrawElements(4, primitive.indices.count, primitive.indices.component,
-                                C.c_void_p(primitive.indices.offset))
+                gl.DrawElements(
+                    4, primitive.indices.count, primitive.indices.component, C.c_void_p(primitive.indices.offset)
+                )
             gl.DepthMask(True)
             gl.BindVertexArray(0)
             gl.UseProgram(0)
             if self.multisample.value:
                 gl.BindFramebuffer(0x8CA8, self.multisample.value)
                 gl.BindFramebuffer(0x8CA9, target.value)
-                gl.BlitFramebuffer(0, 0, pixel_width, pixel_height, 0, 0, pixel_width, pixel_height,
-                                   0x4000, 0x2600)
+                gl.BlitFramebuffer(0, 0, pixel_width, pixel_height, 0, 0, pixel_width, pixel_height, 0x4000, 0x2600)
                 gl.BindFramebuffer(0x8D40, target.value)
             error = gl.GetError()
             if error:
-                raise RuntimeError(f'OpenGL render error 0x{error:04x}')
+                raise RuntimeError(f"OpenGL render error 0x{error:04x}")
             if not self.ready:
                 self.ready = True
                 if self.on_ready:

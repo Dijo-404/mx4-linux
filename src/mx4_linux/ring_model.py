@@ -8,8 +8,7 @@ ORBIT_RADIUS = 70
 BUTTON_RADIUS = 22
 CENTER_RADIUS = 16
 _BUTTON_CENTERS = tuple(
-    (ORBIT_RADIUS * math.sin(index * math.pi / 4), -ORBIT_RADIUS * math.cos(index * math.pi / 4))
-    for index in range(8)
+    (ORBIT_RADIUS * math.sin(index * math.pi / 4), -ORBIT_RADIUS * math.cos(index * math.pi / 4)) for index in range(8)
 )
 
 
@@ -78,8 +77,8 @@ class HorizontalDrag:
 
 
 class RingState:
-    def __init__(self, motion_gain=.45, deadzone=24):
-        for name, value, low, high in (("motion gain", motion_gain, .1, 2), ("deadzone", deadzone, 8, 80)):
+    def __init__(self, motion_gain=0.45, deadzone=24):
+        for name, value, low, high in (("motion gain", motion_gain, 0.1, 2), ("deadzone", deadzone, 8, 80)):
             if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
                 raise ValueError(f"Ring {name} must be finite and between {low} and {high}.")
         self.motion_gain, self.deadzone = motion_gain, deadzone
@@ -103,8 +102,12 @@ class RingState:
     def motion(self, dx, dy):
         if not self.visible or not self.held:
             return self.selected
-        if (type(dx) not in (int, float) or type(dy) not in (int, float)
-                or not math.isfinite(dx) or not math.isfinite(dy)):
+        if (
+            type(dx) not in (int, float)
+            or type(dy) not in (int, float)
+            or not math.isfinite(dx)
+            or not math.isfinite(dy)
+        ):
             return self.selected
         # Raw motion stays logical so visual size never multiplies sensitivity.
         self.x += max(-1e12, min(1e12, dx)) * self.motion_gain

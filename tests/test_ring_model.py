@@ -13,7 +13,7 @@ def test_sector_starts_at_top_and_runs_clockwise(index):
 
 @pytest.mark.parametrize("index", range(8))
 def test_sector_boundaries_choose_adjacent_slices(index):
-    boundary = (index + .5) * math.pi / 4
+    boundary = (index + 0.5) * math.pi / 4
     assert sector(100 * math.sin(boundary - 1e-6), -100 * math.cos(boundary - 1e-6)) == index
     assert sector(100 * math.sin(boundary + 1e-6), -100 * math.cos(boundary + 1e-6)) == (index + 1) % 8
 
@@ -96,7 +96,7 @@ def test_pointer_hit_area_stops_at_circle_boundary(offset, expected):
 
 @pytest.mark.parametrize("index", range(8))
 def test_gaps_between_buttons_do_not_select_invisible_sector(index):
-    angle = (index + .5) * math.pi / 4
+    angle = (index + 0.5) * math.pi / 4
     assert button_at(ORBIT_RADIUS * math.sin(angle), -ORBIT_RADIUS * math.cos(angle)) is None
 
 
@@ -121,11 +121,11 @@ def test_pointer_tracks_painted_button_positions_during_entry():
     ring = RingState()
     ring.open()
     x, y = button_center(0)
-    spread = .78
+    spread = 0.78
     assert ring.point(x * spread, y * spread, spread=spread) == 0
     assert ring.point(x * spread, y * spread + BUTTON_RADIUS - 1, spread=spread) == 0
     assert ring.point(x, y - BUTTON_RADIUS, spread=spread) is None
-    assert ring.point(x * spread, y * spread - BUTTON_RADIUS - .01, spread=spread) is None
+    assert ring.point(x * spread, y * spread - BUTTON_RADIUS - 0.01, spread=spread) is None
 
 
 @pytest.mark.parametrize("spread", [0, -1, float("nan"), float("inf")])
@@ -149,32 +149,47 @@ def test_open_resets_previous_selection_motion_and_hold():
     assert ring.visible and not ring.held
     assert ring.x == ring.y == 0 and ring.selected is None
 
-@pytest.mark.parametrize('scale', [75, 100, 150])
+
+@pytest.mark.parametrize("scale", [75, 100, 150])
 def test_geometry_scales_faces_and_round_trips_coordinates(scale):
     from mx4_linux.ring_model import RingGeometry
+
     geometry = RingGeometry(scale)
     assert geometry.size(52) == round(52 * scale / 100)
     assert geometry.logical(*geometry.point(37, -21)) == pytest.approx((37, -21))
 
-@pytest.mark.parametrize('kwargs', [{'scale': True}, {'scale': 74}, {'motion_gain': float('nan')},
-                                   {'motion_gain': .09}, {'deadzone': float('inf')}, {'deadzone': 81}])
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"scale": True},
+        {"scale": 74},
+        {"motion_gain": float("nan")},
+        {"motion_gain": 0.09},
+        {"deadzone": float("inf")},
+        {"deadzone": 81},
+    ],
+)
 def test_invalid_model_options_raise_before_use(kwargs):
     from mx4_linux.ring_model import RingGeometry
-    if 'scale' in kwargs:
+
+    if "scale" in kwargs:
         with pytest.raises(ValueError):
             RingGeometry(**kwargs)
     else:
         with pytest.raises(ValueError):
             RingState(**kwargs)
 
+
 def test_configurable_motion_is_logical_and_nonfinite_deltas_do_not_poison_state():
     state = RingState(motion_gain=1, deadzone=50)
     state.open(held=True)
     assert state.motion(0, -30) is None
-    assert state.motion(float('nan'), 1) is None
-    assert state.motion(1, float('inf')) is None
+    assert state.motion(float("nan"), 1) is None
+    assert state.motion(1, float("inf")) is None
     assert (state.x, state.y) == (0, -30)
     assert state.motion(0, -21) == 0
+
 
 def test_finite_huge_raw_motion_cannot_overflow_state():
     state = RingState(motion_gain=2)
@@ -187,6 +202,7 @@ def test_finite_huge_raw_motion_cannot_overflow_state():
 
 def test_horizontal_drag_threshold_remainder_reversal_and_bounded_huge_delta():
     from mx4_linux.ring_model import HorizontalDrag
+
     drag = HorizontalDrag(100, 100)
     assert drag.move(109, 101) == 0 and not drag.recognized
     assert drag.move(110, 101) == 1 and drag.recognized
@@ -196,6 +212,6 @@ def test_horizontal_drag_threshold_remainder_reversal_and_bounded_huge_delta():
     assert drag.move(100, 102) == -1 and drag.recognized
     assert drag.move(-1e308, 100) == -4
     assert drag.move(1e308, 100) == 4
-    assert drag.move(float('nan'), 100) == 0
+    assert drag.move(float("nan"), 100) == 0
     vertical = HorizontalDrag(0, 0)
     assert vertical.move(11, 100) == 0 and not vertical.recognized

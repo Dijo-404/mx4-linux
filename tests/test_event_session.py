@@ -19,7 +19,7 @@ def wait_for(predicate, timeout=2):
     while time.monotonic() < end:
         if predicate():
             return
-        threading.Event().wait(.002)
+        threading.Event().wait(0.002)
     assert predicate(), "condition did not become true"
 
 
@@ -111,10 +111,12 @@ class Process:
 @pytest.fixture
 def processes(monkeypatch):
     created = []
+
     def popen(*_args, **_kwargs):
         process = Process()
         created.append(process)
         return process
+
     monkeypatch.setattr(bridge.subprocess, "Popen", popen)
     yield created
     for process in created:
@@ -131,7 +133,11 @@ def test_initial_request_and_running_guard(processes):
     session.start("selected-id", config)
     process = processes[0]
     assert json.loads(process.stdin.lines[0]) == {
-        "device_id": "selected-id", "controls": [83, 86, 416], "ring_button": 416, "raw_xy": True}
+        "device_id": "selected-id",
+        "controls": [83, 86, 416],
+        "ring_button": 416,
+        "raw_xy": True,
+    }
     assert session.running and not session.ready
     with pytest.raises(RuntimeError, match="already running"):
         session.start("another", config)
@@ -206,9 +212,11 @@ def test_malformed_stdout_requests_restoration_and_still_closes_pipes(processes,
 
 def test_callback_exception_stops_listener_and_cleans_all_pipes(processes):
     seen = []
+
     def callback(event):
         seen.append(event)
         raise RuntimeError("UI callback failed")
+
     session = EventSession(callback)
     session.start("fake", default_config())
     process = processes[0]
@@ -330,8 +338,9 @@ for line in sys.stdin:
         break
 print(json.dumps({'type': 'stopped'}), flush=True)
 """
-    monkeypatch.setattr(bridge.subprocess, "Popen", lambda _argv, **kwargs:
-                        original_popen([sys.executable, "-c", script], **kwargs))
+    monkeypatch.setattr(
+        bridge.subprocess, "Popen", lambda _argv, **kwargs: original_popen([sys.executable, "-c", script], **kwargs)
+    )
     events = []
     session = EventSession(events.append)
     session.start("simulated device only", default_config())
@@ -352,51 +361,67 @@ print(json.dumps({'type': 'stopped'}), flush=True)
 def test_configure_sends_only_validated_current_controls_and_stops_on_broken_pipe(processes):
     session = EventSession(lambda _: None)
     assert session.configure(default_config()) is None
-    session.start('fake', default_config())
+    session.start("fake", default_config())
     process = processes[0]
-    process.stdout.put({'type': 'ready'})
+    process.stdout.put({"type": "ready"})
     wait_for(lambda: session.ready)
     config = default_config()
-    config['button_bindings'] = {'82': 'copy'}
+    config["button_bindings"] = {"82": "copy"}
     assert session.configure(config) == 1
-    assert json.loads(process.stdin.lines[-1]) == {'op': 'configure', 'config_id': 1,
-        'controls': [82, 416], 'ring_button': 416, 'raw_xy': True}
-    config['button_bindings'] = {'80': 'copy'}
+    assert json.loads(process.stdin.lines[-1]) == {
+        "op": "configure",
+        "config_id": 1,
+        "controls": [82, 416],
+        "ring_button": 416,
+        "raw_xy": True,
+    }
+    config["button_bindings"] = {"80": "copy"}
     with pytest.raises(ValueError):
         session.configure(config)
     process.stdin.failure = BrokenPipeError()
-    config['button_bindings'] = {}
+    config["button_bindings"] = {}
     assert session.configure(config) is None
     assert session.stopping
     assert session.configure(config) is None
 
 
-@pytest.mark.parametrize('reported,exit_code,expected', [(True, 0, True), (False, 0, False), (None, 0, None), (True, 1, None)])
+@pytest.mark.parametrize(
+    "reported,exit_code,expected", [(True, 0, True), (False, 0, False), (None, 0, None), (True, 1, None)]
+)
 def test_restoration_outcome_is_current_session_only_after_child_exit(processes, reported, exit_code, expected):
     events = []
     session = EventSession(events.append)
-    session.start('mouse', default_config())
+    session.start("mouse", default_config())
     process = processes[0]
-    process.stdout.put({'type': 'stopped', 'restored': reported})
-    time.sleep(.01)
+    process.stdout.put({"type": "stopped", "restored": reported})
+    time.sleep(0.01)
     assert session.restored is None
     process.exit(exit_code)
-    wait_for(lambda: any(event['type'] == 'stopped' for event in events))
+    wait_for(lambda: any(event["type"] == "stopped" for event in events))
     assert session.restored is expected
-    assert events[-1]['restored'] is expected
+    assert events[-1]["restored"] is expected
 
 
-@pytest.mark.parametrize('bindings,expected', [({}, []), ({'416': 'copy', '82': 'paste'}, [82, 416])])
+@pytest.mark.parametrize("bindings,expected", [({}, []), ({"416": "copy", "82": "paste"}, [82, 416])])
 def test_manual_only_session_requests_only_real_bindings_and_no_raw(processes, bindings, expected):
     session = EventSession(lambda _: None)
-    config = default_config() | {'ring_button': None, 'button_bindings': bindings}
-    session.start('fake', config)
+    config = default_config() | {"ring_button": None, "button_bindings": bindings}
+    session.start("fake", config)
     process = processes[0]
-    assert json.loads(process.stdin.lines[0]) == {'device_id': 'fake', 'controls': expected,
-                                                 'ring_button': None, 'raw_xy': False}
-    process.stdout.put({'type': 'ready'})
+    assert json.loads(process.stdin.lines[0]) == {
+        "device_id": "fake",
+        "controls": expected,
+        "ring_button": None,
+        "raw_xy": False,
+    }
+    process.stdout.put({"type": "ready"})
     wait_for(lambda: session.ready)
     assert session.configure(config) == 1
-    assert json.loads(process.stdin.lines[-1]) == {'op': 'configure', 'config_id': 1,
-        'controls': expected, 'ring_button': None, 'raw_xy': False}
+    assert json.loads(process.stdin.lines[-1]) == {
+        "op": "configure",
+        "config_id": 1,
+        "controls": expected,
+        "ring_button": None,
+        "raw_xy": False,
+    }
     session.stop()

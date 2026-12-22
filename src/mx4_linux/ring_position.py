@@ -11,8 +11,10 @@ def ring_origin(pointer, center, radius, monitor_size):
     layout padding must not push the ring hundreds of pixels from the pointer.
     The full-output input surface stays at (0, 0); only its children move.
     """
-    return tuple(round(limit / 2 if limit < radius * 2 else max(radius, min(p, limit - radius))) - c
-                 for p, c, limit in zip(pointer, center, monitor_size))
+    return tuple(
+        round(limit / 2 if limit < radius * 2 else max(radius, min(p, limit - radius))) - c
+        for p, c, limit in zip(pointer, center, monitor_size)
+    )
 
 
 class PointerLocator:

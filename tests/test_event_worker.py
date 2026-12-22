@@ -21,7 +21,7 @@ from mx4_linux.device_worker import _device_id
 
 @pytest.fixture(autouse=True)
 def private_reporting_state(tmp_path, monkeypatch):
-    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
 
 
 FEATURE = 0x1B04
@@ -45,17 +45,16 @@ class FakeDevice:
         self.writes, self.fail_after_write = [], None
         self.ping = Mock(return_value=True)
         self.keys = [
-            hidpp20.ReprogrammableKeyV4(self, i, cid, cid, 0x120, 0, 0, 0)
-            for i, cid in enumerate(self.reporting)
+            hidpp20.ReprogrammableKeyV4(self, i, cid, cid, 0x120, 0, 0, 0) for i, cid in enumerate(self.reporting)
         ]
         self.close = Mock()
         self.feature_request = Mock(side_effect=self._feature_request)
 
     def _feature_request(self, feature, function, *data):
         if feature == 3 and function == 0:
-            return b'\0' + bytes.fromhex(self.id) + b'\0' * 8
+            return b"\0" + bytes.fromhex(self.id) + b"\0" * 8
         if feature == HAPTIC and function == 0x10:
-            return b'\x01\x32\x00'
+            return b"\x01\x32\x00"
         assert feature == FEATURE
         payload = bytes(data)
         cid = int.from_bytes(payload[:2])
@@ -86,8 +85,10 @@ def setup_session():
     info = SimpleNamespace(path="/dev/hidraw-test", isDevice=True)
     api.base = SimpleNamespace(
         receivers_and_devices=Mock(return_value=[info]),
-        open_path=Mock(return_value=23), close=Mock(),
-        read=Mock(), make_notification=Mock(side_effect=lambda *args: notification(args[2][1], args[2][2:], args[1], args[2][0])),
+        open_path=Mock(return_value=23),
+        close=Mock(),
+        read=Mock(),
+        make_notification=Mock(side_effect=lambda *args: notification(args[2][1], args[2][2:], args[1], args[2][0])),
     )
 
     def factory(low_level, _info):
@@ -167,8 +168,7 @@ def test_hidpp_enable_failure_is_readable_and_still_stops_without_ready():
     assert not any(event["type"] == "ready" for event in events)
     assert events[0] == {
         "type": "error",
-        "message": "The mouse rejected this request with a device-specific error. "
-                   "(HID++ error 0x05, request 0x0B4D)",
+        "message": "The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0B4D)",
     }
     assert events[-1] == {"type": "stopped", "restored": True}
 
@@ -181,12 +181,21 @@ def test_preexisting_diversion_and_raw_motion_remain_enabled_without_writes():
     assert dev.reporting[416] == (0x115, 416)
 
 
-@pytest.mark.parametrize("config", [
-    {"controls": [80]}, {"controls": [81]}, {"controls": [416, 416]},
-    {"controls": [True]}, {"controls": []}, {"controls": "416"},
-    {"raw_xy": 1}, {"ring_button": True}, {"controls": [82]},
-    {"device_id": "/dev/untrusted"},
-])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"controls": [80]},
+        {"controls": [81]},
+        {"controls": [416, 416]},
+        {"controls": [True]},
+        {"controls": []},
+        {"controls": "416"},
+        {"raw_xy": 1},
+        {"ring_button": True},
+        {"controls": [82]},
+        {"device_id": "/dev/untrusted"},
+    ],
+)
 def test_invalid_request_never_changes_any_device(config):
     dev, api, commands, events = setup_session()
     assert not run(dev, api, commands, events, **config)
@@ -217,7 +226,9 @@ def test_acknowledgement_failure_after_firmware_change_still_restores():
 
 def test_failed_live_snapshot_never_accepts_solaar_fallback_defaults():
     dev, api, commands, events = setup_session()
-    dev.feature_request.side_effect = lambda feature, function, *args: dev._feature_request(feature, function, *args) if feature == 3 else None
+    dev.feature_request.side_effect = lambda feature, function, *args: (
+        dev._feature_request(feature, function, *args) if feature == 3 else None
+    )
     assert not run(dev, api, commands, events)
     assert dev.writes == []
     assert "No live reporting reply" in events[0]["message"]
@@ -244,15 +255,17 @@ def test_live_readback_required_before_ready_and_restored_after_timeout():
 
 def test_button_edges_motion_filtering_and_release_on_stop():
     dev, api, commands, events = setup_session()
-    packets = iter([
-        (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 416, 82, 0, 0) + b"\0" * 8),
-        (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 416, 82, 0, 0) + b"\0" * 8),
-        (17, 1, bytes([INDEX, 0]) + b"\0" * 16),  # Another paired mouse.
-        (17, 255, bytes([INDEX + 1, 0]) + b"\0" * 16),
-        (17, 255, bytes([INDEX, 16]) + struct.pack("!hh", -314, 107) + b"\0" * 12),
-        (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 82, 0, 0, 0) + b"\0" * 8),
-        (17, 255, bytes([INDEX, 16]) + struct.pack("!hh", 1, 1) + b"\0" * 12),
-    ])
+    packets = iter(
+        [
+            (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 416, 82, 0, 0) + b"\0" * 8),
+            (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 416, 82, 0, 0) + b"\0" * 8),
+            (17, 1, bytes([INDEX, 0]) + b"\0" * 16),  # Another paired mouse.
+            (17, 255, bytes([INDEX + 1, 0]) + b"\0" * 16),
+            (17, 255, bytes([INDEX, 16]) + struct.pack("!hh", -314, 107) + b"\0" * 12),
+            (17, 255, bytes([INDEX, 0]) + struct.pack("!4H", 82, 0, 0, 0) + b"\0" * 8),
+            (17, 255, bytes([INDEX, 16]) + struct.pack("!hh", 1, 1) + b"\0" * 12),
+        ]
+    )
 
     def read(*_args):
         try:
@@ -444,8 +457,14 @@ def test_one_lost_haptic_identity_reply_skips_only_that_pulse(monkeypatch):
         return original(feature, function, *data)
 
     dev.feature_request.side_effect = request
-    assert run_haptic_steps(monkeypatch, dev, api, commands, events, [
-        (1000, lambda: lost.__setitem__(0, True)), (1001, setting.write.assert_not_called), (1003, None)])
+    assert run_haptic_steps(
+        monkeypatch,
+        dev,
+        api,
+        commands,
+        events,
+        [(1000, lambda: lost.__setitem__(0, True)), (1001, setting.write.assert_not_called), (1003, None)],
+    )
     assert [event["type"] for event in events] == ["ready", "warning", "warning", "stopped"]
     assert "Mouse identity is unavailable" in events[1]["message"]
     assert events[-1] == {"type": "stopped", "restored": True}
@@ -615,6 +634,7 @@ def test_receiver_handle_is_retained_and_owns_child_notifications():
 @pytest.mark.parametrize("asleep", [False, "unknown-device"])
 def test_sleep_keeps_listener_and_wake_reapplies_reset_flags_without_error(asleep):
     from logitech_receiver.exceptions import NoSuchDevice
+
     if asleep:  # Solaar raises for the receiver's UNKNOWN_DEVICE ping reply.
         asleep = NoSuchDevice(number=1)
     dev, api, commands, events = setup_session()
@@ -640,7 +660,8 @@ def test_sleep_keeps_listener_and_wake_reapplies_reset_flags_without_error(aslee
     assert events[2] == {"type": "button", "control": 416, "pressed": False, "cancelled": True}
     assert [e["message"] for e in events if e["type"] == "warning"] == [
         "The mouse is asleep or out of range; its buttons resume when it wakes.",
-        "The mouse reconnected; configured buttons are active again."]
+        "The mouse reconnected; configured buttons are active again.",
+    ]
     assert [bool(e.get("reconnected")) for e in events if e["type"] == "warning"] == [False, True]
     assert not any(e["type"] == "error" for e in events)
     assert events[-1] == {"type": "stopped", "restored": True}
@@ -702,7 +723,8 @@ def test_lost_heartbeat_reply_waits_for_the_next_ping(lost, asleep, outcome):
         assert run(dev, api, commands, events) is (outcome != "stopped")
     assert any(e.get("reconnected") for e in events) is (outcome == "resumed")
     assert [e["message"] for e in events if e["type"] == "error"] == (
-        ["No live reporting reply for control 416"] if outcome == "stopped" else [])
+        ["No live reporting reply for control 416"] if outcome == "stopped" else []
+    )
 
 
 def test_lost_heartbeat_replies_with_a_good_one_between_them_are_tolerated():
@@ -826,7 +848,9 @@ def test_parent_output_closes_without_skipping_reporting_restoration():
 
 @pytest.mark.parametrize("raw", [b"{bad\n", b"[]\n", b"{}\n", b"x" * 65537 + b"\n"])
 def test_bad_subprocess_configuration_returns_only_ndjson(raw):
-    result = subprocess.run([sys.executable, "-m", "mx4_linux.event_worker"], input=raw, capture_output=True, check=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "mx4_linux.event_worker"], input=raw, capture_output=True, check=True
+    )
     events = [json.loads(line) for line in result.stdout.splitlines()]
     assert [event["type"] for event in events] == ["error", "stopped"]
 
@@ -851,8 +875,12 @@ def test_fd_lines_preserves_commands_read_ahead_and_enforces_bounds():
 
 @pytest.mark.parametrize("raw", [b"[]\n", b"{}\n", b'{"device_id":"x","controls":[80]}\n'])
 def test_invalid_initial_configuration_exits_with_parent_stdin_still_open(raw):
-    process = subprocess.Popen([sys.executable, "-m", "mx4_linux.event_worker"], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "mx4_linux.event_worker"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
         process.stdin.write(raw)
         process.stdin.flush()
@@ -886,8 +914,9 @@ threading.Thread(target=_read_commands, args=(Reader(sys.stdin.fileno()), queue.
 started.wait()
 print('finished', flush=True)
 """
-    process = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
+        [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     try:
         assert process.wait(timeout=5) == 0
         assert process.stdout.read() == b"finished\n"
@@ -909,8 +938,9 @@ def unavailable():
 event_worker._load_solaar = unavailable
 event_worker.main()
 """
-    process = subprocess.Popen([sys.executable, "-c", program], stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(
+        [sys.executable, "-c", program], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
     try:
         process.stdin.write(json.dumps({"device_id": TARGET}).encode() + b"\n")
         process.stdin.flush()
@@ -938,73 +968,83 @@ def test_profile_transition_restores_native_mapping_and_retains_original_on_reac
     add_control(dev, 83)
     before = dict(dev.reporting)
     phases = []
+
     def read(*_):
         phases.append(dict(dev.reporting))
         if len(phases) == 1:
-            commands.put({'op': 'configure', 'config_id': 1, 'controls': [83, 416], 'ring_button': 416, 'raw_xy': True})
+            commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
         elif len(phases) == 2:
-            commands.put({'op': 'configure', 'config_id': 2, 'controls': [82, 416], 'ring_button': 416, 'raw_xy': True})
+            commands.put({"op": "configure", "config_id": 2, "controls": [82, 416], "ring_button": 416, "raw_xy": True})
         else:
-            commands.put({'op': 'stop'})
+            commands.put({"op": "stop"})
+
     api.base.read.side_effect = read
     assert run(dev, api, commands, events, controls=[82, 416])
     assert phases[0][82] == (0x105, 83) and phases[0][83] == before[83]
     assert phases[1][82] == before[82] and phases[1][83] == (0x105, 83)
     assert phases[2][82] == (0x105, 83) and phases[2][83] == before[83]
     assert dev.reporting == before
-    assert [e['config_id'] for e in events if e['type'] == 'configured'] == [1, 2]
+    assert [e["config_id"] for e in events if e["type"] == "configured"] == [1, 2]
 
 
 def test_profile_transition_defers_until_held_button_released_without_false_edges():
     dev, api, commands, events = setup_session()
     add_control(dev, 83)
     count = 0
+
     def read(*_):
         nonlocal count
         count += 1
         if count == 1:
-            dev.handle.notifications_hook(notification(data=struct.pack('!4H', 82, 0, 0, 0)))
-            commands.put({'op': 'configure', 'config_id': 1, 'controls': [83, 416], 'ring_button': 416, 'raw_xy': True})
+            dev.handle.notifications_hook(notification(data=struct.pack("!4H", 82, 0, 0, 0)))
+            commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
         elif count == 2:
             assert dev.reporting[82][0] & 1
-            assert not any(e['type'] == 'configured' for e in events)
-            dev.handle.notifications_hook(notification(data=b'\0' * 8))
+            assert not any(e["type"] == "configured" for e in events)
+            dev.handle.notifications_hook(notification(data=b"\0" * 8))
         else:
             assert not dev.reporting[82][0] & 1
-            commands.put({'op': 'stop'})
+            commands.put({"op": "stop"})
+
     api.base.read.side_effect = read
     assert run(dev, api, commands, events, controls=[82, 416])
-    assert [e for e in events if e['type'] == 'button'] == [
-        {'type': 'button', 'control': 82, 'pressed': True},
-        {'type': 'button', 'control': 82, 'pressed': False}]
+    assert [e for e in events if e["type"] == "button"] == [
+        {"type": "button", "control": 82, "pressed": True},
+        {"type": "button", "control": 82, "pressed": False},
+    ]
 
 
-@pytest.mark.parametrize('command', [
-    {'op': 'configure', 'controls': [80], 'config_id': 1},
-    {'op': 'configure', 'controls': [416], 'config_id': True},
-    {'op': 'configure', 'controls': [416], 'config_id': 1, 'raw_xy': 1},
-    {'op': 'configure', 'controls': [416], 'config_id': 1, 'device_id': 'other'},
-])
+@pytest.mark.parametrize(
+    "command",
+    [
+        {"op": "configure", "controls": [80], "config_id": 1},
+        {"op": "configure", "controls": [416], "config_id": True},
+        {"op": "configure", "controls": [416], "config_id": 1, "raw_xy": 1},
+        {"op": "configure", "controls": [416], "config_id": 1, "device_id": "other"},
+    ],
+)
 def test_invalid_profile_transition_stops_and_restores(command):
     dev, api, commands, events = setup_session()
     before = dict(dev.reporting)
     commands.put(command)
     assert not run(dev, api, commands, events)
     assert dev.reporting == before
-    assert events[-2]['type'] == 'error'
+    assert events[-2]["type"] == "error"
 
 
 def test_failed_profile_transition_restores_old_and_newly_touched_controls():
     dev, api, commands, events = setup_session()
     add_control(dev, 83)
     before = dict(dev.reporting)
+
     def read(*_):
-        commands.put({'op': 'configure', 'config_id': 1, 'controls': [83, 416], 'ring_button': 416, 'raw_xy': True})
+        commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
         dev.fail_after_write = len(dev.writes) + 2
+
     api.base.read.side_effect = read
     assert not run(dev, api, commands, events, controls=[82, 416])
     assert dev.reporting == before
-    assert not any(e['type'] == 'configured' for e in events)
+    assert not any(e["type"] == "configured" for e in events)
 
 
 def test_press_received_during_transition_snapshot_defers_before_any_write():
@@ -1013,55 +1053,61 @@ def test_press_received_during_transition_snapshot_defers_before_any_write():
     original = dev._feature_request
     trigger = False
     count = 0
+
     def request(feature, function, *data):
         nonlocal trigger
         if trigger and function == 0x20:
             trigger = False
-            dev.handle.notifications_hook(notification(data=struct.pack('!4H', 82, 0, 0, 0)))
+            dev.handle.notifications_hook(notification(data=struct.pack("!4H", 82, 0, 0, 0)))
         return original(feature, function, *data)
+
     def read(*_):
         nonlocal count, trigger
         count += 1
         if count == 1:
             trigger = True
-            commands.put({'op': 'configure', 'config_id': 1, 'controls': [83, 416], 'ring_button': 416, 'raw_xy': True})
+            commands.put({"op": "configure", "config_id": 1, "controls": [83, 416], "ring_button": 416, "raw_xy": True})
         elif count == 2:
             assert dev.reporting[82][0] & 1
-            assert not any(e['type'] == 'configured' for e in events)
-            dev.handle.notifications_hook(notification(data=b'\0' * 8))
+            assert not any(e["type"] == "configured" for e in events)
+            dev.handle.notifications_hook(notification(data=b"\0" * 8))
         else:
-            commands.put({'op': 'stop'})
+            commands.put({"op": "stop"})
+
     dev.feature_request.side_effect = request
     api.base.read.side_effect = read
     assert run(dev, api, commands, events, controls=[82, 416])
-    assert any(e['type'] == 'configured' for e in events)
+    assert any(e["type"] == "configured" for e in events)
 
 
 def test_malformed_configure_requires_explicit_control_and_reporting_fields():
     dev, api, commands, events = setup_session()
-    commands.put({'op': 'configure', 'config_id': 1})
+    commands.put({"op": "configure", "config_id": 1})
     assert not run(dev, api, commands, events)
     assert dev.reporting[416] == (0x104, 416)
 
 
 def test_journal_precedes_each_setter_and_clears_only_after_confirmed_stop(monkeypatch):
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
     original = dev._feature_request
+
     def request(feature, function, *args):
         if feature == FEATURE and function == 0x30:
             # Both acquire and restore have a durable original snapshot first.
-            record = Ownership('unit:a1b2c3d4').read()
-            assert record and record['controls'][0]['flags'] == 0x104
+            record = Ownership("unit:a1b2c3d4").read()
+            assert record and record["controls"][0]["flags"] == 0x104
         return original(feature, function, *args)
+
     dev.feature_request.side_effect = request
     assert run(dev, api, commands, events)
-    assert events[-1]['restored'] is True
-    assert Ownership('unit:a1b2c3d4').read() is None
+    assert events[-1]["restored"] is True
+    assert Ownership("unit:a1b2c3d4").read() is None
 
 
 def test_persistence_failure_before_setter_does_not_change_firmware(monkeypatch):
-    monkeypatch.setattr('mx4_linux.reporting_state.atomic_json', Mock(side_effect=OSError('disk full')))
+    monkeypatch.setattr("mx4_linux.reporting_state.atomic_json", Mock(side_effect=OSError("disk full")))
     dev, api, commands, events = setup_session()
     assert not run(dev, api, commands, events)
     assert dev.writes == []
@@ -1069,16 +1115,17 @@ def test_persistence_failure_before_setter_does_not_change_firmware(monkeypatch)
 
 def test_orphan_recovers_before_new_baseline_and_already_restored_needs_no_write():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 416, 17)
     dev.reporting[416] = (0x115, 416)
     assert run(dev, api, commands, events)
     assert dev.reporting[416] == (0x104, 416)
     assert dev.writes[:2] == [(416, 32, 0), (416, 2, 0)]
-    assert Ownership('unit:a1b2c3d4').read() is None
+    assert Ownership("unit:a1b2c3d4").read() is None
     before = list(dev.writes)
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 416, 17)
         worker.recover_reporting(dev, api, owner)
         assert owner.read() is None
@@ -1087,26 +1134,28 @@ def test_orphan_recovers_before_new_baseline_and_already_restored_needs_no_write
 
 def test_orphan_mapping_conflict_validated_before_any_recovery_write():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(82, 0x104, 83, 1)
         owner.touch(416, 0x104, 416, 17)
     dev.reporting[82] = (0x105, 83)
     dev.reporting[416] = (0x115, 86)
     assert not run(dev, api, commands, events)
     assert dev.writes == []
-    assert events[-1]['restored'] is False
-    assert Ownership('unit:a1b2c3d4').read()
+    assert events[-1]["restored"] is False
+    assert Ownership("unit:a1b2c3d4").read()
 
 
 def test_reset_volatile_remap_with_original_flags_clears_journal_without_conflict():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 86, 17)
     # The remap target reset to the CID itself, and the owned bits are already original.
     dev.reporting[416] = (0x104, 416)
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         worker.recover_reporting(dev, api, owner)
         assert owner.read() is None
     assert dev.writes == []
@@ -1114,11 +1163,12 @@ def test_reset_volatile_remap_with_original_flags_clears_journal_without_conflic
 
 def test_reset_remap_still_conflicts_while_an_owned_bit_needs_restoring():
     from mx4_linux.reporting_state import Ownership, OwnershipConflict
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 86, 17)
     dev.reporting[416] = (0x105, 416)
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         with pytest.raises(OwnershipConflict):
             worker.recover_reporting(dev, api, owner)
         assert owner.read()
@@ -1127,65 +1177,74 @@ def test_reset_remap_still_conflicts_while_an_owned_bit_needs_restoring():
 
 def test_reporting_lock_contention_never_writes():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4'):
+    with Ownership("unit:a1b2c3d4"):
         assert not run(dev, api, commands, events)
     assert not dev.writes
-    assert events[-1]['restored'] is None
+    assert events[-1]["restored"] is None
 
 
 def test_fresh_identity_change_stops_before_setter_and_keeps_orphan():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
     original = dev._feature_request
     id_reads = 0
+
     def requests(feature, function, *args):
         nonlocal id_reads
         if feature == 3:
             id_reads += 1
             if id_reads > 2:
-                return b'\0' + bytes.fromhex('d1e2f3a4') + b'\0' * 8
+                return b"\0" + bytes.fromhex("d1e2f3a4") + b"\0" * 8
         return original(feature, function, *args)
+
     dev.feature_request.side_effect = requests
     assert not run(dev, api, commands, events)
     assert len(dev.writes) <= 1
-    assert Ownership('unit:a1b2c3d4').read()
+    assert Ownership("unit:a1b2c3d4").read()
 
 
 def test_restore_timeout_after_firmware_change_can_be_confirmed_live():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
     # Enabling writes two flags; the first restore write changes firmware then
     # raises. Its live original value still authorizes confirmed cleanup.
     dev.fail_after_write = 3
     assert run(dev, api, commands, events)
-    assert events[-1]['restored'] is True
+    assert events[-1]["restored"] is True
     assert dev.reporting[416] == (0x104, 416)
-    assert Ownership('unit:a1b2c3d4').read() is None
+    assert Ownership("unit:a1b2c3d4").read() is None
 
 
 def test_external_owned_bit_change_is_not_reasserted_by_reconfiguration():
     dev, api, commands, events = setup_session()
     changed_at = []
+
     def emit(event):
         events.append(event)
-        if event['type'] == 'ready':
+        if event["type"] == "ready":
             flags, mapping = dev.reporting[416]
             dev.reporting[416] = (flags & ~16, mapping)
             changed_at.append(len(dev.writes))
-            commands.put({'op': 'configure', 'config_id': 1, 'controls': [416], 'ring_button': 416, 'raw_xy': True})
-    assert not worker.run({'device_id': TARGET}, api, commands, emit)
-    assert not any(event['type'] == 'configured' for event in events)
+            commands.put({"op": "configure", "config_id": 1, "controls": [416], "ring_button": 416, "raw_xy": True})
+
+    assert not worker.run({"device_id": TARGET}, api, commands, emit)
+    assert not any(event["type"] == "configured" for event in events)
     # Cleanup may restore the remaining diverted bit, but never re-enable RAW_XY.
-    assert all(not (change & 16) for _cid, change, _mapping in dev.writes[changed_at[0]:])
+    assert all(not (change & 16) for _cid, change, _mapping in dev.writes[changed_at[0] :])
 
 
-@pytest.mark.parametrize('swap_on_reporting_read', [1, 2, 3])
+@pytest.mark.parametrize("swap_on_reporting_read", [1, 2, 3])
 def test_recovery_never_clears_original_journal_using_reused_slot_readback(swap_on_reporting_read):
     from mx4_linux.reporting_state import Ownership
+
     dev, api, _commands, _events = setup_session()
     original = dev._feature_request
     reporting_reads = 0
+
     def request(feature, function, *args):
         nonlocal reporting_reads
         if feature == FEATURE and function == 0x20:
@@ -1193,13 +1252,14 @@ def test_recovery_never_clears_original_journal_using_reused_slot_readback(swap_
             if reporting_reads == swap_on_reporting_read:
                 # Another mouse now answers the same receiver slot with flags
                 # that coincidentally match the original mouse's baseline.
-                dev.id = dev.unitId = 'd1e2f3a4'
+                dev.id = dev.unitId = "d1e2f3a4"
         return original(feature, function, *args)
+
     dev.feature_request.side_effect = request
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 416, 17)
         before = owner.path.read_bytes()
-        with pytest.raises(RuntimeError, match='identity|restore'):
+        with pytest.raises(RuntimeError, match="identity|restore"):
             worker.recover_reporting(dev, api, owner)
         assert owner.path.read_bytes() == before
     assert dev.writes == []
@@ -1207,10 +1267,11 @@ def test_recovery_never_clears_original_journal_using_reused_slot_readback(swap_
 
 def test_even_empty_recovery_requires_fresh_matching_unit_identity():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, _commands, _events = setup_session()
-    dev.id = dev.unitId = 'd1e2f3a4'
-    with Ownership('unit:a1b2c3d4') as owner:
-        with pytest.raises(RuntimeError, match='identity'):
+    dev.id = dev.unitId = "d1e2f3a4"
+    with Ownership("unit:a1b2c3d4") as owner:
+        with pytest.raises(RuntimeError, match="identity"):
             worker.recover_reporting(dev, api, owner)
         assert owner.read() is None
     assert dev.writes == []
@@ -1218,16 +1279,19 @@ def test_even_empty_recovery_requires_fresh_matching_unit_identity():
 
 def test_recovery_persistence_failure_is_fatal_even_if_later_flags_would_match():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, _commands, _events = setup_session()
     dev.reporting[416] = (0x115, 416)
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 416, 17)
         before = owner.path.read_bytes()
+
         def failed_touch(*_args):
             dev.reporting[416] = (0x104, 416)
-            raise OSError('Journal fsync failed')
+            raise OSError("Journal fsync failed")
+
         owner.touch = failed_touch
-        with pytest.raises(OSError, match='fsync'):
+        with pytest.raises(OSError, match="fsync"):
             worker.recover_reporting(dev, api, owner)
         assert owner.path.read_bytes() == before
     assert not dev.writes
@@ -1237,8 +1301,10 @@ def test_manual_idle_session_has_no_reporting_writes_but_keeps_ownership():
     dev, api, commands, events = setup_session()
     assert run(dev, api, commands, events, controls=[], ring_button=None, raw_xy=False)
     assert dev.writes == []
-    assert events == [{'type': 'ready', 'controls': [], 'ring_button': None, 'raw_xy': False},
-                      {'type': 'stopped', 'restored': True}]
+    assert events == [
+        {"type": "ready", "controls": [], "ring_button": None, "raw_xy": False},
+        {"type": "stopped", "restored": True},
+    ]
 
 
 def test_trigger_transitions_to_ordinary_idle_and_new_trigger_restore_exactly():
@@ -1247,21 +1313,30 @@ def test_trigger_transitions_to_ordinary_idle_and_new_trigger_restore_exactly():
     before = dict(dev.reporting)
     phases = []
     changes = [([416], None, False), ([], None, False), ([83], 83, True), ([416], 416, True)]
+
     def read(*_):
         phases.append(dict(dev.reporting))
         if len(phases) <= len(changes):
             controls, trigger, raw = changes[len(phases) - 1]
-            commands.put({'op': 'configure', 'config_id': len(phases), 'controls': controls,
-                          'ring_button': trigger, 'raw_xy': raw})
+            commands.put(
+                {
+                    "op": "configure",
+                    "config_id": len(phases),
+                    "controls": controls,
+                    "ring_button": trigger,
+                    "raw_xy": raw,
+                }
+            )
         else:
-            commands.put({'op': 'stop'})
+            commands.put({"op": "stop"})
+
     api.base.read.side_effect = read
     assert run(dev, api, commands, events)
     assert phases[1][416][0] & 1 and not phases[1][416][0] & 16
     assert phases[2] == before
     assert phases[3][83][0] & 17 == 17 and phases[3][416] == before[416]
     assert dev.reporting == before
-    assert [e['config_id'] for e in events if e['type'] == 'configured'] == [1, 2, 3, 4]
+    assert [e["config_id"] for e in events if e["type"] == "configured"] == [1, 2, 3, 4]
 
 
 def test_null_trigger_cannot_request_raw_motion():
@@ -1272,42 +1347,45 @@ def test_null_trigger_cannot_request_raw_motion():
 
 def test_idle_manual_session_recovers_orphan_and_refuses_owned_lock():
     from mx4_linux.reporting_state import Ownership
+
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4') as owner:
+    with Ownership("unit:a1b2c3d4") as owner:
         owner.touch(416, 0x104, 416, 17)
     dev.reporting[416] = (0x115, 416)
     assert run(dev, api, commands, events, controls=[], ring_button=None, raw_xy=False)
     assert dev.reporting[416] == (0x104, 416)
     assert len(dev.writes) == 2  # Recovery only; idle acquisition makes no setters.
-    assert Ownership('unit:a1b2c3d4').read() is None
+    assert Ownership("unit:a1b2c3d4").read() is None
     dev, api, commands, events = setup_session()
-    with Ownership('unit:a1b2c3d4'):
+    with Ownership("unit:a1b2c3d4"):
         assert not run(dev, api, commands, events, controls=[], ring_button=None, raw_xy=False)
-    assert dev.writes == [] and events[-1]['restored'] is None
+    assert dev.writes == [] and events[-1]["restored"] is None
 
 
 def test_trigger_to_manual_ordinary_waits_for_held_release_before_ack():
     dev, api, commands, events = setup_session()
     before = dict(dev.reporting)
     phases = 0
+
     def read(*_):
         nonlocal phases
         phases += 1
         if phases == 1:
-            dev.handle.notifications_hook(notification(data=struct.pack('!4H', 416, 0, 0, 0)))
-            commands.put({'op': 'configure', 'config_id': 1, 'controls': [416], 'ring_button': None, 'raw_xy': False})
+            dev.handle.notifications_hook(notification(data=struct.pack("!4H", 416, 0, 0, 0)))
+            commands.put({"op": "configure", "config_id": 1, "controls": [416], "ring_button": None, "raw_xy": False})
         elif phases == 2:
-            assert not any(e['type'] == 'configured' for e in events)
+            assert not any(e["type"] == "configured" for e in events)
             assert dev.reporting[416][0] & 17 == 17
-            dev.handle.notifications_hook(notification(data=b'\0' * 8))
+            dev.handle.notifications_hook(notification(data=b"\0" * 8))
         else:
             assert dev.reporting[416][0] & 1 and not dev.reporting[416][0] & 16
-            commands.put({'op': 'stop'})
+            commands.put({"op": "stop"})
+
     api.base.read.side_effect = read
     assert run(dev, api, commands, events)
-    types = [e['type'] for e in events]
-    release = next(i for i,e in enumerate(events) if e['type'] == 'button' and not e['pressed'])
-    assert release < types.index('configured')
+    types = [e["type"] for e in events]
+    release = next(i for i, e in enumerate(events) if e["type"] == "button" and not e["pressed"])
+    assert release < types.index("configured")
     assert dev.reporting == before
 
 
@@ -1315,10 +1393,12 @@ def test_new_trigger_lost_ack_restores_old_and_new_originals():
     dev, api, commands, events = setup_session()
     add_control(dev, 83)
     before = dict(dev.reporting)
+
     def read(*_):
         dev.fail_after_write = len(dev.writes) + 1
-        commands.put({'op': 'configure', 'config_id': 1, 'controls': [83], 'ring_button': 83, 'raw_xy': True})
+        commands.put({"op": "configure", "config_id": 1, "controls": [83], "ring_button": 83, "raw_xy": True})
+
     api.base.read.side_effect = read
     assert not run(dev, api, commands, events)
-    assert dev.reporting == before and events[-1]['restored'] is True
-    assert not any(e['type'] == 'configured' for e in events)
+    assert dev.reporting == before and events[-1]["restored"] is True
+    assert not any(e["type"] == "configured" for e in events)

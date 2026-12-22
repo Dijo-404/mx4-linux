@@ -36,7 +36,7 @@ def test_wheel_integrates_the_same_distance_at_different_frame_rates():
 def test_wheel_bounds_impulses_and_stops_after_settling():
     wheel = WheelMotion()
     wheel.impulse(10000)
-    wheel.impulse(float('nan'))
+    wheel.impulse(float("nan"))
     assert wheel.velocity == 24
     wheel.advance(1)
     assert not wheel.advance(10)

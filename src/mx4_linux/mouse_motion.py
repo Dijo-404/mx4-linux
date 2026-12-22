@@ -32,14 +32,14 @@ class OrbitMotion:
         dt = max(0.0, min(0.1, now - self.updated))
         self.updated = now
         self.phase = (self.phase + dt * 2 * pi / 12) % (2 * pi)
-        target = .68 * sin(self.phase) + .30 * self.pointer
-        self.pose += (target - self.pose) * (1 - exp(-dt / .26))
+        target = 0.68 * sin(self.phase) + 0.30 * self.pointer
+        self.pose += (target - self.pose) * (1 - exp(-dt / 0.26))
         return self.pose
 
 
 def sample_pose(frames, pose):
     """Return adjacent baked poses and their shared image/anchor interpolation."""
-    index = (max(-1.0, min(1.0, pose)) + 1) * .5 * (len(frames) - 1)
+    index = (max(-1.0, min(1.0, pose)) + 1) * 0.5 * (len(frames) - 1)
     lower = min(len(frames) - 1, int(index))
     upper = min(len(frames) - 1, lower + 1)
     return frames[lower], frames[upper], index - lower
@@ -47,5 +47,5 @@ def sample_pose(frames, pose):
 
 def anchor_position(frames, pose, name):
     first, second, blend = sample_pose(frames, pose)
-    a, b = first['anchors'][name], second['anchors'][name]
+    a, b = first["anchors"][name], second["anchors"][name]
     return (a[0] + (b[0] - a[0]) * blend, a[1] + (b[1] - a[1]) * blend)

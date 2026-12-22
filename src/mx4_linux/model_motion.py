@@ -10,18 +10,18 @@ from math import acos, cos, exp, hypot, isfinite, pi, sin, tau
 
 
 IDENTITY = (1.0, 0.0, 0.0, 0.0)
-DRAG_RADIANS_PER_PIXEL = .008
-MIN_ZOOM = .7
+DRAG_RADIANS_PER_PIXEL = 0.008
+MIN_ZOOM = 0.7
 MAX_ZOOM = 1.6
-FRICTION = 3.2       # 1/s; a released flick coasts for about a second
-MIN_SPIN = .08       # rad/s; slower coasting stops
-MAX_SPIN = 14.0      # rad/s
+FRICTION = 3.2  # 1/s; a released flick coasts for about a second
+MIN_SPIN = 0.08  # rad/s; slower coasting stops
+MAX_SPIN = 14.0  # rad/s
 REVEAL_SECONDS = 1.3
 SWAY_PERIOD = 12.0
-SWAY_DELAY = 2.5     # idle seconds before the sway blends back in
-SWAY_RAMP = 1.6      # seconds to blend the sway in or out
-TILT = (.20, .14)    # pointer lean in radians at the viewport edge (yaw, pitch)
-TILT_RATE = 8.0      # 1/s; how quickly the lean follows the pointer
+SWAY_DELAY = 2.5  # idle seconds before the sway blends back in
+SWAY_RAMP = 1.6  # seconds to blend the sway in or out
+TILT = (0.20, 0.14)  # pointer lean in radians at the viewport edge (yaw, pitch)
+TILT_RATE = 8.0  # 1/s; how quickly the lean follows the pointer
 
 
 def normalize_quaternion(value):
@@ -29,13 +29,13 @@ def normalize_quaternion(value):
     try:
         components = tuple(float(component) for component in value)
     except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError('Expected four finite quaternion components') from error
+        raise ValueError("Expected four finite quaternion components") from error
     if len(components) != 4 or not all(isfinite(component) for component in components):
-        raise ValueError('Expected four finite quaternion components')
+        raise ValueError("Expected four finite quaternion components")
     # Scaling before computing length also handles very large finite inputs.
     scale = max(abs(component) for component in components)
     if not scale:
-        raise ValueError('A zero quaternion has no orientation')
+        raise ValueError("A zero quaternion has no orientation")
     scaled = tuple(component / scale for component in components)
     length = hypot(*scaled)
     return tuple(component / length for component in scaled)
@@ -45,19 +45,21 @@ def quaternion_multiply(first, second):
     """Compose unit rotations; ``second`` is applied before ``first``."""
     w, x, y, z = first
     a, b, c, d = second
-    return normalize_quaternion((
-        w * a - x * b - y * c - z * d,
-        w * b + x * a + y * d - z * c,
-        w * c - x * d + y * a + z * b,
-        w * d + x * c - y * b + z * a,
-    ))
+    return normalize_quaternion(
+        (
+            w * a - x * b - y * c - z * d,
+            w * b + x * a + y * d - z * c,
+            w * c - x * d + y * a + z * b,
+            w * d + x * c - y * b + z * a,
+        )
+    )
 
 
 def axis_quaternion(axis, angle):
     """Build a scene-axis rotation, with ``angle`` in radians."""
-    half = (angle % tau) * .5
+    half = (angle % tau) * 0.5
     components = [cos(half), 0.0, 0.0, 0.0]
-    components['xyz'.index(axis) + 1] = sin(half)
+    components["xyz".index(axis) + 1] = sin(half)
     return tuple(components)
 
 
@@ -67,7 +69,7 @@ def quaternion_slerp(first, second, progress):
     if dot < 0:
         second = tuple(-component for component in second)
         dot = -dot
-    if dot > .9995:
+    if dot > 0.9995:
         return normalize_quaternion(tuple(a + (b - a) * progress for a, b in zip(first, second)))
     angle = acos(max(-1.0, min(1.0, dot)))
     denominator = sin(angle)
@@ -87,8 +89,8 @@ def quaternion_bezier(controls, progress):
 def _backward_controls(source, target):
     points = (
         source,
-        quaternion_multiply(axis_quaternion('x', pi / 2), source),
-        quaternion_multiply(axis_quaternion('x', -pi / 3), target),
+        quaternion_multiply(axis_quaternion("x", pi / 2), source),
+        quaternion_multiply(axis_quaternion("x", -pi / 3), target),
         target,
     )
     # Pick a consistent quaternion lift along the control polygon. The shipped
@@ -122,11 +124,11 @@ class ModelMotion:
     are cumulative GTK gesture offsets, not deltas between successive events.
     """
 
-    def __init__(self, orientation=IDENTITY, duration=.65):
+    def __init__(self, orientation=IDENTITY, duration=0.65):
         self.orientation = normalize_quaternion(orientation)
         self.home = self.orientation
         self.zoom = 1.0
-        self.duration = float(duration) if _finite(duration) and duration > 0 else .65
+        self.duration = float(duration) if _finite(duration) and duration > 0 else 0.65
         self.active = False
         self.dragging = False
         self.spin = None
@@ -195,8 +197,10 @@ class ModelMotion:
         self._updated = now
         if not self.active:
             yaw, pitch = self.spin
-            self.orientation = quaternion_multiply(quaternion_multiply(
-                axis_quaternion('y', yaw * delta), axis_quaternion('x', pitch * delta)), self.orientation)
+            self.orientation = quaternion_multiply(
+                quaternion_multiply(axis_quaternion("y", yaw * delta), axis_quaternion("x", pitch * delta)),
+                self.orientation,
+            )
             decay = exp(-FRICTION * delta)
             self.spin = (yaw * decay, pitch * decay) if hypot(yaw, pitch) * decay >= MIN_SPIN else None
             if self.spin is None:
@@ -207,9 +211,12 @@ class ModelMotion:
         if self._elapsed >= self.duration - 1e-9:
             progress = 1.0
         # Zero velocity and acceleration at both endpoints, independent of FPS.
-        eased = progress ** 3 * (progress * (progress * 6 - 15) + 10)
-        self.orientation = (quaternion_bezier(self._controls, eased) if self._controls
-                            else quaternion_slerp(self._source, self._target, eased))
+        eased = progress**3 * (progress * (progress * 6 - 15) + 10)
+        self.orientation = (
+            quaternion_bezier(self._controls, eased)
+            if self._controls
+            else quaternion_slerp(self._source, self._target, eased)
+        )
         if progress >= 1:
             self.orientation = self._target
             self.active = False
@@ -239,8 +246,8 @@ class ModelMotion:
         if not self.dragging or not (_finite(dx) and _finite(dy)):
             return False
         rotation = quaternion_multiply(
-            axis_quaternion('y', dx * DRAG_RADIANS_PER_PIXEL),
-            axis_quaternion('x', dy * DRAG_RADIANS_PER_PIXEL),
+            axis_quaternion("y", dx * DRAG_RADIANS_PER_PIXEL),
+            axis_quaternion("x", dy * DRAG_RADIANS_PER_PIXEL),
         )
         self.orientation = quaternion_multiply(rotation, self._drag_source)
         return True
@@ -254,9 +261,8 @@ class ModelMotion:
             return False
         self.stop()
         self.dragging = False
-        rotation = quaternion_multiply(
-            axis_quaternion('y', yaw), axis_quaternion('x', pitch))
-        rotation = quaternion_multiply(axis_quaternion('z', roll), rotation)
+        rotation = quaternion_multiply(axis_quaternion("y", yaw), axis_quaternion("x", pitch))
+        rotation = quaternion_multiply(axis_quaternion("z", roll), rotation)
         self.orientation = quaternion_multiply(rotation, self.orientation)
         return True
 
@@ -265,7 +271,7 @@ class ModelMotion:
         if not _finite(delta):
             return False
         previous = self.zoom
-        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom * exp(-max(-100, min(100, delta)) * .1)))
+        self.zoom = max(MIN_ZOOM, min(MAX_ZOOM, self.zoom * exp(-max(-100, min(100, delta)) * 0.1)))
         return previous != self.zoom
 
     def reset(self, *, animate=True, now=None):
@@ -297,8 +303,7 @@ class Showcase:
 
     @property
     def active(self):
-        return (self.sway or self.reveal < REVEAL_SECONDS or self.weight > 0
-                or self.tilt != self.target)
+        return self.sway or self.reveal < REVEAL_SECONDS or self.weight > 0 or self.tilt != self.target
 
     @property
     def steady(self):
@@ -323,7 +328,7 @@ class Showcase:
             self._updated = max(float(now), self._updated or 0.0)
             return True
         # A stalled frame never throws the sway or lean forward in one jump.
-        delta = min(float(now) - self._updated, .1)
+        delta = min(float(now) - self._updated, 0.1)
         self._updated = float(now)
         self.reveal = min(REVEAL_SECONDS, self.reveal + delta)
         self.idle += delta
@@ -333,25 +338,24 @@ class Showcase:
         if self.weight:
             self.phase = (self.phase + delta * tau / SWAY_PERIOD) % tau
         follow = 1 - exp(-TILT_RATE * delta)
-        self.tilt = tuple(b if abs(b - a) < 1e-4 else a + (b - a) * follow
-                          for a, b in zip(self.tilt, self.target))
+        self.tilt = tuple(b if abs(b - a) < 1e-4 else a + (b - a) * follow for a, b in zip(self.tilt, self.target))
         return self.active
 
     def _remaining(self):
         # Ease-out-back: the entrance turn overshoots by a few degrees, then settles.
         p = self.reveal / REVEAL_SECONDS - 1
-        return -(1.9 * p ** 3 + .9 * p ** 2)
+        return -(1.9 * p**3 + 0.9 * p**2)
 
     def offset(self):
         turn = self._remaining()
         w = self.weight * self.weight * (3 - 2 * self.weight)
-        yaw = -1.1 * turn + w * .30 * sin(self.phase) + self.tilt[0]
-        pitch = .35 * turn + w * .06 * sin(2 * self.phase) + self.tilt[1]
-        return quaternion_multiply(axis_quaternion('y', yaw), axis_quaternion('x', pitch))
+        yaw = -1.1 * turn + w * 0.30 * sin(self.phase) + self.tilt[0]
+        pitch = 0.35 * turn + w * 0.06 * sin(2 * self.phase) + self.tilt[1]
+        return quaternion_multiply(axis_quaternion("y", yaw), axis_quaternion("x", pitch))
 
     def scale(self):
         p = min(1.0, self.reveal / REVEAL_SECONDS)
-        return 1 - .12 * (1 - p) ** 3
+        return 1 - 0.12 * (1 - p) ** 3
 
     def bake(self):
         """Return the visible offset and clear it, before direct manipulation."""

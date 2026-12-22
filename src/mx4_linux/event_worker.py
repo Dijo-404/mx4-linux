@@ -87,11 +87,11 @@ class _FDLines:
 class _NotificationHandle(int):
     """Preserve notifications encountered inside synchronous Solaar requests.
 
-Solaar requests drain the input queue before writing and while awaiting a
-reply. Its supported ``notifications_hook`` handle interface lets those reads
-use the same decoder as the event loop. An int subclass retains its normal
-handle ownership/closing behavior and does not open another hidraw handle.
-"""
+    Solaar requests drain the input queue before writing and while awaiting a
+    reply. Its supported ``notifications_hook`` handle interface lets those reads
+    use the same decoder as the event loop. An int subclass retains its normal
+    handle ownership/closing behavior and does not open another hidraw handle.
+    """
 
     def __new__(cls, handle, hook):
         result = super().__new__(cls, handle)
@@ -175,11 +175,15 @@ class _ThumbDecoder:
         self.active = False
 
     def __call__(self, notification):
-        if (not self.active or notification.devnumber != self.number or notification.sub_id != self.index
-                or notification.address != 0):
+        if (
+            not self.active
+            or notification.devnumber != self.number
+            or notification.sub_id != self.index
+            or notification.address != 0
+        ):
             return
         data = notification.data
-        if (not isinstance(data, bytes) or len(data) not in (6, 16) or any(data[6:]) or data[4] > 3):
+        if not isinstance(data, bytes) or len(data) not in (6, 16) or any(data[6:]) or data[4] > 3:
             return
         rotation, timestamp, status, flags = struct.unpack("!hHBB", data[:6])
         self.emit({"type": "thumb", "rotation": rotation, "timestamp": timestamp, "status": status, "flags": flags})
@@ -188,7 +192,9 @@ class _ThumbDecoder:
 def _reporting(dev, api, key):
     """Require an addressed, live reply; Solaar's fallback defaults are unsafe."""
     cid = int(key._cid)
-    reply = dev.feature_request(api.hidpp20_constants.SupportedFeature.REPROG_CONTROLS_V4, 0x20, *struct.pack("!H", cid))
+    reply = dev.feature_request(
+        api.hidpp20_constants.SupportedFeature.REPROG_CONTROLS_V4, 0x20, *struct.pack("!H", cid)
+    )
     if not reply or len(reply) < 5:
         raise RuntimeError(f"No live reporting reply for control {cid}")
     returned, low_flags, mapped_to = struct.unpack("!HBH", reply[:5])
@@ -265,15 +271,18 @@ def recover_reporting(dev, api, ownership):
     if record is None:
         return
     controls = [item["cid"] for item in record["controls"]]
-    selected = {int(key._cid): (key, flags, mapping) for key, flags, mapping in
-                _selected_keys(dev, api, controls, 416, False)}
+    selected = {
+        int(key._cid): (key, flags, mapping) for key, flags, mapping in _selected_keys(dev, api, controls, 416, False)
+    }
     require_identity(dev, ownership.stable_id)
     for item in record["controls"]:
         key, flags, mapping = selected[item["cid"]]
         # A changed mapping only conflicts when an owned bit still needs a write;
         # a volatile remap reset to default leaves nothing of ours to restore.
         if mapping != item["mapping"] and flags & item["touched"] != item["flags"] & item["touched"]:
-            raise OwnershipConflict("Previous reporting mapping conflicts with the current mouse; recovery remains pending.")
+            raise OwnershipConflict(
+                "Previous reporting mapping conflicts with the current mouse; recovery remains pending."
+            )
         if item["touched"] & 16 and api.hidpp20.KeyFlag.RAW_XY not in key.flags:
             raise OwnershipConflict("Previous raw reporting capability is unavailable; recovery remains pending.")
     # Validate both feature families before restoring either.
@@ -316,7 +325,9 @@ def recover_reporting(dev, api, ownership):
         except Exception as exc:
             failures.append("thumb wheel: " + str(exc))
     if failures:
-        raise RuntimeError("Could not restore mouse reporting; wake/reconnect this mouse and retry recovery. " + "; ".join(failures))
+        raise RuntimeError(
+            "Could not restore mouse reporting; wake/reconnect this mouse and retry recovery. " + "; ".join(failures)
+        )
     # Even an already-native/no-setter path must never clear another unit's
     # original snapshot after a receiver-slot change during its final GET.
     require_identity(dev, ownership.stable_id)
@@ -325,6 +336,7 @@ def recover_reporting(dev, api, ownership):
 
 def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, ownership, outcome, thumb=False):
     from logitech_receiver import exceptions
+
     feature = api.hidpp20_constants.SupportedFeature.REPROG_CONTROLS_V4
     index = dev.features[feature] if dev.features is not None else None
     if type(index) is not int or not 0 < index < 256:
@@ -336,16 +348,23 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
     thumb_decoder = _ThumbDecoder(dev.number, None, emit)
     original = owner.handle
     heartbeat = float("inf")
+
     def decode(notification):
         nonlocal heartbeat
         decoder(notification)
         thumb_decoder(notification)
         data = notification.data
-        if (notification.sub_id == _LINK_NOTIFICATION and notification.devnumber == dev.number
-                and isinstance(data, bytes) and data and not data[0] & 0x40):
+        if (
+            notification.sub_id == _LINK_NOTIFICATION
+            and notification.devnumber == dev.number
+            and isinstance(data, bytes)
+            and data
+            and not data[0] & 0x40
+        ):
             # Link established: verify reporting on the next loop pass, never
             # with HID I/O inside a hook that runs within Solaar requests.
             heartbeat = 0.0
+
     handle = _NotificationHandle(original, decode)
     owner.handle = handle
     snapshots = {}
@@ -356,12 +375,15 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
     haptic = []
     haptic_retry_at, haptic_warned = 0.0, False
     thumb_snapshot, thumb_expected, thumb_details = None, None, None
+
     def transition(selected, selected_ring, selected_raw, selected_thumb=False):
         nonlocal thumb_snapshot, thumb_expected, thumb_details
         thumb_decoder.active = False
         # Read and validate additions AND removals before the first write.
-        live = {int(key._cid): (key, flags, mapping) for key, flags, mapping in
-                _selected_keys(dev, api, selected, selected_ring, selected_raw)}
+        live = {
+            int(key._cid): (key, flags, mapping)
+            for key, flags, mapping in _selected_keys(dev, api, selected, selected_ring, selected_raw)
+        }
         for cid in active - set(selected):
             key = snapshots[cid][0]
             flags, mapping = _reporting(dev, api, key)
@@ -373,9 +395,14 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
             # at native or at their original value are re-applied below. Only another
             # pattern is a foreign owner. shortcut: a tool writing exactly native
             # looks like a reset and is re-diverted; Solaar does so only on reconnect.
-            if (cid in expected_owned and flags & (diversion | raw)
-                    not in (expected_owned[cid], 0, snapshots[cid][1] & (diversion | raw))):
-                raise OwnershipConflict(f"Control {cid} reporting changed outside this integration; use Recover or enable integration explicitly to continue")
+            if cid in expected_owned and flags & (diversion | raw) not in (
+                expected_owned[cid],
+                0,
+                snapshots[cid][1] & (diversion | raw),
+            ):
+                raise OwnershipConflict(
+                    f"Control {cid} reporting changed outside this integration; use Recover or enable integration explicitly to continue"
+                )
             snapshots.setdefault(cid, [key, flags, mapping, 0])
         # Snapshot/validate thumb additions and removals before either family mutates.
         if selected_thumb or thumb_snapshot is not None:
@@ -383,10 +410,14 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
             status = thumb_status(dev)
             require_identity(dev, ownership.stable_id)
             if thumb_expected is not None and status[0] & 1 not in (thumb_expected, 0):
-                raise OwnershipConflict("Thumb reporting changed outside this integration; use Recover or enable integration explicitly to continue")
+                raise OwnershipConflict(
+                    "Thumb reporting changed outside this integration; use Recover or enable integration explicitly to continue"
+                )
             if thumb_snapshot is None:
                 if status[0] & 1:
-                    raise OwnershipConflict("Thumb wheel is already diverted by another owner; restore it before enabling this assignment")
+                    raise OwnershipConflict(
+                        "Thumb wheel is already diverted by another owner; restore it before enabling this assignment"
+                    )
                 thumb_snapshot = status
             thumb_details = details
         relevant = active | set(selected)
@@ -442,8 +473,10 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
         transition(controls, ring, raw_xy, thumb)
         if stop_event.is_set():
             raise _StopRequested()
+
         def thumb_ack(enabled):
             return {**(thumb_details or {}), "diverted": enabled}
+
         ready = {"type": "ready", "controls": controls, "ring_button": ring, "raw_xy": raw_xy}
         if thumb or thumb_snapshot is not None:
             ready["thumb_wheel"] = thumb_ack(thumb)
@@ -474,23 +507,40 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     except _HapticUnavailable as error:
                         # Recheck the mouse later: its level may be raised or the link may recover.
                         haptic.clear()
-                        haptic_retry_at = (float("inf") if isinstance(error, _HapticUnsupported)
-                                           else time.monotonic() + _HAPTIC_RETRY_SECONDS)
+                        haptic_retry_at = (
+                            float("inf")
+                            if isinstance(error, _HapticUnsupported)
+                            else time.monotonic() + _HAPTIC_RETRY_SECONDS
+                        )
                         _LOG.debug("Optional haptic feedback unavailable", exc_info=True)
                         if not haptic_warned:
                             haptic_warned = True
-                            emit({"type": "warning", "source": "haptic", "message":
-                                  "Haptic feedback is unavailable. Mouse integration remains enabled. " + str(error)})
+                            emit(
+                                {
+                                    "type": "warning",
+                                    "source": "haptic",
+                                    "message": "Haptic feedback is unavailable. Mouse integration remains enabled. "
+                                    + str(error),
+                                }
+                            )
                     except ValueError as error:
                         emit({"type": "warning", "source": "haptic", "message": str(error)})
                     else:
                         if haptic_warned:
                             haptic_warned = False
-                            emit({"type": "warning", "source": "haptic", "message": "Haptic feedback is available again."})
+                            emit(
+                                {
+                                    "type": "warning",
+                                    "source": "haptic",
+                                    "message": "Haptic feedback is available again.",
+                                }
+                            )
                 elif command.get("op") == "configure":
-                    if (set(command) - {"thumb_wheel"} != {"op", "config_id", "controls", "ring_button", "raw_xy"}
-                            or type(command.get("config_id")) is not int
-                            or command["config_id"] <= last_config_id):
+                    if (
+                        set(command) - {"thumb_wheel"} != {"op", "config_id", "controls", "ring_button", "raw_xy"}
+                        or type(command.get("config_id")) is not int
+                        or command["config_id"] <= last_config_id
+                    ):
                         raise ValueError("Invalid configure command")
                     _, selected, selected_ring, selected_raw = _validate({"device_id": "configure", **command})
                     last_config_id = command["config_id"]
@@ -502,8 +552,13 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
             if pending and not asleep and not decoder.pressed & (active | set(pending[0])):
                 selected, selected_ring, selected_raw, config_id, selected_thumb = pending
                 if transition(selected, selected_ring, selected_raw, selected_thumb):
-                    ack = {"type": "configured", "config_id": config_id, "controls": selected,
-                           "ring_button": selected_ring, "raw_xy": selected_raw}
+                    ack = {
+                        "type": "configured",
+                        "config_id": config_id,
+                        "controls": selected,
+                        "ring_button": selected_ring,
+                        "raw_xy": selected_raw,
+                    }
                     if selected_thumb or thumb_snapshot is not None:
                         ack["thumb_wheel"] = thumb_ack(selected_thumb)
                     emit(ack)
@@ -525,14 +580,20 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     # here instead of tearing down and rescanning on every sleep.
                     if not asleep:
                         decoder.release()
-                        emit({"type": "warning", "message": "The mouse is asleep or out of range; its buttons resume when it wakes."})
+                        emit(
+                            {
+                                "type": "warning",
+                                "message": "The mouse is asleep or out of range; its buttons resume when it wakes.",
+                            }
+                        )
                     asleep, missed = True, False
                     heartbeat = time.monotonic() + _WAKE_POLL_SECONDS
                     continue
                 owned = diversion | raw
                 try:
-                    stale = asleep or any(_reporting(dev, api, snapshots[cid][0])[0] & owned != expected_owned[cid]
-                                          for cid in active)
+                    stale = asleep or any(
+                        _reporting(dev, api, snapshots[cid][0])[0] & owned != expected_owned[cid] for cid in active
+                    )
                     if thumb_expected is not None:
                         stale = stale or thumb_status(dev)[0] & 1 != thumb_expected
                     if stale:
@@ -555,8 +616,13 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     haptic.clear()
                     if haptic_retry_at != float("inf"):
                         haptic_retry_at = 0.0
-                    emit({"type": "warning", "reconnected": True,
-                          "message": "The mouse reconnected; configured buttons are active again."})
+                    emit(
+                        {
+                            "type": "warning",
+                            "reconnected": True,
+                            "message": "The mouse reconnected; configured buttons are active again.",
+                        }
+                    )
     except BaseException as error:
         primary = error
         raise
@@ -608,7 +674,19 @@ def run(request, api=None, commands=None, emit=None, stop_event=None):
                         with configuration_lock(stable_id), Ownership(stable_id) as ownership:
                             outcome[0] = False
                             recover_reporting(dev, api, ownership)
-                            _listen(dev, api, controls, ring, raw_xy, commands, send, stop_event, ownership, outcome, request.get("thumb_wheel", False))
+                            _listen(
+                                dev,
+                                api,
+                                controls,
+                                ring,
+                                raw_xy,
+                                commands,
+                                send,
+                                stop_event,
+                                ownership,
+                                outcome,
+                                request.get("thumb_wheel", False),
+                            )
                         return True
                 detail = "; ".join(item["message"] for item in diagnostics)
                 raise RuntimeError("Selected mouse is unavailable; scan again" + (": " + detail if detail else ""))

@@ -18,7 +18,16 @@ except (ImportError, ValueError):
     GdkWayland = None
 from .motion import Transition
 from .ring_icons import action_icon
-from .ring_model import BUTTON_RADIUS, CENTER_RADIUS, ORBIT_RADIUS, HorizontalDrag, RingGeometry, RingState, button_at, button_center
+from .ring_model import (
+    BUTTON_RADIUS,
+    CENTER_RADIUS,
+    ORBIT_RADIUS,
+    HorizontalDrag,
+    RingGeometry,
+    RingState,
+    button_at,
+    button_center,
+)
 from .ring_position import PointerLocator, ring_origin
 
 
@@ -31,10 +40,10 @@ DOT_RADIUS, DOT_ICON_SIZE, ICON_SIZE, LABEL_GAP = 11, 16, 20, 8
 
 # Motion is paint only. Faces travel between the center and slots that are
 # already their hit regions, so a quick click never chases a moving target.
-OPEN_DURATION, EXIT_DURATION = .11, .12
-GROUP_GROW, GROUP_STAGGER, GROUP_FADE = .12, .025, .09
+OPEN_DURATION, EXIT_DURATION = 0.11, 0.12
+GROUP_GROW, GROUP_STAGGER, GROUP_FADE = 0.12, 0.025, 0.09
 GROUP_DURATION = GROUP_GROW + 2.5 * GROUP_STAGGER
-LABEL_DELAY, LABEL_FADE = .12, .11
+LABEL_DELAY, LABEL_FADE = 0.12, 0.11
 # Crossing another face on the way to a child must not close the open group.
 GROUP_DWELL_MS = 150
 
@@ -72,7 +81,7 @@ class RingStage(Gtk.Fixed):
                 y = bounds.get_y() + bounds.get_height() / 2
                 snapshot.save()
                 snapshot.translate(_point(x + pose.shift[0], y + pose.shift[1]))
-                snapshot.scale(max(pose.scale, .01), max(pose.scale, .01))
+                snapshot.scale(max(pose.scale, 0.01), max(pose.scale, 0.01))
                 snapshot.translate(_point(-x, -y))
                 self.snapshot_child(child, snapshot)
                 snapshot.restore()
@@ -84,8 +93,14 @@ class ActionsRing(Gtk.Window):
     _style_providers = {}
 
     def __init__(self, application, selected, dismissed, hovered=None, adjusted=None):
-        super().__init__(application=application, title="MX4 Actions Ring", decorated=False,
-                         resizable=False, default_width=WIDTH, default_height=HEIGHT)
+        super().__init__(
+            application=application,
+            title="MX4 Actions Ring",
+            decorated=False,
+            resizable=False,
+            default_width=WIDTH,
+            default_height=HEIGHT,
+        )
         self.context_app_id = "io.github.mx4linux.Ring.r" + uuid4().hex
         self.state = RingState()
         self.geometry = RingGeometry()
@@ -176,8 +191,12 @@ class ActionsRing(Gtk.Window):
         Gtk.StyleContext.add_provider_for_display(display, self.scale_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         self.connect("destroy", lambda *_: Gtk.StyleContext.remove_provider_for_display(display, self.scale_css))
         self.canvas = Gtk.DrawingArea(content_width=WIDTH, content_height=HEIGHT, focusable=True)
-        self.canvas.update_property([Gtk.AccessibleProperty.LABEL],
-                                    ["Actions Ring. Arrow keys select, Enter opens or runs, keys 1 through 8 choose, Escape goes back or closes. Scroll or drag horizontally on adjustable actions."])
+        self.canvas.update_property(
+            [Gtk.AccessibleProperty.LABEL],
+            [
+                "Actions Ring. Arrow keys select, Enter opens or runs, keys 1 through 8 choose, Escape goes back or closes. Scroll or drag horizontally on adjustable actions."
+            ],
+        )
         self.surface = Gtk.Overlay(child=self.canvas)
         self.labels = RingStage()
         self.surface.add_overlay(self.labels)
@@ -207,12 +226,21 @@ class ActionsRing(Gtk.Window):
         self.close_button.add_css_class("ring-close")
         self.close_button.update_property([Gtk.AccessibleProperty.LABEL], ["Close Actions Ring"])
         self.close_button.connect("clicked", lambda *_: self.dismiss())
-        self.dot = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
-                           width_request=DOT_RADIUS * 2, height_request=DOT_RADIUS * 2)
+        self.dot = Gtk.Box(
+            halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.CENTER,
+            width_request=DOT_RADIUS * 2,
+            height_request=DOT_RADIUS * 2,
+        )
         self.dot.add_css_class("ring-dot")
         self.dot.set_can_target(False)
-        self.dot_icon = Gtk.Image(icon_name="window-close-symbolic", pixel_size=DOT_ICON_SIZE,
-                                  hexpand=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.dot_icon = Gtk.Image(
+            icon_name="window-close-symbolic",
+            pixel_size=DOT_ICON_SIZE,
+            hexpand=True,
+            halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.CENTER,
+        )
         self.dot.append(self.dot_icon)
         self.close_button.set_child(self.dot)
         self.labels.put(self.close_button, CENTER_X - CENTER_RADIUS, CENTER_Y - CENTER_RADIUS)
@@ -231,8 +259,13 @@ class ActionsRing(Gtk.Window):
         motion.connect("motion", self.pointer_motion)
         motion.connect("leave", self.pointer_leave)
         self.surface.add_controller(motion)
-        scroll = Gtk.EventControllerScroll(flags=(Gtk.EventControllerScrollFlags.VERTICAL
-                    | Gtk.EventControllerScrollFlags.HORIZONTAL | Gtk.EventControllerScrollFlags.DISCRETE))
+        scroll = Gtk.EventControllerScroll(
+            flags=(
+                Gtk.EventControllerScrollFlags.VERTICAL
+                | Gtk.EventControllerScrollFlags.HORIZONTAL
+                | Gtk.EventControllerScrollFlags.DISCRETE
+            )
+        )
         scroll.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         scroll.connect("scroll", self.scroll)
         self.surface.add_controller(scroll)
@@ -267,7 +300,9 @@ class ActionsRing(Gtk.Window):
 
     def mapped(self, *_):
         if not self._settings_handler:
-            self._settings_handler = self.settings.connect("notify::gtk-enable-animations", self.motion_preference_changed)
+            self._settings_handler = self.settings.connect(
+                "notify::gtk-enable-animations", self.motion_preference_changed
+            )
         self.motion_preference_changed()
 
     def unmapped(self, *_):
@@ -295,7 +330,7 @@ class ActionsRing(Gtk.Window):
             self.finish_exit()
         self.motion_preference_changed()
         geometry = RingGeometry(config.get("ring_scale", 100))
-        state = RingState(config.get("ring_motion_gain", .45), config.get("ring_deadzone", 24))
+        state = RingState(config.get("ring_motion_gain", 0.45), config.get("ring_deadzone", 24))
         self.cancel_pointer()
         self._pointed = None
         self._suppress_native = False
@@ -331,7 +366,9 @@ class ActionsRing(Gtk.Window):
             action = config["actions"][action_id]
             grouped = str(index) in self.groups()
             self.icons[index].set_from_icon_name(action_icon(action, grouped=grouped))
-            text = f"{index + 1}. {action['label']}" + (". Open action group" if grouped else self.adjustment_hint(action))
+            text = f"{index + 1}. {action['label']}" + (
+                ". Open action group" if grouped else self.adjustment_hint(action)
+            )
             self.buttons[index].set_tooltip_text(text)
             self.buttons[index].set_has_tooltip(False)
             self.buttons[index].update_property([Gtk.AccessibleProperty.LABEL], [text])
@@ -371,9 +408,12 @@ class ActionsRing(Gtk.Window):
                 bounds = monitor.get_geometry()
                 self._layout_size = (bounds.width, bounds.height)
                 pointer = (x, y) if x is not None and y is not None else (bounds.width / 2, bounds.height / 2)
-                self._layout_origin = ring_origin(pointer, self.geometry.point(CENTER_X, CENTER_Y),
-                                                  (ORBIT_RADIUS + BUTTON_RADIUS + 4) * self.geometry.scale,
-                                                  self._layout_size)
+                self._layout_origin = ring_origin(
+                    pointer,
+                    self.geometry.point(CENTER_X, CENTER_Y),
+                    (ORBIT_RADIUS + BUTTON_RADIUS + 4) * self.geometry.scale,
+                    self._layout_size,
+                )
                 self.set_default_size(*self._layout_size)
                 # Opposite anchors determine the size, with no large minimum
                 # inherited from the old transparent popup padding.
@@ -541,6 +581,7 @@ class ActionsRing(Gtk.Window):
 
     def child_layout(self, slot, count):
         """Children fan clockwise along an outer arc centered on their parent."""
+
         def positions(angle):
             angles = (angle + (i - (count - 1) / 2) * CHILD_SPACING for i in range(count))
             return [(CENTER_X + CHILD_ORBIT * math.sin(a), CENTER_Y - CHILD_ORBIT * math.cos(a)) for a in angles]
@@ -549,15 +590,22 @@ class ActionsRing(Gtk.Window):
         layout = positions(angle)
         if self._layout_size is not None:
             left, top, right, bottom = self.layout_bounds()
+
             def overflow(points):
-                return sum(max(0, left + CHILD_RADIUS + 4 - x) + max(0, x + CHILD_RADIUS + 4 - right)
-                           + max(0, top + CHILD_RADIUS + 4 - y) + max(0, y + CHILD_RADIUS + 4 - bottom)
-                           for x, y in points)
+                return sum(
+                    max(0, left + CHILD_RADIUS + 4 - x)
+                    + max(0, x + CHILD_RADIUS + 4 - right)
+                    + max(0, top + CHILD_RADIUS + 4 - y)
+                    + max(0, y + CHILD_RADIUS + 4 - bottom)
+                    for x, y in points
+                )
+
             if overflow(layout):
                 # Turn an outward-facing group inward at the edge, preserving
                 # the arc, spacing and distance from root action circles.
-                candidates = [positions(angle + sign * math.radians(step))
-                              for step in range(1, 181) for sign in (1, -1)]
+                candidates = [
+                    positions(angle + sign * math.radians(step)) for step in range(1, 181) for sign in (1, -1)
+                ]
                 layout = min([layout, *candidates], key=overflow)
         return layout
 
@@ -577,7 +625,7 @@ class ActionsRing(Gtk.Window):
         self.clear_fading()
         if animate and self.group_slot is not None and self.state.visible and self.animations_enabled():
             # Hit testing forgets these children now; only their paint lingers.
-            self._fading = self.child_buttons[:len(self.children)]
+            self._fading = self.child_buttons[: len(self.children)]
             for button in self._fading:
                 button.set_can_target(False)
             self.group_fade.move(0, animate=False)
@@ -608,8 +656,13 @@ class ActionsRing(Gtk.Window):
                 self.on_hover(index)
 
     def commit_child(self, index):
-        if (self.state.visible and not self.state.held and self.group_slot is not None
-                and type(index) is int and 0 <= index < len(self.children)):
+        if (
+            self.state.visible
+            and not self.state.held
+            and self.group_slot is not None
+            and type(index) is int
+            and 0 <= index < len(self.children)
+        ):
             action_id = self.children[index]
             self.child_buttons[index].add_css_class("chosen")
             self.hide_ring(animate=True)
@@ -670,8 +723,7 @@ class ActionsRing(Gtk.Window):
         if self._layout_size is not None:
             # Leave room for the shadow and fractional GTK allocation rounding.
             x0, y0, x1, y1 = x0 + 4, y0 + 4, x1 - 4, y1 - 4
-            faces = [(CENTER_X + dx, CENTER_Y + dy, BUTTON_RADIUS)
-                     for dx, dy in (button_center(i) for i in range(8))]
+            faces = [(CENTER_X + dx, CENTER_Y + dy, BUTTON_RADIUS) for dx, dy in (button_center(i) for i in range(8))]
             faces += [(cx, cy, CHILD_RADIUS) for cx, cy in self.child_positions]
             faces.append((CENTER_X, CENTER_Y, CENTER_RADIUS))
 
@@ -680,24 +732,33 @@ class ActionsRing(Gtk.Window):
 
             def collisions(position):
                 px, py = position
-                return sum(math.hypot(cx - max(px, min(cx, px + width)),
-                                      cy - max(py, min(cy, py + height))) < r + 2
-                           for cx, cy, r in faces)
+                return sum(
+                    math.hypot(cx - max(px, min(cx, px + width)), cy - max(py, min(cy, py + height))) < r + 2
+                    for cx, cy, r in faces
+                )
 
             # Clamping an outward label alone can cover its own action face.
             # Try the other sides, then the outside of the whole open group.
-            outer = (min(cx - r for cx, cy, r in faces), min(cy - r for cx, cy, r in faces),
-                     max(cx + r for cx, cy, r in faces), max(cy + r for cx, cy, r in faces))
-            candidates = [(left, top), (x + radius + LABEL_GAP, y - height / 2),
-                          (x - radius - LABEL_GAP - width, y - height / 2),
-                          (x - width / 2, y - radius - LABEL_GAP - height),
-                          (x - width / 2, y + radius + LABEL_GAP),
-                          (outer[0] - LABEL_GAP - width, y - height / 2),
-                          (outer[2] + LABEL_GAP, y - height / 2),
-                          (x - width / 2, outer[1] - LABEL_GAP - height),
-                          (x - width / 2, outer[3] + LABEL_GAP)]
-            left, top = min((clamp(*p) for p in candidates),
-                            key=lambda p: (collisions(p), math.hypot(p[0] - left, p[1] - top)))
+            outer = (
+                min(cx - r for cx, cy, r in faces),
+                min(cy - r for cx, cy, r in faces),
+                max(cx + r for cx, cy, r in faces),
+                max(cy + r for cx, cy, r in faces),
+            )
+            candidates = [
+                (left, top),
+                (x + radius + LABEL_GAP, y - height / 2),
+                (x - radius - LABEL_GAP - width, y - height / 2),
+                (x - width / 2, y - radius - LABEL_GAP - height),
+                (x - width / 2, y + radius + LABEL_GAP),
+                (outer[0] - LABEL_GAP - width, y - height / 2),
+                (outer[2] + LABEL_GAP, y - height / 2),
+                (x - width / 2, outer[1] - LABEL_GAP - height),
+                (x - width / 2, outer[3] + LABEL_GAP),
+            ]
+            left, top = min(
+                (clamp(*p) for p in candidates), key=lambda p: (collisions(p), math.hypot(p[0] - left, p[1] - top))
+            )
             dx, dy = left + width / 2 - x, top + height / 2 - y
             self._callout_side = ((1 if dx > 0 else -1), 0) if abs(dx) > abs(dy) else (0, 1 if dy > 0 else -1)
         self._move(self.callout, max(x0, min(left, x1 - width)), max(y0, min(top, y1 - height)))
@@ -721,8 +782,12 @@ class ActionsRing(Gtk.Window):
         return self.reveal, self.exit, self.group_reveal, self.group_fade, self.label_reveal
 
     def animate(self):
-        if ((self.state.visible or self._exiting) and self.animations_enabled() and not self.tick_id
-                and any(t.active() for t in self.transitions())):
+        if (
+            (self.state.visible or self._exiting)
+            and self.animations_enabled()
+            and not self.tick_id
+            and any(t.active() for t in self.transitions())
+        ):
             self.tick_id = self.canvas.add_tick_callback(self.tick)
 
     def apply_frame(self, now):
@@ -730,8 +795,8 @@ class ActionsRing(Gtk.Window):
         scale = self.geometry.scale
         # The burst and the collapse share one path between center and slot.
         travel = self.exit.value(now) if self._exiting else 1 - self.reveal.value(now)
-        self.surface.set_opacity(1 - _unit((travel - .6) / .4) if self._exiting else 1)
-        poses = {self.close_button: FacePose(1 - .6 * travel if self._exiting else 1.0)}
+        self.surface.set_opacity(1 - _unit((travel - 0.6) / 0.4) if self._exiting else 1)
+        poses = {self.close_button: FacePose(1 - 0.6 * travel if self._exiting else 1.0)}
         for index, button in enumerate(self.buttons):
             dx, dy = button_center(index)
             button.set_opacity(1)
@@ -740,8 +805,10 @@ class ActionsRing(Gtk.Window):
         for index, (x, y) in enumerate(self.child_positions):
             button = self.child_buttons[index]
             button.set_opacity(1)
-            poses[button] = FacePose(.12 + .88 * self.child_growth(index, now),
-                                     ((CENTER_X - x) * pull * scale, (CENTER_Y - y) * pull * scale))
+            poses[button] = FacePose(
+                0.12 + 0.88 * self.child_growth(index, now),
+                ((CENTER_X - x) * pull * scale, (CENTER_Y - y) * pull * scale),
+            )
         if self._fading:
             fade = self.group_fade.value(now)
             if fade >= 1:
@@ -796,14 +863,18 @@ class ActionsRing(Gtk.Window):
                 continue
             # A child still growing from its dot is not yet a target, and one
             # overlapping another face never is.
-            if self.child_growth(index, now) < .6:
+            if self.child_growth(index, now) < 0.6:
                 continue
-            main_centers = ((CENTER_X + dx * self.spread, CENTER_Y + dy * self.spread)
-                            for dx, dy in (button_center(i) for i in range(8)))
+            main_centers = (
+                (CENTER_X + dx * self.spread, CENTER_Y + dy * self.spread)
+                for dx, dy in (button_center(i) for i in range(8))
+            )
             if any(math.hypot(cx - mx, cy - my) <= CHILD_RADIUS + BUTTON_RADIUS for mx, my in main_centers):
                 continue
-            if any(i != index and math.hypot(cx - px, cy - py) < CHILD_RADIUS * 2
-                   for i, (px, py) in enumerate(self.child_positions)):
+            if any(
+                i != index and math.hypot(cx - px, cy - py) < CHILD_RADIUS * 2
+                for i, (px, py) in enumerate(self.child_positions)
+            ):
                 continue
             return index
         return None
@@ -881,16 +952,19 @@ class ActionsRing(Gtk.Window):
         """Right-clicking the background closes without activating a face."""
         if gesture is not None:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        if (not self.state.visible
-                or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y))):
+        if not self.state.visible or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y)):
             return
         target = self.pointer_target(x, y)
         if target is None or target[0] == "center":
             self.dismiss()
 
     def pointer_drag(self, _gesture, dx, dy):
-        if (self._primary_start is None or self._drag is None or not self.state.visible
-                or any(type(v) not in (int, float) or not math.isfinite(v) for v in (dx, dy))):
+        if (
+            self._primary_start is None
+            or self._drag is None
+            or not self.state.visible
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in (dx, dy))
+        ):
             return
         model, action = self._drag
         x, y = self._primary_start
@@ -912,18 +986,25 @@ class ActionsRing(Gtk.Window):
         self.press_style(self._press_target, False)
         self._primary_start = self._drag = self._press_target = None
         token = self._pointer_token = self._pointer_token + 1
+
         def unblock():
             if token == self._pointer_token:
                 self._suppress_native = False
             return GLib.SOURCE_REMOVE
+
         GLib.idle_add(unblock)
 
     def press_style(self, target, pressed):
         if target is None:
             return
         kind, index = target
-        button = (self.close_button if kind == "center" else
-                  self.child_buttons[index] if kind == "child" else self.buttons[index])
+        button = (
+            self.close_button
+            if kind == "center"
+            else self.child_buttons[index]
+            if kind == "child"
+            else self.buttons[index]
+        )
         if pressed:
             button.add_css_class("pressed")
         else:
@@ -1047,9 +1128,13 @@ class ActionsRing(Gtk.Window):
 
     def adjust_at(self, x, y, dx, dy):
         """Wheel up increases; horizontal-only right also increases. One step/event."""
-        if (not self.state.visible or self.preview or not self.on_adjusted
-                or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y, dx, dy))
-                or (dx == 0 and dy == 0)):
+        if (
+            not self.state.visible
+            or self.preview
+            or not self.on_adjusted
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y, dx, dy))
+            or (dx == 0 and dy == 0)
+        ):
             return False
         action_id = self.adjustment_at(x, y)
         if action_id is None:
@@ -1061,8 +1146,7 @@ class ActionsRing(Gtk.Window):
         return accepted
 
     def pointer_target(self, x, y):
-        if (not self.state.visible
-                or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y))):
+        if not self.state.visible or any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y)):
             return None
         x, y = self.logical_point(x, y)
         if math.hypot(x - CENTER_X, y - CENTER_Y) <= CENTER_RADIUS:
@@ -1070,8 +1154,9 @@ class ActionsRing(Gtk.Window):
         child = self.child_at(x, y) if self.group_slot is not None else None
         if child is not None:
             return ("child", child)
-        if self.group_slot is not None and any(math.hypot(x - cx, y - cy) <= CHILD_RADIUS
-                                               for cx, cy in self.child_positions):
+        if self.group_slot is not None and any(
+            math.hypot(x - cx, y - cy) <= CHILD_RADIUS for cx, cy in self.child_positions
+        ):
             return None
         index = button_at(x - CENTER_X, y - CENTER_Y, spread=self.spread)
         return ("root", index) if index is not None else None

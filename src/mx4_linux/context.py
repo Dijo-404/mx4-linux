@@ -6,7 +6,7 @@ import threading
 
 
 _MAX_LINE = 65536
-_UNAVAILABLE = 'Application profiles unavailable; General assignments remain active.'
+_UNAVAILABLE = "Application profiles unavailable; General assignments remain active."
 
 
 class FocusModel:
@@ -18,60 +18,60 @@ class FocusModel:
     def current(self):
         if self.focused not in self.windows:
             return None
-        return {'window_id': self.focused, 'app_id': self.windows[self.focused]}
+        return {"window_id": self.focused, "app_id": self.windows[self.focused]}
 
     @staticmethod
     def _id(value):
         if type(value) is not int or value < 0:
-            raise ValueError('Invalid window ID')
+            raise ValueError("Invalid window ID")
         return value
 
     @classmethod
     def _window(cls, window):
         if not isinstance(window, dict):
-            raise ValueError('Invalid window metadata')
-        wid = cls._id(window.get('id'))
-        app = window.get('app_id')
+            raise ValueError("Invalid window metadata")
+        wid = cls._id(window.get("id"))
+        app = window.get("app_id")
         if app is None:
-            app = ''
-        if not isinstance(app, str) or len(app) > 4096 or type(window.get('is_focused')) is not bool:
-            raise ValueError('Invalid application metadata')
-        return wid, app, window['is_focused']
+            app = ""
+        if not isinstance(app, str) or len(app) > 4096 or type(window.get("is_focused")) is not bool:
+            raise ValueError("Invalid application metadata")
+        return wid, app, window["is_focused"]
 
     def feed(self, event):
         if not isinstance(event, dict):
-            raise ValueError('Invalid event object')
-        if 'WindowsChanged' in event:
-            body = event['WindowsChanged']
-            windows = body.get('windows') if isinstance(body, dict) else None
+            raise ValueError("Invalid event object")
+        if "WindowsChanged" in event:
+            body = event["WindowsChanged"]
+            windows = body.get("windows") if isinstance(body, dict) else None
             if not isinstance(windows, list) or len(windows) > 4096:
-                raise ValueError('Invalid window inventory')
+                raise ValueError("Invalid window inventory")
             parsed = [self._window(window) for window in windows]
             if len({wid for wid, _, _ in parsed}) != len(parsed) or sum(focused for _, _, focused in parsed) > 1:
-                raise ValueError('Ambiguous window inventory')
+                raise ValueError("Ambiguous window inventory")
             self.windows = {wid: app for wid, app, _ in parsed}
             self.focused = next((wid for wid, _, focused in parsed if focused), None)
-        elif 'WindowOpenedOrChanged' in event:
-            body = event['WindowOpenedOrChanged']
-            wid, app, focused = self._window(body.get('window') if isinstance(body, dict) else None)
+        elif "WindowOpenedOrChanged" in event:
+            body = event["WindowOpenedOrChanged"]
+            wid, app, focused = self._window(body.get("window") if isinstance(body, dict) else None)
             if wid not in self.windows and len(self.windows) >= 4096:
-                raise ValueError('Window inventory exceeds limit')
+                raise ValueError("Window inventory exceeds limit")
             self.windows[wid] = app
             if focused:
                 self.focused = wid
             elif self.focused == wid:
                 self.focused = None
-        elif 'WindowClosed' in event:
-            body = event['WindowClosed']
-            wid = self._id(body.get('id') if isinstance(body, dict) else None)
+        elif "WindowClosed" in event:
+            body = event["WindowClosed"]
+            wid = self._id(body.get("id") if isinstance(body, dict) else None)
             self.windows.pop(wid, None)
             if self.focused == wid:
                 self.focused = None
-        elif 'WindowFocusChanged' in event:
-            body = event['WindowFocusChanged']
-            if not isinstance(body, dict) or 'id' not in body:
-                raise ValueError('Invalid focus event')
-            self.focused = None if body['id'] is None else self._id(body['id'])
+        elif "WindowFocusChanged" in event:
+            body = event["WindowFocusChanged"]
+            if not isinstance(body, dict) or "id" not in body:
+                raise ValueError("Invalid focus event")
+            self.focused = None if body["id"] is None else self._id(body["id"])
         return self.current
 
 
@@ -96,10 +96,17 @@ class NiriFocusObserver:
             self.generation += 1
             generation = self.generation
             try:
-                process = subprocess.Popen(['niri', 'msg', '--json', 'event-stream'], stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1)
+                process = subprocess.Popen(
+                    ["niri", "msg", "--json", "event-stream"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1,
+                )
             except OSError:
-                self.callback({'type': 'context-unavailable', 'message': _UNAVAILABLE})
+                self.callback({"type": "context-unavailable", "message": _UNAVAILABLE})
                 return
             self.process = process
 
@@ -109,18 +116,21 @@ class NiriFocusObserver:
             try:
                 while line := process.stdout.readline(_MAX_LINE + 1):
                     if len(line) > _MAX_LINE:
-                        raise ValueError('Context event exceeds limit')
+                        raise ValueError("Context event exceeds limit")
                     event = json.loads(line)
                     context = model.feed(event)
-                    if not {'WindowsChanged', 'WindowOpenedOrChanged', 'WindowClosed', 'WindowFocusChanged'} & event.keys():
+                    if (
+                        not {"WindowsChanged", "WindowOpenedOrChanged", "WindowClosed", "WindowFocusChanged"}
+                        & event.keys()
+                    ):
                         continue
                     if context != previous:
-                        if not self._deliver(process, generation, {'type': 'context', 'context': context}):
+                        if not self._deliver(process, generation, {"type": "context", "context": context}):
                             break
                         previous = context
-                self._deliver(process, generation, {'type': 'context-unavailable', 'message': _UNAVAILABLE})
+                self._deliver(process, generation, {"type": "context-unavailable", "message": _UNAVAILABLE})
             except (OSError, ValueError, UnicodeError):
-                self._deliver(process, generation, {'type': 'context-unavailable', 'message': _UNAVAILABLE})
+                self._deliver(process, generation, {"type": "context-unavailable", "message": _UNAVAILABLE})
             finally:
                 if process.poll() is None:
                     try:
@@ -140,7 +150,7 @@ class NiriFocusObserver:
                     if self.process is process and self.generation == generation:
                         self.process = None
 
-        threading.Thread(target=read, daemon=True, name='mx4-niri-context').start()
+        threading.Thread(target=read, daemon=True, name="mx4-niri-context").start()
 
     def stop(self):
         with self._lock:
