@@ -121,7 +121,7 @@ class UtilityWindows:
             self.timer = GLib.timeout_add(100, self._update_watch)
 
     def _update_watch(self):
-        seconds = max(0, self.stopwatch.elapsed())
+        seconds = int(max(0, self.stopwatch.elapsed()) * 10) / 10  # Rounding later would show 00:60.0.
         minutes, seconds = divmod(seconds, 60)
         hours, minutes = divmod(int(minutes), 60)
         self.watch_label.set_text((f'{hours:02d}:' if hours else '') + f'{minutes:02d}:{seconds:04.1f}')

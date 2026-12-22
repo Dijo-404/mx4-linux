@@ -33,6 +33,7 @@ try {
     'scripts/lib-device-access.sh', 'data/70-mx4-linux.rules', 'docs/install.md']) {
     assert.ok(files.has(path), `Missing package file: ${path}`);
   }
+  assert.ok(!files.has('scripts/setup-pointer.sh'), 'setup-pointer.sh needs native/ and a checkout .venv');
   // Runtime imports include dynamically selected camera frames. Check the
   // complete source/asset tree so a working checkout cannot hide a broken pack.
   function checkRuntime(directory) {

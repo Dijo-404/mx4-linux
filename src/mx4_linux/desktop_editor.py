@@ -17,7 +17,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from .actions import BUTTON_NAMES, SHOW_RING, set_button_assignment, ACTION_ID, MAX_ACTIONS, MAX_GROUP_ACTIONS, MAX_STEPS, validate_config
+from .actions import BUTTON_NAMES, SHOW_RING, set_button_assignment, ACTION_ID, MAX_ACTIONS, MAX_GROUP_ACTIONS, MAX_STEPS, resolve_config, validate_config
 from .applications import installed_applications
 from .ring_preview import RingPreview
 
@@ -421,7 +421,9 @@ class DesktopEditor(Adw.Window):
         behavior = Adw.PreferencesGroup(title="General assignments", description=(
             "A General assignment profile is active, so the ring and buttons edited here take effect only after it is cleared."
             if self.config.get("active_profiles", {}).get("*") else
-            "Used in every app. For one app, switch from General on the device page."))
+            "Used in every app. For one app, switch from General on the device page."
+            if self.config.get("active_profiles") else
+            "Used in every app."))
         self.trigger_row = Adw.ActionRow(use_markup=False, title="Button that opens the ring")
         behavior.add(self.trigger_row)
         feedback = Adw.ActionRow(use_markup=False, title="Actions Ring feedback",
@@ -585,7 +587,7 @@ class DesktopEditor(Adw.Window):
         help_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                            margin_end=4, margin_top=12, margin_bottom=12)
         help_box.append(_label("Use a JSON array containing one or more steps. Command arguments are literal strings. "
-                               "Keyboard shortcuts and text need virtual keyboard access; niri commands and application conditions need niri. "
+                               "Text and in-app shortcuts need wtype; niri commands and application conditions need niri. "
                                "Saving a routine does not execute it.", dim=True))
         examples = [
             {"type": "shortcut", "keys": ["CTRL", "SHIFT", "S"]},
@@ -600,6 +602,8 @@ class DesktopEditor(Adw.Window):
         code.add_css_class("monospace")
         help_box.append(code)
         help_box.append(_label("Use Linux key names such as CTRL, ALT, SHIFT, SUPER, ENTER and F1. "
+                               "Super, media, volume, brightness and Print keys, and Alt+Tab, Alt+Grave and Alt+F4, need the optional input-access rule. "
+                               "Without it, use a niri or command step. "
                                "A routine can contain up to 64 steps. Each delay is at most 30 seconds, with 60 seconds total.", dim=True))
         # A plain row: static help must not be activatable or add a Tab stop.
         help_expander.add_row(Gtk.ListBoxRow(child=help_box, activatable=False, focusable=False))
@@ -1296,7 +1300,8 @@ def present_desktop_editor(parent, store, on_saved, cid=None, page="ring"):
         target = next((choice for key, choice in window.binding_choices if key == cid), window.ring_preview)
         if page == "ring":
             window.connect("map", lambda *_: target.grab_focus())
-        elif bound := window.config["button_bindings"].get(str(cid)):
+        elif bound := resolve_config(window.config, parent.shell.context_app,
+                                     for_editing=True)["button_bindings"].get(str(cid)):
             window.action_choice.set_selected(window.choice_ids.index(bound))
         window.window_title.set_subtitle(f"General · {BUTTON_NAMES.get(cid, f'button {cid}')}")
     window.present()

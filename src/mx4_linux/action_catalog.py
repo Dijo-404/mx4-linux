@@ -15,6 +15,18 @@ def _shortcut(*keys):
     return [{"type": "shortcut", "keys": list(keys)}]
 
 
+def _command(*argv):
+    return [{"type": "command", "argv": list(argv)}]
+
+
+# wtype cannot trigger desktop key bindings, so media presets call the same tools as Niri's default bindings.
+_MUTE = _command("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle")
+_VOLUME_UP = _command("wpctl", "set-volume", "--limit", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+")
+_VOLUME_DOWN = _command("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-")
+_BRIGHTNESS_UP = _command("brightnessctl", "--class=backlight", "set", "+5%")
+_BRIGHTNESS_DOWN = _command("brightnessctl", "--class=backlight", "--min-value", "set", "5%-")
+
+
 # Metadata is kept beside each template so search and action creation agree.
 _PRESETS = {
     "copy": ("Editing", "Copy", "Copy the selection.", "edit-copy-symbolic", _shortcut("CTRL", "C")),
@@ -27,17 +39,17 @@ _PRESETS = {
     "save": ("Editing", "Save", "Save the current document.", "document-save-symbolic", _shortcut("CTRL", "S")),
     "back": ("Navigation", "Back", "Go back in the focused application.", "go-previous-symbolic", _shortcut("ALT", "LEFT")),
     "forward": ("Navigation", "Forward", "Go forward in the focused application.", "go-next-symbolic", _shortcut("ALT", "RIGHT")),
-    "previous-app": ("Navigation", "Previous application", "Switch to the previous application.", "focus-windows-symbolic", _shortcut("ALT", "TAB")),
-    "close-window": ("Navigation", "Close window", "Close the focused window.", "window-close-symbolic", _shortcut("ALT", "F4")),
-    "play-pause": ("Media", "Play / pause", "Toggle media playback.", "media-playback-start-symbolic", _shortcut("PLAYPAUSE")),
-    "media-next": ("Media", "Next track", "Skip to the next media track.", "media-skip-forward-symbolic", _shortcut("NEXTSONG")),
-    "media-previous": ("Media", "Previous track", "Return to the previous media track.", "media-skip-backward-symbolic", _shortcut("PREVIOUSSONG")),
-    "mute": ("Media", "Mute", "Toggle audio mute.", "audio-volume-muted-symbolic", _shortcut("MUTE")),
-    "volume-up": ("Media", "Volume up", "Send the desktop volume increase key.", "audio-volume-high-symbolic", _shortcut("VOLUMEUP")),
-    "volume-down": ("Media", "Volume down", "Send the desktop volume decrease key.", "audio-volume-low-symbolic", _shortcut("VOLUMEDOWN")),
-    "adjustable-volume": ("Media", "Adjust volume", "Adjust audio volume; click to toggle mute.", "audio-volume-high-symbolic", _shortcut("MUTE")),
+    "previous-app": ("Navigation", "Previous application", "Focus the previously focused Niri window.", "focus-windows-symbolic", [{"type": "niri", "action": "focus-window-previous"}]),
+    "close-window": ("Navigation", "Close window", "Close the focused Niri window.", "window-close-symbolic", [{"type": "niri", "action": "close-window"}]),
+    "play-pause": ("Media", "Play / pause", "Toggle media playback; requires playerctl.", "media-playback-start-symbolic", _command("playerctl", "play-pause")),
+    "media-next": ("Media", "Next track", "Skip to the next media track; requires playerctl.", "media-skip-forward-symbolic", _command("playerctl", "next")),
+    "media-previous": ("Media", "Previous track", "Return to the previous media track; requires playerctl.", "media-skip-backward-symbolic", _command("playerctl", "previous")),
+    "mute": ("Media", "Mute", "Toggle audio mute; requires wpctl.", "audio-volume-muted-symbolic", _MUTE),
+    "volume-up": ("Media", "Volume up", "Raise the audio volume by 5%; requires wpctl.", "audio-volume-high-symbolic", _VOLUME_UP),
+    "volume-down": ("Media", "Volume down", "Lower the audio volume by 5%; requires wpctl.", "audio-volume-low-symbolic", _VOLUME_DOWN),
+    "adjustable-volume": ("Media", "Adjust volume", "Adjust audio volume; click to toggle mute. Requires wpctl.", "audio-volume-high-symbolic", _MUTE),
     "adjustable-zoom": ("Editing", "Adjust zoom", "Adjust zoom; click to reset zoom in compatible applications.", "zoom-in-symbolic", _shortcut("CTRL", "0")),
-    "adjustable-brightness": ("Desktop", "Adjust brightness", "Adjust brightness; click to increase one step when desktop bindings support brightness keys.", "display-brightness-symbolic", _shortcut("BRIGHTNESSUP")),
+    "adjustable-brightness": ("Desktop", "Adjust brightness", "Adjust screen brightness; click to increase one step. Requires brightnessctl.", "display-brightness-symbolic", _BRIGHTNESS_UP),
     "overview": ("Desktop", "Overview", "Toggle the Niri overview.", "view-grid-symbolic", [{"type": "niri", "action": "toggle-overview"}]),
     "workspace-next": ("Desktop", "Next workspace", "Focus the next Niri workspace.", "go-down-symbolic", [{"type": "niri", "action": "focus-workspace-down"}]),
     "workspace-previous": ("Desktop", "Previous workspace", "Focus the previous Niri workspace.", "go-up-symbolic", [{"type": "niri", "action": "focus-workspace-up"}]),
@@ -53,7 +65,7 @@ _PRESETS.update({
     "end": ("Navigation", "End", "Move to the end of the line.", "go-last-symbolic", _shortcut("END")),
     "page-up": ("Navigation", "Page up", "Move up one page.", "go-up-symbolic", _shortcut("PAGEUP")),
     "page-down": ("Navigation", "Page down", "Move down one page.", "go-down-symbolic", _shortcut("PAGEDOWN")),
-    "media-stop": ("Media", "Stop media", "Request media playback stop.", "media-playback-stop-symbolic", _shortcut("STOPCD")),
+    "media-stop": ("Media", "Stop media", "Request media playback stop; requires playerctl.", "media-playback-stop-symbolic", _command("playerctl", "stop")),
     "keyboard-layout-next": ("Desktop", "Next keyboard layout", "Select the next configured Niri keyboard layout.", "input-keyboard-symbolic", [{"type": "niri", "action": "switch-layout", "args": ["next"]}]),
     "do-nothing": ("Custom", "Do nothing", "Complete without input or a desktop request.", "process-stop-symbolic", [{"type": "delay", "milliseconds": 0}]),
 })
@@ -79,9 +91,9 @@ for _enabled in (True, False):
         [{"type": "local", "operation": "adapt-to-app", "enabled": _enabled}])
 
 _ADJUSTMENTS = {
-    "adjustable-volume": {"increase": _shortcut("VOLUMEUP"), "decrease": _shortcut("VOLUMEDOWN")},
+    "adjustable-volume": {"increase": _VOLUME_UP, "decrease": _VOLUME_DOWN},
     "adjustable-zoom": {"increase": _shortcut("CTRL", "EQUAL"), "decrease": _shortcut("CTRL", "MINUS")},
-    "adjustable-brightness": {"increase": _shortcut("BRIGHTNESSUP"), "decrease": _shortcut("BRIGHTNESSDOWN")},
+    "adjustable-brightness": {"increase": _BRIGHTNESS_UP, "decrease": _BRIGHTNESS_DOWN},
 }
 for _button in ("left", "right", "middle"):
     _PRESETS["pointer-" + _button + "-click"] = ("Pointer", "Current cursor: " + _button + " click",

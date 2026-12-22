@@ -149,10 +149,14 @@ main() {
         printf 'Note: %s already exists and was left alone. Run %s directly.\n' "$link" "$target" >&2
     fi
 
-    # An already running login service keeps the old code until it restarts.
+    # A running login service keeps the old code until it restarts, and Quit before the update leaves it stopped.
     local unit="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/mx4-linux.service"
     if [[ -f "$unit" ]] && grep -qF -- "$target" "$unit"; then
-        systemctl --user try-restart mx4-linux.service 2>/dev/null || true
+        if systemctl --user is-enabled --quiet mx4-linux.service 2>/dev/null; then
+            systemctl --user restart mx4-linux.service 2>/dev/null || true
+        else
+            systemctl --user try-restart mx4-linux.service 2>/dev/null || true
+        fi
     fi
 
     printf '\n'

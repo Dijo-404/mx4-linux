@@ -4,7 +4,7 @@ MX4 Linux separates hardware profiles from desktop actions. Both use `$XDG_CONFI
 
 ## Desktop configuration
 
-`desktop.json` holds the ring, routines, button bindings and feedback preference. Edit it through **Actions → Edit actions** in the GUI, or export the complete document before changing it:
+`desktop.json` holds the ring, routines, button bindings and feedback preference. Edit it in the GUI: open **Actions Ring** or **Smart Actions**, then click **Edit actions**. Or export the complete document before changing it:
 
 ```bash
 .venv/bin/mx4-linux actions show > desktop.json
@@ -24,8 +24,17 @@ The required top-level fields are `version`, `ring`, `actions`, `button_bindings
 | `actions` | Object containing 1–128 named routines | Eight built-in routines listed below |
 | `button_bindings` | Object mapping supported decimal button IDs to existing action IDs | `{}` |
 | `ring_button` | One of `82`, `83`, `86`, `195`, `196`, `416`, or `null` for manual opening only | `416` (haptic panel) |
-| `haptic_feedback` | Boolean controlling selection feedback | `true` |
+| `haptic_feedback` | Boolean; turns all ring pulses on or off | `true` |
+| `haptic_events` | Optional object with any of `open`, `hover`, `select`, `complete` set to a boolean: which ring events pulse | Only `hover` is `true` |
+| `haptic_waveforms` | Optional object with the same keys set to a waveform number from 0 to 255 that the mouse supports | `0` for each event |
+| `haptic_power_save` | Optional boolean: no ring pulses at 10% battery or lower | `false` when omitted |
+| `ring_scale` | Optional integer from 75 to 150: ring size in percent | `100` when omitted |
+| `ring_motion_gain` | Optional number from 0.1 to 2.0: scales raw mouse movement into ring movement | `0.45` when omitted |
+| `ring_deadzone` | Optional number from 8 to 80: movement from the center before a position is selected | `24` when omitted |
+| `appearance` | Optional `system`, `light` or `dark` | `dark` when omitted |
+| `background` | Optional boolean: closing the window keeps enabled integration running | `true` when omitted |
 | `adapt_to_app` | Optional boolean: use exact application assignments when enabled | `true` when omitted |
+| `thumb_wheel` | Reserved; only `null` is accepted | Absent |
 
 `button_bindings` cannot assign the selected `ring_button`. Supported IDs are a configuration allowlist; the listener also verifies that the connected device supports each selected control. Primary left/right click and scrolling are excluded from diversion.
 
@@ -78,10 +87,13 @@ Each step requires `type` and the fields below. Unknown step fields are rejected
 | Type | Fields | Behavior and limits |
 | :--- | :--- | :--- |
 | `shortcut` | `keys` | 1–8 distinct Linux key names or aliases such as `CTRL`, `ALT`, `SHIFT`, `SUPER`, `C`, `ENTER`; releases held keys after the chord. |
+| `application` | `desktop_id` | Launches the installed application with this ID, such as `org.example.App.desktop`. |
 | `command` | `argv` | Nonempty array of up to 64 strings, each at most 4096 characters without NUL. Starts the process without a shell and returns after launch. |
 | `text` | `text` | 1–65,536 characters without NUL. Types through wtype, or replaces the clipboard through `wl-copy` and pastes. |
 | `delay` | `milliseconds` | Integer from 0 to 30,000; total configured delay per routine cannot exceed 60,000 ms. |
 | `niri` | `action`; optional `args` | Runs `niri msg action ACTION ...`. `args` defaults to `[]`, with up to 64 string arguments. `spawn` and `spawn-sh` are rejected; use a command step. |
+| `pointer` | `operation`: `click` with `button`, `count`; `move` with `dx`, `dy`; `scroll` with `horizontal`, `vertical` | Acts at the current cursor and needs the optional `mx4-pointer` helper (`scripts/setup-pointer.sh`). `button` is `left`, `right` or `middle` and `count` is 1 or 2. Movement is within ±4096 and scrolling within ±20, as integers that are not both zero. |
+| `date`, `clipboard`, `local` | See [local utilities](local-utilities.md) | Insert a date, transform the clipboard, or run a local utility. |
 
 Niri action names use lowercase letters, digits and hyphens, start with a letter and have at most 80 characters. Validation checks this format; Niri determines whether an action and its arguments are supported by the installed compositor.
 
@@ -119,9 +131,9 @@ The default Terminal routine uses the executable command in `TERMINAL` if valid 
 
 ### Input backends
 
-With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to the active Python executable (normally `.venv/bin/wtype`). Native input supports common modifiers, letters, digits, function/navigation/media keys and Unicode text. It preserves the clipboard.
+With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to the active Python executable (normally `.venv/bin/wtype`). Native input supports common modifiers, letters, digits, function/navigation keys and Unicode text. It preserves the clipboard.
 
-A shortcut whose key codes are unsupported by the native mapping can fall back to python-evdev and `/dev/uinput`. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
+Niri does not apply its key bindings to wtype input. Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, therefore use python-evdev and `/dev/uinput` even when wtype is installed, as do key codes the native mapping does not support. They fail with an error without that access; run `scripts/install-input-access.sh`, or use a `niri` or `command` step instead. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
 
 ## Hardware profiles
 
@@ -148,7 +160,7 @@ Use the application to save profiles so values match the discovered device schem
 .venv/bin/mx4-linux profile apply Work
 ```
 
-Add `--device "$DEVICE_ID"` when more than one mouse is online, using the quoted opaque identifier shown in the [README example](../README.md#examples). Names are trimmed and must contain 1–64 characters without control characters. Saving an existing name replaces that profile. Profiles contain readable current settings and exclude the command-only `haptic-play` setting. Preview profiles are marked `demo` and cannot be applied to physical devices.
+Add `--device "$DEVICE_ID"` when more than one mouse is online, using the quoted opaque identifier shown in the [README example](../README.md#examples). Names are trimmed and must contain 1–64 characters without control characters. Saving an existing name replaces that profile. Profiles contain readable current settings and exclude the command-only `haptic-play` setting. A profile saved while the wheel is in free spin also leaves out the SmartShift threshold, because the mouse does not report it in that mode. Preview profiles are marked `demo` and cannot be applied to physical devices.
 
 Application validates the entire profile against the current device's available settings, ranges, choices and button IDs before any write. Hardware failures or cancellation can still leave part of the plan applied; the error reports the completed count. Refresh to inspect actual values. Profiles are manual and do not auto-apply on login, focus change or reconnect.
 
@@ -157,11 +169,14 @@ Application validates the entire profile against the current device's available 
 | Variable | Scope | Behavior |
 | :--- | :--- | :--- |
 | `XDG_CONFIG_HOME` | Application | Configuration root, default `~/.config`. |
-| `XDG_DATA_HOME` | Desktop installer | Data root, default `~/.local/share`; launcher goes under `applications/`. |
+| `XDG_STATE_HOME` | Application | State root for the integration choice, remembered settings and button reporting, default `~/.local/state`. |
+| `XDG_DATA_HOME` | Installers and npm launcher | Data root, default `~/.local/share`; launcher goes under `applications/`. |
 | `TERMINAL` | Default desktop configuration | Preferred terminal command, parsed into arguments without an implicit shell. |
-| `PYTHON` | `scripts/setup.sh` | Interpreter used for setup, default `python3`. |
+| `PYTHON` | `scripts/setup.sh`, `mx4-linux setup` | Interpreter used for setup, default `python3`. |
+| `MX4_LINUX_PYTHON` | npm launcher | Python of an existing environment to use instead of the installed runtime. |
+| `MX4_LINUX_REPO` | `install.sh` | Git URL to download from instead of the GitHub repository. |
 | `WAYLAND_DISPLAY` | Setup and input | Enables optional Wayland helper setup/detection in an active session. |
 | `XDG_SESSION_TYPE` | Diagnostics | Reported by `doctor`, default `unknown`. |
 | `XDG_CURRENT_DESKTOP` | Diagnostics | Reported by `doctor`, default `unknown`. |
 
-Standard `PATH` executable lookup also applies to Niri, wtype, configured commands and helper build tools. There is no `NO_COLOR` option or application-specific environment-variable prefix.
+Standard `PATH` executable lookup also applies to Niri, wtype, configured commands and helper build tools. There is no `NO_COLOR` option.

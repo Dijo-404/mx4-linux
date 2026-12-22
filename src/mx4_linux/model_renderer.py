@@ -11,7 +11,7 @@ import logging
 import math
 
 from .gltf_model import EXTENT, POSES, contact_shadow, load_model, rotation_matrix
-from .gtk_support import Gdk, Gtk
+from .gtk_support import Gdk, GLib, Gtk
 
 import gi
 
@@ -20,6 +20,10 @@ from gi.repository import GdkPixbuf
 
 
 LOG = logging.getLogger(__name__)
+# GTK's GL contexts share texture objects, so every live renderer uses one decoded
+# set. The last renderer to release its context deletes it.
+TEXTURES = {}
+TEXTURE_USERS = set()
 VERTEX_SHADER = '''#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
@@ -249,7 +253,7 @@ class ModelRenderer(Gtk.GLArea):
         self.shadow_vao = C.c_uint()
         self.buffer = C.c_uint()
         self.vertex_arrays = []
-        self.textures = {}
+        self.textures = TEXTURES
         self.locations = {}
         self.multisample = C.c_uint()
         self.color_buffer = C.c_uint()
@@ -295,17 +299,23 @@ class ModelRenderer(Gtk.GLArea):
         if self.on_failure:
             self.on_failure(self.failure)
 
+    def _defer_failure(self, error):
+        # The host hides this widget, which GTK forbids while realizing or snapshotting it.
+        self.failure = str(error)
+        GLib.idle_add(self._fail, self.failure)
+
     def _realize(self, _area):
         if self.disposed:
             return
         self.make_current()
         error = self.get_error()
         if error:
-            self._fail(error)
+            self._defer_failure(error)
             return
         try:
             self.model = load_model()
             self.gl = gl = GL()
+            TEXTURE_USERS.add(self)
             self.program = gl.program()
             self.shadow_program = gl.program(SHADOW_VERTEX, SHADOW_FRAGMENT)
             self.locations['ellipse'] = gl.GetUniformLocation(self.shadow_program, b'ellipse')
@@ -353,7 +363,7 @@ class ModelRenderer(Gtk.GLArea):
             self.queue_render()
         except Exception as error:
             self._release_gl()
-            self._fail(error)
+            self._defer_failure(error)
 
     def _upload_texture(self, index):
         loader = GdkPixbuf.PixbufLoader.new()
@@ -497,7 +507,7 @@ class ModelRenderer(Gtk.GLArea):
             if self.gl:
                 self.gl.BindFramebuffer(0x8D40, target.value)
                 self._release_gl()
-            self._fail(error)
+            self._defer_failure(error)
             return False
 
     def _release_gl(self):
@@ -505,8 +515,11 @@ class ModelRenderer(Gtk.GLArea):
         if not gl:
             return
         self._release_multisample()
-        for texture in self.textures.values():
-            gl.DeleteTextures(1, C.byref(texture))
+        TEXTURE_USERS.discard(self)
+        if not TEXTURE_USERS:
+            for texture in self.textures.values():
+                gl.DeleteTextures(1, C.byref(texture))
+            self.textures.clear()
         for vao, _ in self.vertex_arrays:
             gl.DeleteVertexArrays(1, C.byref(vao))
         if self.buffer.value:
@@ -517,7 +530,6 @@ class ModelRenderer(Gtk.GLArea):
             gl.DeleteProgram(self.shadow_program)
         if self.shadow_vao.value:
             gl.DeleteVertexArrays(1, C.byref(self.shadow_vao))
-        self.textures.clear()
         self.vertex_arrays.clear()
         self.buffer = C.c_uint()
         self.program = self.shadow_program = 0
@@ -535,7 +547,9 @@ class ModelRenderer(Gtk.GLArea):
             self.color_buffer = C.c_uint()
             self.depth_buffer = C.c_uint()
             self.render_size = (0, 0)
-            self.textures.clear()
+            TEXTURE_USERS.discard(self)
+            if not TEXTURE_USERS:
+                self.textures.clear()
             self.vertex_arrays.clear()
             self.buffer = C.c_uint()
             self.program = self.shadow_program = 0

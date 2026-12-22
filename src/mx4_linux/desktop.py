@@ -40,9 +40,9 @@ def save_integration_intent(enabled, stable_id=None):
 
 
 class DesktopController:
-    def __init__(self, window):
+    def __init__(self, window, config_path=None):
         self.window = window
-        self.store = DesktopConfigStore()
+        self.store = DesktopConfigStore(config_path)
         self.config = None
         self.actions = None
         self.error = None
@@ -152,19 +152,22 @@ class DesktopController:
                 self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
             self.error = None
         except RuntimeError as exc:
-            self.error = str(exc)
+            self.message = self.error = str(exc)
 
     def reconcile_config(self):
         """Refresh future assignments without altering a pinned invocation."""
         try:
             document = self.store.read()
-            changed = document != self.config
+            changed, unreadable = document != self.config, self.config is None
             self.config = document
             self._reset_changed_toggles(document)
             if self.actions:
                 self.actions.config = deepcopy(document)
             else:
                 self.actions = DesktopActions(document)
+            if self.error and self.message == self.error:
+                self.message = ("Another application changed button reporting. Use Recover or enable integration explicitly to continue."
+                                if self.reacquire_blocked else "Local action configuration loaded.")
             self.error = None
             if changed:
                 self._context_revision += 1
@@ -172,10 +175,13 @@ class DesktopController:
                     self._configure_context()
                 else:
                     self.effective_config = resolve_config(self.config, self.context.get("app_id") if self.context else None)
+            if unreadable:
+                self.window.config_loaded()
+                self.window.desktop_config_changed()
             if not (self.session.running or self.starting):
                 self._schedule_reconnect()  # An automatic start stopped on the now-fixed config error.
         except RuntimeError as exc:
-            self.error = str(exc)
+            self.message = self.error = str(exc)
 
     def notify(self, message):
         self.message = message
@@ -194,10 +200,16 @@ class DesktopController:
         if self.starting or self.session.running:
             self.notify("Mouse integration is already starting or running.")
             return
+        unreadable = self.config is None
         self.reload_config()
         if self.error:
             self.notify(self.error)
+            if automatic:
+                self._await_config()
             return
+        if unreadable:
+            self.window.config_loaded()
+            self.window.desktop_config_changed()
         if not self.window.current or not self.window.current.get("online"):
             self.notify("Wake and refresh the mouse before enabling integration.")
             if automatic:
@@ -281,7 +293,8 @@ class DesktopController:
         self.requested_enabled = True
         self.target_identity = identity
         self.reconnect_attempt = 0
-        self.notify("Waiting for the mouse to resume mouse integration…")
+        if not self.error:
+            self.notify("Waiting for the mouse to resume mouse integration…")
         self._schedule_reconnect()
         return True
 
@@ -468,6 +481,8 @@ class DesktopController:
             self.notify(self.error)
         elif kind == "warning":
             self.notify(event.get("message", "Mouse feedback is unavailable."))
+            if event.get("reconnected"):
+                self.window.replay_after_wake()
         elif kind == "stopped":
             self._cancel_adjustments()
             self._open_token += 1
@@ -552,7 +567,7 @@ class DesktopController:
             callback(True if self.restoration_confirmed is True or not getattr(self.session, "process", None)
                      else getattr(self.session, "restored", None))
 
-    def _schedule_reconnect(self):
+    def _schedule_reconnect(self, replay=True):
         # An enabled integration remains requested while the mouse is away.
         # Disconnecting can prevent cleanup; the reconnect job must recover
         # that same unit before it can replay settings or start a listener.
@@ -565,9 +580,22 @@ class DesktopController:
         generation = self._intent_generation
         delay = delays[min(self.reconnect_attempt, len(delays) - 1)]
         self.reconnect_source = GLib.timeout_add(delay * 1000,
-                                                 lambda: self._reconnect(generation))
+                                                 lambda: self._reconnect(generation, replay))
 
-    def _reconnect(self, generation):
+    def _await_config(self):
+        """A broken desktop.json needs a file fix: poll the file, not the mouse, before reconnecting."""
+        if self.closed or not self.requested_enabled or self.reacquire_blocked or self.reconnect_source:
+            return
+        generation = self._intent_generation
+        def check():
+            try:
+                self.store.read()
+            except RuntimeError:
+                return GLib.SOURCE_CONTINUE
+            return self._reconnect(generation)
+        self.reconnect_source = GLib.timeout_add(5000, check)
+
+    def _reconnect(self, generation, replay=True):
         self.reconnect_source = 0
         if (self.closed or generation != self._intent_generation or not self.requested_enabled
                 or self.reacquire_blocked):
@@ -575,7 +603,7 @@ class DesktopController:
         if self.session.running and not self.session.stopping:
             return GLib.SOURCE_REMOVE
         if self.window.busy or self.session.stopping or self.starting or self.hardware_paused:
-            self.reconnect_source = GLib.timeout_add(500, lambda: self._reconnect(generation))
+            self.reconnect_source = GLib.timeout_add(500, lambda: self._reconnect(generation, replay))
             return GLib.SOURCE_REMOVE
         self.reconnect_attempt += 1
         self._reconnect_busy = True
@@ -597,7 +625,8 @@ class DesktopController:
             # Remembered settings are optional; their failure must not keep the listener off.
             replay_error = None
             try:
-                replay_remembered(self.window.backend, device, cancelled=cancelled)
+                if replay:
+                    replay_remembered(self.window.backend, device, cancelled=cancelled)
             except Exception as exc:
                 replay_error = str(exc)
             if cancelled():
@@ -609,8 +638,9 @@ class DesktopController:
                 return
             device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
             if device is None:
-                if result["devices"] != self.window.devices:
-                    # A receiver or device came or went: drop stale rows and selection.
+                if (result["devices"] != self.window.devices
+                        or result.get("diagnostics") != self.window.shell.device_result.get("diagnostics")):
+                    # A receiver, device or its access came or went: drop stale rows and selection.
                     self.window.devices = result["devices"]
                     self.window.render(result)
                 self.notify("The same mouse is not awake yet.")
@@ -619,6 +649,8 @@ class DesktopController:
             self.window.selected_id = device["id"]
             self.window.devices = result["devices"]
             self.window.render(result)
+            # Already replayed: the next battery poll must not rescan it as newly awake.
+            self.window._observed_online.add((identity, device["id"]))
             self.restoration_confirmed = True
             self.start(automatic=True)
             if result.get("replay_error"):
@@ -627,7 +659,7 @@ class DesktopController:
             self._reconnect_busy = False
             if not cancelled():
                 self.notify(message)
-                self._schedule_reconnect()
+                self._schedule_reconnect(replay)
         self.window.job(work, loaded, "Looking for this mouse and recovering previous button reporting…", failed=failed)
         return GLib.SOURCE_REMOVE
 
@@ -1000,7 +1032,16 @@ class DesktopController:
             try:
                 steps = selection.steps
                 sends_input = steps_send_input(steps)
-                guarded_utility = any(step["type"] in ("date", "clipboard") for step in steps)
+                # Date and clipboard steps stop when the focus leaves their application; steps after them may move it.
+                utilities_left = sum(step["type"] in ("date", "clipboard") for step in steps)
+                if utilities_left:
+                    perform = runner._step
+                    def counted(step, *args):
+                        nonlocal utilities_left
+                        result = perform(step, *args)
+                        utilities_left -= step["type"] in ("date", "clipboard")
+                        return result
+                    runner._step = counted
                 if not preview:
                     if adjustment and target:
                         before = focused_context()
@@ -1009,7 +1050,7 @@ class DesktopController:
                             raise RuntimeError("The original window lost focus; the adjustment was cancelled.")
                     context = restore_focus(target["window_id"]) if target else focused_context()
                     origin = deepcopy(context)
-                    if guarded_utility and not origin:
+                    if utilities_left and not origin:
                         raise RuntimeError("The originating application context is unavailable; the utility was cancelled.")
                     if sends_input:
                         if binding:
@@ -1025,7 +1066,7 @@ class DesktopController:
                     if (self.cancelled.is_set() or dispatch_token != self._dispatch_token or self.closed
                             or (adjustment and focus_lost.is_set())):
                         return True
-                    if guarded_utility:
+                    if utilities_left:
                         now = focused_context()
                         if now is not None and now != origin:  # None is a failed niri query, not a focus change.
                             return True

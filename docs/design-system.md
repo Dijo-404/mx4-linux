@@ -15,7 +15,7 @@ The supplied OpenCode design reference informs the typography, palette and spaci
 | Element | Behavior | Stop condition |
 | --- | --- | --- |
 | Home mouse model | Direct, unrestricted 3D drag rotation; scroll and +/− zoom; arrows rotate; Home or 0 resets. A released flick coasts with friction | Direct input ends; coasting decays below 0.08 rad/s (about 1 s) |
-| Home presentation | 1.3 s ease-out-back entrance turn each time the card is shown; a pointer lean of up to 11° yaw and 8° pitch that follows the cursor; a 12 s ±17° sway after 2.5 s without input, blended in over 1.6 s and updated at 30 fps | Entrance and lean settle; sway runs while visible and enabled; pause, reduced motion or hiding stop it at the displayed pose |
+| Home presentation | 1.3 s ease-out-back entrance turn each time the card is shown; a pointer lean of up to 11° yaw and 8° pitch that follows the cursor; a 12 s ±17° sway after 2.5 s without input, blended in over 1.6 s and updated at 30 fps | Entrance and lean settle; sway runs while the window is focused and motion is enabled; losing focus eases it out over 1.6 s; pause, reduced motion or hiding stop it at the displayed pose |
 | Device-page mouse model | 650 ms quaternion transition; Haptic Feedback turns sideways toward the thumb panel, Easy-Switch curves backward into an upright underside view | Transition completes; hidden or paused suspends time; system reduced motion snaps |
 | Wheel preview | 140 ms camera settle, 450 ms finite wheel sequence, 140 ms camera return | Completion, route change, hidden, paused or reduced motion |
 | Haptic illustration | Three expanding, fading outlines over 800 ms | Completion, route change, hidden, paused or reduced motion |

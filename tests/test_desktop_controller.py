@@ -217,7 +217,8 @@ def runtime(controller):
     value.action_busy = False
     value.actions = Mock()
     value.cancelled = threading.Event()
-    value.window = SimpleNamespace(demo=False, current={'id': 'mouse', 'online': True, 'stable_id': 'unit:a1b2c3d4'}, update_desktop_status=Mock())
+    value.window = SimpleNamespace(demo=False, current={'id': 'mouse', 'online': True, 'stable_id': 'unit:a1b2c3d4'}, update_desktop_status=Mock(),
+                                   _observed_online=set(), shell=SimpleNamespace(device_result={}))
     value.session.configure = Mock(return_value=1)
     value.session.feedback = Mock()
     value.session.stop = Mock()
@@ -1100,6 +1101,8 @@ def test_reconnect_same_unit_new_connection_recovers_then_starts_once(runtime, m
     runtime._reconnect(runtime._intent_generation)
     runtime.window.backend.recover.assert_called_once_with('new-connection', 'unit:a1b2c3d4')
     assert replay.call_count == 1
+    # Just replayed, so the next battery poll must not rescan it and erase a draft.
+    assert runtime.window._observed_online == {('unit:a1b2c3d4', 'new-connection')}
     assert runtime.window.selected_id == 'new-connection'
     runtime.start.assert_called_once_with(automatic=True)
 
@@ -1180,6 +1183,68 @@ def test_fixed_config_resumes_automatic_start_that_stopped_on_config_error(runti
     runtime.session.running = True
     runtime.reconcile_config()
     assert timers == [1000]
+
+
+def test_automatic_start_on_a_broken_config_resumes_once_the_file_is_fixed(tmp_path, monkeypatch):
+    path = tmp_path / 'desktop.json'
+    path.write_text('{"version": 1,')
+    window = SimpleNamespace(demo=False, busy=False, update_desktop_status=Mock(), replay_suppressed_identity=None,
+                             config_loaded=Mock(), desktop_config_changed=Mock(),
+                             current={'id': 'mouse', 'online': True, 'stable_id': 'unit:a1b2c3d4'})
+    timers = []
+    monkeypatch.setattr('mx4_linux.desktop.GLib.timeout_add', lambda ms, fn: timers.append((ms, fn)) or len(timers))
+    window.job = Mock()
+    value = DesktopController(window, path)
+    value.executor.shutdown()
+    value.executor = Mock()
+    assert str(path) in value.message and value.message == value.error
+    value._save_intent = Mock()
+    value.start()
+    assert not timers and not value.requested_enabled
+    value.requested_enabled, value.target_identity = True, 'unit:a1b2c3d4'
+    value.start(automatic=True)
+    [(delay, check)] = timers
+    assert delay == 5000
+    for _ in range(3):  # Only the file is polled: a device job would rebuild the page each time.
+        assert check() is True and value.reconnect_source
+    window.job.assert_not_called()
+    value.executor.submit.assert_not_called()
+    window.config_loaded.assert_not_called()
+    path.write_text(json.dumps(default_config()))
+    assert check() is False and not value.reconnect_source
+    window.job.assert_called_once()
+    value.start(automatic=True)
+    assert value.starting and value.error is None
+    value.executor.submit.assert_called_once()
+    window.config_loaded.assert_called_once()  # Unlocks the preferences built without a configuration.
+
+
+def test_repaired_config_replaces_its_error_message(runtime):
+    runtime.message = runtime.error = 'Cannot read desktop.json'
+    runtime.store = SimpleNamespace(read=Mock(return_value=runtime.config))
+    runtime.reconcile_config()
+    assert runtime.error is None and runtime.message == 'Local action configuration loaded.'
+    runtime.store.read.side_effect = RuntimeError('Cannot read it again')
+    runtime.reconcile_config()
+    assert runtime.message == runtime.error == 'Cannot read it again'
+
+
+def test_reloading_the_config_keeps_the_ownership_conflict_instruction(runtime):
+    runtime.message = runtime.error = 'Control 83 reporting changed outside this integration'
+    runtime.reacquire_blocked = True
+    runtime.store = SimpleNamespace(read=Mock(return_value=runtime.config))
+    for _ in range(2):
+        runtime.reconcile_config()
+        assert runtime.error is None
+        assert 'Use Recover or enable integration explicitly' in runtime.message
+
+
+def test_only_a_reconnected_warning_asks_for_a_replay(runtime):
+    runtime.window.replay_after_wake = Mock()
+    runtime.event({'type': 'warning', 'message': 'The mouse is asleep'})
+    runtime.window.replay_after_wake.assert_not_called()
+    runtime.event({'type': 'warning', 'message': 'The mouse reconnected', 'reconnected': True})
+    runtime.window.replay_after_wake.assert_called_once_with()
 
 
 def test_device_change_reconnects_requested_mouse_without_waiting_for_backoff(runtime, monkeypatch):
@@ -1302,6 +1367,11 @@ def test_reconnect_keeps_waiting_for_original_mouse_after_long_disconnect(runtim
     runtime.reconnect_source = 0
     runtime._reconnect(runtime._intent_generation)  # An unchanged scan does not rebuild the window.
     runtime.window.render.assert_called_once()
+    denied = {'devices': [other], 'diagnostics': [{'message': 'No access', 'permission_denied': True}]}
+    runtime.window.backend.scan.return_value = denied
+    runtime.reconnect_source = 0
+    runtime._reconnect(runtime._intent_generation)  # Lost access changes only the diagnostics.
+    runtime.window.render.assert_called_with(denied)
 
 
 @pytest.mark.parametrize('disconnected_during_focus_query', [False, True])
@@ -1644,6 +1714,30 @@ def test_date_and_clipboard_abort_when_origin_changes_before_effect(runtime, mon
     callbacks.pop()()
     assert isinstance(futures[-1].exception(), RuntimeError)
     typed.assert_not_called()
+
+
+@pytest.mark.parametrize('order,completed', [(('clipboard', 'niri', 'shortcut'), 3), (('niri', 'clipboard'), None)])
+def test_focus_moved_by_the_action_itself_cancels_only_an_unfinished_utility(runtime, monkeypatch, order, completed):
+    cfg = default_config()
+    steps = {'clipboard': {'type': 'clipboard', 'operation': 'plain'},
+             'niri': {'type': 'niri', 'action': 'focus-window-previous'},
+             'shortcut': {'type': 'shortcut', 'keys': ['CTRL', 'V']}}
+    cfg['actions']['test'] = {'label': 'Paste plain', 'steps': [steps[kind] for kind in order]}
+    focus = {'app_id': 'editor', 'window_id': 7}
+    callbacks, futures = utility_execution(runtime, monkeypatch, cfg, focus)
+    monkeypatch.setattr('mx4_linux.desktop.focused_context', lambda: dict(focus))
+    monkeypatch.setattr('mx4_linux.actions._run', lambda *_args, **_kw: focus.update(app_id='other', window_id=8))
+    clipboard, shortcut = Mock(), Mock()
+    monkeypatch.setattr('mx4_linux.actions.clipboard_operation', clipboard)
+    monkeypatch.setattr('mx4_linux.actions.DesktopActions._shortcut', shortcut)
+    runtime.execute('test')
+    callbacks.pop()()
+    if completed:
+        assert futures[-1].result()['completed'] == completed
+        shortcut.assert_called_once()
+    else:
+        assert 'cancelled' in str(futures[-1].exception())
+        clipboard.assert_not_called()
 
 
 def test_local_switch_fresh_locked_update_preserves_editor_and_reconciles_without_cancel(runtime, monkeypatch, tmp_path):

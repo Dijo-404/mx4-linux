@@ -100,6 +100,7 @@ def test_approximate_moon_phase_epoch_and_eight_bins():
 
 
 @pytest.mark.parametrize('operation,value,expected', [('plain', 'a\n\n', 'a\n\n'), ('upper', 'Straße\n', 'STRASSE\n'),
+    ('title', "don't STOP, it\u2019s\n", "Don't Stop, It\u2019s\n"),
     ('sentence-case', 'hELLO. wORLD!\nNEXT?', 'Hello. World!\nNext?'),
     ('url-encode', 'a b/✓', 'a%20b%2F%E2%9C%93'), ('url-decode', '%E2%9C%93%0A', '✓\n'),
     ('html-encode', '<a>&"', '&lt;a&gt;&amp;&quot;'), ('html-decode', '&lt;a&gt;', '<a>')])
@@ -299,6 +300,16 @@ def test_native_utility_models_use_monotonic_time_and_bounded_taps():
     clock.return_value = 50
     tempo.tap()
     assert tempo.bpm() is None and len(tempo.taps) == 1
+
+
+@pytest.mark.parametrize('elapsed,text', [(59.96, '00:59.9'), (60, '01:00.0'), (3599.97, '59:59.9')])
+def test_stopwatch_never_shows_sixty_seconds(elapsed, text):
+    from mx4_linux.local_utilities import UtilityWindows
+    manager = UtilityWindows.__new__(UtilityWindows)
+    manager.stopwatch = Mock(started=None, elapsed=lambda: elapsed)
+    manager.watch_label, manager.watch_button = Mock(), Mock()
+    manager._update_watch()
+    manager.watch_label.set_text.assert_called_once_with(text)
 
 
 def test_utility_manager_hiding_and_close_remove_timer_without_presenting(monkeypatch):

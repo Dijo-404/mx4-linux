@@ -446,7 +446,7 @@ def test_one_lost_haptic_identity_reply_skips_only_that_pulse(monkeypatch):
     dev.feature_request.side_effect = request
     assert run_haptic_steps(monkeypatch, dev, api, commands, events, [
         (1000, lambda: lost.__setitem__(0, True)), (1001, setting.write.assert_not_called), (1003, None)])
-    assert [event["type"] for event in events] == ["ready", "warning", "stopped"]
+    assert [event["type"] for event in events] == ["ready", "warning", "warning", "stopped"]
     assert "Mouse identity is unavailable" in events[1]["message"]
     assert events[-1] == {"type": "stopped", "restored": True}
     setting.write.assert_called_once_with(0, save=False)
@@ -473,8 +473,9 @@ def test_raising_haptic_level_from_zero_restores_pulses_in_the_same_session(monk
     steps = [(1000, None)] if played_before else []
     steps += [(1001, off), (1002, None), (1005, None), (1006, on), (1008, None)]
     assert run_haptic_steps(monkeypatch, dev, api, commands, events, steps)
-    # One warning for the outage, not one per hover; the last pulse plays.
-    assert [event["type"] for event in events] == ["ready", "warning", "stopped"]
+    # One warning for the outage, not one per hover; the last pulse plays and replaces it.
+    assert [event["type"] for event in events] == ["ready", "warning", "warning", "stopped"]
+    assert events[2]["source"] == "haptic" and "available again" in events[2]["message"]
     assert setting.write.call_count == (3 if played_before else 1)
     assert events[-1] == {"type": "stopped", "restored": True}
 
@@ -640,6 +641,7 @@ def test_sleep_keeps_listener_and_wake_reapplies_reset_flags_without_error(aslee
     assert [e["message"] for e in events if e["type"] == "warning"] == [
         "The mouse is asleep or out of range; its buttons resume when it wakes.",
         "The mouse reconnected; configured buttons are active again."]
+    assert [bool(e.get("reconnected")) for e in events if e["type"] == "warning"] == [False, True]
     assert not any(e["type"] == "error" for e in events)
     assert events[-1] == {"type": "stopped", "restored": True}
     assert dev.reporting[416] == (0x104, 416)
@@ -668,6 +670,66 @@ def test_firmware_reset_while_awake_is_reapplied_not_a_conflict(trigger):
     assert any(e["type"] == "warning" and "reconnected" in e["message"] for e in events)
     assert not any(e["type"] == "error" for e in events)
     assert dev.reporting[416] == (0x104, 416)
+
+
+@pytest.mark.parametrize("lost,asleep,outcome", [(1, False, "kept"), (9, True, "resumed"), (9, False, "stopped")])
+def test_lost_heartbeat_reply_waits_for_the_next_ping(lost, asleep, outcome):
+    dev, api, commands, events = setup_session()
+    original, count, armed = dev._feature_request, 0, False
+
+    def request(feature, function, *data):
+        nonlocal lost
+        if armed and lost and feature == FEATURE and function == 0x20:
+            lost -= 1
+            return None
+        return original(feature, function, *data)
+
+    def read(*_args):
+        nonlocal count, armed, lost
+        count += 1
+        if count == 1:
+            armed = True
+        elif count == 2 and asleep:
+            dev.ping.return_value = False
+        elif count == 3 and asleep:
+            dev.ping.return_value, lost = True, 0
+        elif count == 6:
+            commands.put({"op": "stop"})
+
+    dev.feature_request.side_effect = request
+    api.base.read.side_effect = read
+    with patch.object(worker, "_HEARTBEAT_SECONDS", -1), patch.object(worker, "_WAKE_POLL_SECONDS", -1):
+        assert run(dev, api, commands, events) is (outcome != "stopped")
+    assert any(e.get("reconnected") for e in events) is (outcome == "resumed")
+    assert [e["message"] for e in events if e["type"] == "error"] == (
+        ["No live reporting reply for control 416"] if outcome == "stopped" else [])
+
+
+def test_lost_heartbeat_replies_with_a_good_one_between_them_are_tolerated():
+    dev, api, commands, events = setup_session()
+    original, count, lose = dev._feature_request, 0, False
+
+    def request(feature, function, *data):
+        nonlocal lose
+        if lose and feature == FEATURE and function == 0x20:
+            lose = False
+            return None
+        return original(feature, function, *data)
+
+    def read(*_args):
+        nonlocal count, lose
+        count += 1
+        if count in (1, 4):
+            lose = True
+        elif count == 7:
+            assert not lose
+            commands.put({"op": "stop"})
+
+    dev.feature_request.side_effect = request
+    api.base.read.side_effect = read
+    with patch.object(worker, "_HEARTBEAT_SECONDS", -1), patch.object(worker, "_WAKE_POLL_SECONDS", -1):
+        assert run(dev, api, commands, events)
+    assert not any(e["type"] == "error" for e in events)
 
 
 def test_link_lost_notification_does_not_trigger_reverification():

@@ -29,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.0 is the first release and is in early development.** On a Bolt receiver, mouse integration, the Actions Ring, reconnecting after a power cycle, button saves and haptic strength writes have been checked on real hardware. Bluetooth, reboot autostart and some physical settings still need checks. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
+> **MX4 Linux is in early development.** On a Bolt receiver, mouse integration, the Actions Ring, reconnecting after a power cycle, button saves and haptic strength writes have been checked on real hardware. Bluetooth, reboot autostart and some physical settings still need checks. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
 
 ## Overview
 
@@ -100,7 +100,7 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 | **Fonts** | Fontconfig and JetBrains Mono. Setup installs the bundled OFL-licensed fonts when they are missing. |
 | **Mouse access** | An MX Master 4 on Bolt or Bluetooth, with read/write access to its hidraw interface. Live checks used Bolt. |
 | **Desktop features** | Niri in a Wayland session, and `gtk4-layer-shell` (library and typelib) for the ring overlay. |
-| **Optional** | `wtype` for native keyboard input. Setup can build a pinned wtype 0.4. `/dev/uinput` is an optional shortcut fallback. |
+| **Optional** | `wtype` for native keyboard input. Setup can build a pinned wtype 0.4. `/dev/uinput` access is needed for shortcuts with Super, media, volume, brightness or Print keys, for Alt+Tab, Alt+Grave and Alt+F4, and for all shortcuts without wtype. A Niri or [**Run command** step](docs/desktop-features.md#create-a-smart-action) does not need it. |
 
 Distribution package names are in the [installation guide](docs/install.md).
 
@@ -119,7 +119,7 @@ The installer downloads the latest release to `~/.local/share/mx4-linux/app` and
 - the app launcher;
 - a `mx4-linux` command in `~/.local/bin`.
 
-Run the same command again to update; quit MX4 Linux first. It restarts the login service if that is running.
+Run the same command again to update; quit MX4 Linux first. It starts the login service again if login autostart is enabled.
 
 | Option | Effect |
 | :--- | :--- |
@@ -165,8 +165,7 @@ npm start -- gui --demo
 Or build and install the self-contained local package:
 
 ```bash
-npm pack
-npm install --global --prefix "$HOME/.local" ./mx4-linux-0.2.0.tgz
+npm install --global --prefix "$HOME/.local" "./$(npm pack --silent)"
 ~/.local/bin/mx4-linux setup
 ~/.local/bin/mx4-linux
 ```
@@ -203,7 +202,7 @@ rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps/io.gi
 rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/fonts/mx4-linux-jetbrains-mono" && fc-cache -f
 ```
 
-After a one-command install, delete the install folder itself last: `rm -rf -- ~/.local/share/mx4-linux/app`. Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove configuration and the udev rule.
+After a one-command install, delete the install folder itself last: `rm -rf -- ~/.local/share/mx4-linux/app`. Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`; the integration choice and remembered mouse settings stay in `${XDG_STATE_HOME:-$HOME/.local/state}/mx4-linux/`. See [complete removal](docs/install.md#uninstalling) to also remove these and the udev rule.
 
 </details>
 
@@ -234,14 +233,14 @@ The installer puts `mx4-linux` in `~/.local/bin`. In a manual checkout, use `.ve
 | Command | Description |
 | :--- | :--- |
 | `mx4-linux` / `mx4-linux gui` | Open the control panel. |
-| `mx4-linux gui --demo` | Preview with a simulated mouse; no device access needed. |
+| `mx4-linux gui --demo` | Preview with a simulated mouse; no device access needed. Starts from default settings, never reads or writes your own configuration, and discards changes on exit. |
 | `mx4-linux doctor [--json]` | Check the desktop session and Logitech device permissions. |
 | `mx4-linux devices [--json]` | List mice, their supported settings and diagnostics. |
 | `mx4-linux set DEVICE SETTING VALUE [--key BUTTON]` | Write one setting. `--key` selects a button for a button assignment. |
 | `mx4-linux profile list` | List saved hardware profiles. |
 | `mx4-linux profile save NAME [--device DEVICE]` | Save the selected mouse's current settings. |
 | `mx4-linux profile apply NAME [--device DEVICE]` | Check and apply a profile. |
-| `mx4-linux ring [--preview]` | Show the ring. `--preview` prints the steps instead of running them. Without a running instance, the process exits when the ring closes unless integration resumes. |
+| `mx4-linux ring [--preview]` | Show the ring. `--preview` runs nothing; an open control panel shows the chosen steps under **Mouse integration** on Home. Use `actions run ID --dry-run` to print steps. Without a running instance, the process exits when the ring closes unless integration resumes. |
 | `mx4-linux actions list` / `actions show [ID]` | List routines, or print one routine or the whole desktop configuration. |
 | `mx4-linux actions run ID [--dry-run]` | Run a routine, or check it and print its steps. |
 | `mx4-linux actions validate FILE` / `actions import FILE` | Check or save a complete desktop configuration. |
@@ -283,8 +282,8 @@ mx4-linux set "$device_id" haptic-level 60   # 0 turns haptics off, 100 is stron
 
 ```bash
 mx4-linux actions show copy
-mx4-linux actions run copy --dry-run
-mx4-linux ring --preview
+mx4-linux actions run copy --dry-run  # print the steps
+mx4-linux ring --preview              # try the ring without running anything
 ```
 
 **Export, check and import your desktop configuration**
@@ -353,7 +352,7 @@ Without a saved file, the ring holds Overview, Screenshot, Terminal, Next worksp
 | `$XDG_DATA_HOME/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg` | App icon installed with the launcher. |
 | `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service` | Optional login service from `install-desktop.sh --autostart`. |
 | `/etc/udev/rules.d/70-mx4-linux.rules` | Optional active-seat access rule for Bolt and MX4 Bluetooth hidraw interfaces. |
-| `/etc/udev/rules.d/71-mx4-input.rules` | Optional active-seat access rule for the uinput fallback. |
+| `/etc/udev/rules.d/71-mx4-input.rules` | Optional active-seat access rule for `/dev/uinput`. |
 
 Configuration saves replace each JSON file atomically. Installer scripts replace their own launcher and rule files without backups.
 
@@ -382,6 +381,8 @@ Solaar runs outside the GTK 4 process. This keeps its GTK 3 imports out of the U
 
 ## Troubleshooting
 
+Run the `./scripts` commands from the install folder: `cd ~/.local/share/mx4-linux/app` after a one-command install, or your own checkout.
+
 <details>
 <summary><b>No mouse found, or permission denied</b></summary>
 
@@ -401,7 +402,6 @@ The installer also applies the rule to devices that are already connected; reloa
 
 - Check that **Haptic strength** is above 0 under **Haptic Feedback**, and click **Apply**. Moving the slider alone changes nothing on the mouse.
 - Check that **Actions Ring feedback** is on, along with the events you want. Only **Action hover** is on by default.
-- If the strength was 0 when the ring first pulsed, raising it does not bring pulses back in the same session. Click **Disable**, then **Enable** on Home. This is a [known issue](#limitations-and-known-issues).
 
 </details>
 
@@ -421,10 +421,9 @@ Integration resumes only if it was enabled when you last used the app.
 <details>
 <summary><b>GTK imports fail after a Python upgrade</b></summary>
 
-Install your distribution's current Python GObject bindings, then recreate the environment:
+Install your distribution's current Python GObject bindings, then run setup again. It recreates an environment that no longer matches your Python:
 
 ```bash
-rm -rf -- .venv
 ./scripts/setup.sh
 ```
 
@@ -439,7 +438,7 @@ On Niri, install your distribution's `wtype` package, or build the pinned helper
 ./scripts/setup-wtype.sh
 ```
 
-The optional uinput fallback rule is installed with `./scripts/install-input-access.sh` (preview with `--dry-run`). Without wtype, text actions need `wl-copy` and paste through the clipboard. See the [desktop feature guide](docs/desktop-features.md).
+Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, need `/dev/uinput` access even with wtype: Niri ignores wtype input for its own key bindings. Install that access rule with `./scripts/install-input-access.sh` (preview with `--dry-run`), or use a Niri or command step instead. Without wtype, text actions need `wl-copy` and paste through the clipboard. See the [desktop feature guide](docs/desktop-features.md).
 
 </details>
 
@@ -447,10 +446,9 @@ The optional uinput fallback rule is installed with `./scripts/install-input-acc
 
 - **Desktop:** integration targets Niri on Wayland. Other compositors are untested; the ring may fall back to a normal window, and Niri actions need Niri.
 - **Ring placement and focus:** the ring opens at the pointer and stays inside screen edges, with a centered fallback when the pointer position is unknown. Ring and button shortcuts refuse to type into an MX4 Linux window; `actions run` from the CLI uses the current focus without that guard.
-- **Settings after power loss:** the mouse may reset settings when it loses power or reconnects. Profiles apply only when you choose them. Remembered settings replay automatically while integration is enabled.
+- **Settings after power loss:** the mouse may reset settings when it loses power or reconnects. Profiles apply only when you choose them. Remembered settings are written back when the app starts or the same mouse reconnects while the app is running, even if mouse integration is disabled. Turn off **Remember settings for this mouse** to stop this.
 - **Not implemented:** Flow, Options+ plugins, and creating per-application assignment profiles from the GUI (they can be imported).
-- **Known issue, ring haptics:** if haptic strength is 0, or one pulse fails, when the ring first sends feedback, ring pulses stay off until integration is disabled and enabled again.
-- **Known issue, SmartShift:** changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
+- **SmartShift:** the threshold can be changed only while the wheel is set to Ratcheted; in free spin the mouse does not report it.
 - **Still to check on hardware:** Bluetooth, reboot autostart, physical DPI, wheel and press-force changes.
 
 ## Roadmap
@@ -459,7 +457,7 @@ The optional uinput fallback rule is installed with `./scripts/install-input-acc
 - [x] Actions Ring, Smart Actions editor and opt-in button shortcuts
 - [x] Background integration with reconnect recovery and optional login start
 - [x] Niri focus handling and an optional native Wayland keyboard helper
-- [ ] Fix the haptic and SmartShift known issues
+- [x] Fix the haptic and SmartShift known issues
 - [ ] Finish Bluetooth, reboot and remaining physical setting checks
 - [ ] Compositor adapters beyond Niri
 - [ ] Explore Flow across Linux, Windows and macOS

@@ -186,3 +186,52 @@ def test_native_context_recreation_releases_and_reloads_resources(native_rendere
     _pump(lambda: renderer.ready or renderer.failure)
     assert renderer.ready and renderer.failure is None
     assert renderer.program and len(renderer.vertex_arrays) == 8
+
+
+def test_native_renderers_share_textures_until_the_last_one_releases(native_renderer, monkeypatch):
+    import ctypes as C
+    from mx4_linux.gtk_support import Gtk
+    from mx4_linux.model_renderer import ModelRenderer
+    first, _window = native_renderer
+
+    def frame():
+        first.make_current()
+        first.attach_buffers()
+        assert first._render(first, first.get_context())
+        pixels = (C.c_ubyte*(500*400*4))()
+        first.gl.ReadPixels(0, 0, 500, 400, 0x1908, 0x1401, pixels)
+        return bytes(pixels)
+
+    before = frame()
+    count = len(first.textures)
+    decoded = []
+    monkeypatch.setattr(ModelRenderer, '_upload_texture', lambda _self, index: decoded.append(index))
+    second = ModelRenderer()
+    window = Gtk.Window(default_width=300, default_height=300, child=second)
+    window.present()
+    try:
+        _pump(lambda: second.ready or second.failure)
+        assert second.ready and not decoded
+    finally:
+        second.dispose_art()
+        window.destroy()
+    assert len(first.textures) == count > 0 and frame() == before
+    first.dispose_art()
+    assert not first.textures
+
+
+def test_native_failure_reaches_the_host_after_the_frame(native_renderer, monkeypatch):
+    from mx4_linux import model_renderer
+    renderer, _window = native_renderer
+    failures = []
+    renderer.on_failure = failures.append
+
+    def broken(*_args):
+        raise RuntimeError('Simulated render failure')
+    monkeypatch.setattr(model_renderer, 'contact_shadow', broken)
+    renderer.make_current()
+    renderer.attach_buffers()
+    assert not renderer._render(renderer, renderer.get_context())
+    assert renderer.failure and not failures  # Hiding a widget inside its own snapshot is invalid.
+    _pump(lambda: failures)
+    assert failures == ['Simulated render failure'] and not renderer.ready

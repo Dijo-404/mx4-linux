@@ -62,8 +62,11 @@ def transform_clipboard(operation, payload):
     except UnicodeError:
         raise RuntimeError('Clipboard text is not valid UTF-8.') from None
     _text_bytes(value)
-    if operation in ('plain', 'lower', 'upper', 'title', 'swapcase'):
+    if operation in ('plain', 'lower', 'upper', 'swapcase'):
         result = value if operation == 'plain' else getattr(value, operation)()
+    elif operation == 'title':
+        # str.title() would also capitalize the letter after an apostrophe.
+        result = re.sub(r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*", lambda m: m[0].capitalize(), value)
     elif operation == 'sentence-case':
         # Deterministic counterpart: lower-case all text, capitalize after .!? plus whitespace.
         result = re.sub(r'(^|[.!?]\s+)([^\W\d_])', lambda m: m[1] + m[2].upper(), value.lower())

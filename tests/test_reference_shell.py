@@ -1,6 +1,7 @@
 """Reference navigation is immediate; inspectors remain tied to confirmed settings."""
 from copy import deepcopy
 from time import monotonic, sleep
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ import pytest
 pytest.importorskip('gi')
 from mx4_linux.gtk_support import Adw, Gdk, Gio, GLib, Gtk
 from mx4_linux.cli import install_script
+from mx4_linux.gltf_model import POSES
 from mx4_linux.gui import ControlWindow
 
 
@@ -123,13 +125,17 @@ def test_empty_device_state_keeps_home_and_help_available(window):
     assert window.route == 'home'
 
 
-def _texts(widget):
-    found = [widget.get_text()] if isinstance(widget, Gtk.Label) else []
+def _labels(widget):
+    found = [widget] if isinstance(widget, Gtk.Label) else []
     child = widget.get_first_child()
     while child:
-        found += _texts(child)
+        found += _labels(child)
         child = child.get_next_sibling()
     return found
+
+
+def _texts(widget):
+    return [label.get_text() for label in _labels(widget)]
 
 
 @pytest.mark.parametrize('kind, heading, step', [('missing', 'Connect your\nMX Master 4', 'Pair it'),
@@ -150,6 +156,8 @@ def test_disconnected_states_explain_next_steps_and_hide_device_context(window, 
     assert bool(details) == (kind == 'denied')  # Diagnostics stay collapsed and appear only when reported.
     if details:
         assert 'Device access denied' in texts
+        path = next(w for w in _labels(page) if w.get_text() == step)
+        assert path.get_selectable()  # The command must be copyable into a terminal.
     assert not shell.header_context_reveal.get_reveal_child() and not shell.context_reveal.get_reveal_child()
     first = shell.connect_picture
     assert first.interactive and first.motion_enabled == shell.motion_enabled
@@ -249,6 +257,11 @@ def test_feedback_event_rows_follow_the_master_switch(window):
     master.set_active(False)
     settle(window)
     assert not any(row.get_sensitive() for row in rows)
+    window.render_workspace()
+    window.select_target('haptics')
+    widgets = window.shell.preference_widgets
+    rows = [widgets[key][0] for key in widgets if key[0] in ('haptic_events', 'haptic_power_save')]
+    assert len(rows) == 5 and not any(row.get_sensitive() for row in rows)
     window.desktop.config['haptic_feedback'] = True
     window.shell.sync_local_preferences()
     assert all(row.get_sensitive() for row in rows)
@@ -389,10 +402,13 @@ def test_editor_save_refreshes_callouts_from_actual_config(window):
     assert window.shell.art.callouts['button:83'].get_label() == 'Copy selection'
 
 
-def test_invalid_local_config_does_not_hide_hardware_or_overwrite_file(window):
+def test_invalid_local_config_does_not_hide_hardware_or_overwrite_file(window, monkeypatch):
     path = window.desktop.store.path
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('not valid json')
+    # Each preview has private files, so hand the second window the first one's directory.
+    monkeypatch.setattr('mx4_linux.gui.tempfile.TemporaryDirectory',
+                        lambda **_options: SimpleNamespace(name=str(path.parent), cleanup=lambda: None))
     another = None
     try:
         another = ControlWindow(window.get_application(), demo=True)
@@ -434,6 +450,15 @@ def test_easy_switch_turn_stays_visible_until_computers_are_requested(window, na
     assert window.route == 'easy-switch' and window.selected_target is None
     assert shell.art.picture.view_name == 'underside'
     window.backend.scan.assert_not_called()
+
+
+def test_workspace_rebuild_keeps_the_shown_pose_without_replaying_the_turn(window):
+    window.navigate('haptics')
+    before = window.shell.art
+    window.render_workspace()
+    picture = window.shell.art.picture
+    assert window.shell.art is not before and picture.view_name == 'haptic'
+    assert not picture.motion.active and picture.motion.orientation == POSES['haptic']
 
 
 def test_home_utilities_and_crosslinks_preserve_editor_destination(window):
@@ -553,7 +578,7 @@ def test_local_configuration_destination_is_reachable_and_truthful(window):
     assert window.route == 'configuration'
     assert window.shell.stack.get_visible_child_name() == 'configuration'
     assert str(window.desktop.store.path) in window.shell.configuration_paths.get_text()
-    assert 'copy these locations' in window.shell.configuration_status.get_text()
+    assert window.demo and 'temporary files are deleted' in window.shell.configuration_status.get_text()
     window.backend.scan.assert_not_called()
 
 
@@ -614,6 +639,19 @@ def test_paused_mouse_previews_stay_paused_across_workspace_rebuild(window):
         assert shell.home_picture.ambient_tick_id == shell.art.picture.ambient_tick_id == 0
     finally:
         settings.set_property('gtk-enable-animations', original)
+
+
+def test_motion_pause_reaches_connect_page_before_any_mouse_page_exists(window, monkeypatch):
+    report = {'ok': True, 'devices': [dict(window.current, online=False)], 'diagnostics': []}
+    monkeypatch.setattr(type(window.backend), 'scan', lambda _self: report)
+    offline = ControlWindow(window.get_application(), demo=True)
+    try:
+        settle(offline)
+        assert offline.shell.connect_picture.motion_enabled
+        offline.shell.motion_button.set_active(True)
+        assert not offline.shell.connect_picture.motion_enabled
+    finally:
+        offline.close()
 
 
 def test_illustration_preview_is_disabled_while_motion_is_off(window):
@@ -800,6 +838,7 @@ def test_local_completion_after_close_skips_ui_reconciliation(window, monkeypatc
     try:
         window.save_local_preference('appearance', 'light')
         assert committed.wait(1)
+        assert window.desktop.store.read()['appearance'] == 'light'  # Closing removes a preview's files.
         # The fixture stays unmapped; invoke its close-request handler directly.
         window.on_close()
         assert window.closed
@@ -808,7 +847,6 @@ def test_local_completion_after_close_skips_ui_reconciliation(window, monkeypatc
         window.executor.shutdown(wait=True)  # Ensure its idle completion was queued.
         while GLib.MainContext.default().pending():
             GLib.MainContext.default().iteration(False)
-        assert window.desktop.store.read()['appearance'] == 'light'
         window.local_config_finished.assert_not_called()
     finally:
         release.set()

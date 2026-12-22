@@ -80,6 +80,17 @@ def test_corrupt_profiles_do_not_get_overwritten(tmp_path):
     assert path.read_text() == "broken"
 
 
+def test_saving_through_a_symlink_updates_its_target_and_keeps_the_link(tmp_path):
+    target = tmp_path / "dotfiles" / "profiles.json"
+    target.parent.mkdir()
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.path.symlink_to(target)
+    store.save("Work", DemoBackend().device, demo=True)
+    assert store.path.is_symlink()
+    assert set(ProfileStore(target).read()) == {"Work"}
+    assert [item.name for item in target.parent.iterdir()] == ["profiles.json"]
+
+
 def test_unknown_profile_version_rejected(tmp_path):
     path = tmp_path / "profiles.json"
     path.write_text(json.dumps({"version": 9, "profiles": {}}))
@@ -162,6 +173,7 @@ def test_real_profile_refreshes_identity_validates_whole_plan_and_excludes_liste
                 with configuration_lock('unit:a1b2c3d4'):
                     pass
             writes.append((args, kwargs))
+            return {'ok': True, 'value': args[2]}
     backend = Backend()
     invalid = {'model': 'MX Master 4', 'settings': {'dpi': 1600, 'haptic-level': 101}}
     with pytest.raises(BackendError, match='Invalid value'):

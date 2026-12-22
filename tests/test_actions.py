@@ -101,6 +101,16 @@ def test_failed_atomic_save_preserves_original_and_cleans_tempfile(tmp_path, mon
     assert len(list(tmp_path.iterdir())) == 2
 
 
+def test_saving_through_a_symlink_updates_its_target_and_keeps_the_link(tmp_path):
+    target = tmp_path / "dotfiles" / "desktop.json"
+    DesktopConfigStore(target).save(default_config())
+    store = DesktopConfigStore(tmp_path / "desktop.json")
+    store.path.symlink_to(target)
+    store.update(lambda document: document.update(ring_scale=120))
+    assert store.path.is_symlink()
+    assert json.loads(target.read_text())["ring_scale"] == 120
+
+
 def test_invalid_config_cannot_overwrite_saved_document(tmp_path):
     store = DesktopConfigStore(tmp_path / "desktop.json")
     store.save(default_config())

@@ -39,8 +39,9 @@ def main():
         isolated = default_config()
         for action in isolated["actions"].values():
             action["steps"] = [{"type": "command", "argv": ["/usr/bin/true"]}]
-        DesktopConfigStore().save(isolated)
         window = ControlWindow(app, demo=True)
+        window.desktop.store.save(isolated)
+        window.desktop.reconcile_config()
         ring = None
         editor = None
         settings = Gtk.Settings.get_default()

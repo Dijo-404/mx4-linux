@@ -1,6 +1,6 @@
 # Security reporting
 
-MX4 Linux is in early development and version 0.2.0 is unreleased. Security fixes are considered against the current development branch; there is no maintained stable-release series or promised response time.
+MX4 Linux is in early development. Security fixes go into the current development branch and the next release; older releases are not maintained, and there is no promised response time.
 
 Do not publish vulnerabilities, credentials, sensitive configuration or device identifiers in public issues. If GitHub shows **Report a vulnerability** in this repository's Security tab, use that private reporting option. This document does not assume that private vulnerability reporting is enabled.
 

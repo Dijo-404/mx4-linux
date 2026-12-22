@@ -61,14 +61,15 @@ class ProfileStore:
 
     def _write(self, profiles):
         filename = None
+        target = os.path.realpath(self.path)  # Keep a symlinked (dotfiles) document linked.
         try:
-            with tempfile.NamedTemporaryFile(mode="w", dir=self.path.parent, delete=False) as stream:
+            with tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(target), delete=False) as stream:
                 filename = stream.name
                 json.dump({"version": 1, "profiles": profiles}, stream, indent=2)
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(filename, self.path)
+            os.replace(filename, target)
         finally:
             if filename and os.path.exists(filename):
                 os.unlink(filename)
@@ -130,6 +131,7 @@ def _apply_profile_plan(backend, device, profile, demo, cancelled, remember, ide
                     for name, value, key in plan):
         return 0
     completed = 0
+    remember_error = None
     for name, value, key in plan:
         if cancelled and cancelled():
             raise BackendError(f"Profile cancelled after {completed}/{len(plan)} changes.")
@@ -137,10 +139,13 @@ def _apply_profile_plan(backend, device, profile, demo, cancelled, remember, ide
             if demo:
                 backend.write(device["id"], name, value, key)
             else:
-                backend.write(device["id"], name, value, key, expected_stable_id=identity, remember=remember)
+                response = backend.write(device["id"], name, value, key, expected_stable_id=identity, remember=remember)
+                remember_error = response.get("remember_error") or remember_error
         except BackendError as exc:
             raise BackendError(f"Applied {completed}/{len(plan)} changes; {name} failed: {exc}. Refresh to see current values.") from exc
         completed += 1
+    if remember_error:
+        raise BackendError(f"Applied {completed}/{len(plan)} changes, but remembered settings were not updated: {remember_error}")
     return completed
 
 
@@ -169,7 +174,7 @@ class RememberedSettingsStore:
             data = read_json(self.path, 262144)
             return self._validate(data) if data is not MISSING else {}
         except (OSError, ValueError, TypeError) as exc:
-            raise BackendError(f"Cannot read remembered settings: {exc}") from exc
+            raise BackendError(f"Cannot read {self.path}: {exc}") from exc
 
     @staticmethod
     def _validate(data):
@@ -204,8 +209,8 @@ class RememberedSettingsStore:
         return self.read().get(identity)
 
     def _mutate(self, update):
-        private_dir(self.path.parent)
         try:
+            private_dir(self.path.parent)
             with file_lock(self.path.with_suffix('.lock')):
                 entries = self.read()
                 if update(entries):
@@ -215,7 +220,7 @@ class RememberedSettingsStore:
                         raise ValueError("Remembered settings exceed the private store limit")
                     atomic_json(self.path, document)
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
-            raise BackendError(f"Cannot save remembered settings: {exc}") from exc
+            raise BackendError(f"Cannot save {self.path}: {exc}") from exc
 
     def set_enabled(self, device, enabled, demo=False):
         identity = device.get('stable_id')

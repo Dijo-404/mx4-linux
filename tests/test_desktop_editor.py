@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 import threading
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 
@@ -228,6 +229,17 @@ def test_assignment_profiles_follow_routine_renames_and_deletion(editor):
     assert profile["ring_groups"] == {"0": ["paste"]}
 
 
+@pytest.mark.parametrize(("editor", "switchable"), [
+    (default_config(), False),
+    ({**default_config(), "active_profiles": {"kitty": "term"}, "assignment_profiles": {"term": {
+        "label": "Terminal", "app_id": "kitty", "ring": ["copy"] * 8, "button_bindings": {}}}}, True),
+], indirect=["editor"])
+def test_general_assignments_mention_switching_only_with_an_application_profile(editor, switchable):
+    description = editor.trigger_row.get_ancestor(Adw.PreferencesGroup).get_description()
+    assert description.startswith("Used in every app")
+    assert ("switch from General" in description) is switchable
+
+
 def test_json_only_steps_explain_why_the_builder_cannot_open(editor):
     select(editor, "copy")
     editor.json_toggle.set_active(True)
@@ -238,12 +250,18 @@ def test_json_only_steps_explain_why_the_builder_cannot_open(editor):
     assert "Keep editing it as JSON" in editor.step_error.get_text()
 
 
-@pytest.mark.parametrize("editor", [{**default_config(), "button_bindings": {"83": "paste"}}], indirect=True)
-def test_smart_actions_opens_the_routine_bound_to_the_button(editor, monkeypatch):
+@pytest.mark.parametrize("editor,app", [
+    ({**default_config(), "button_bindings": {"83": "paste"}}, None),
+    ({**default_config(), "button_bindings": {"83": "copy"}, "active_profiles": {"kitty": "term"},
+      "assignment_profiles": {"term": {"label": "Term", "app_id": "kitty", "ring": default_config()["ring"],
+                                       "button_bindings": {"83": "paste"}}}}, "kitty"),
+], indirect=["editor"])
+def test_smart_actions_opens_the_routine_bound_to_the_button(editor, app, monkeypatch):
     import mx4_linux.desktop_editor as module
     monkeypatch.setattr(module, "DesktopEditor", lambda *_: editor)
     monkeypatch.setattr(editor, "present", lambda: None)
-    module.present_desktop_editor(None, editor.store, lambda: None, cid=83, page="actions")
+    parent = SimpleNamespace(shell=SimpleNamespace(context_app=app))
+    module.present_desktop_editor(parent, editor.store, lambda: None, cid=83, page="actions")
     assert editor.selected_id == "paste" and editor.name_entry.get_text() == "Paste"
     assert not editor.dirty
 
@@ -596,7 +614,6 @@ def test_application_picker_is_cancelled_when_json_replaces_the_step_draft(edito
                                                                    (False, True, False, True, True)])
 def test_integration_retry_remains_available_after_error_and_disable_while_busy(editor, running, busy, online, enabled,
                                                                                  requested):
-    from types import SimpleNamespace
     from mx4_linux.desktop import DesktopController
     editor.integration = SimpleNamespace(
         message="Disconnected; wake the mouse and retry", error="Read failed", starting=False,
@@ -639,7 +656,6 @@ def test_deleting_routine_makes_room_for_application_at_action_limit(editor):
 
 
 def test_length_limit_uses_text_delegate_before_libadwaita_1_6():
-    from types import SimpleNamespace
     from mx4_linux.desktop_editor import _limit_length
     limits = []
     delegate = SimpleNamespace(set_max_length=limits.append)

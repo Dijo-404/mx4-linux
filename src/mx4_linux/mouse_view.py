@@ -208,8 +208,10 @@ class ModelPicture(Gtk.Overlay):
         reference = weakref.ref(self)
         self.settings_handler = self.settings.connect(
             'notify::gtk-enable-animations', lambda *_: reference() and reference()._motion_changed())
-        self.connect('map', lambda *_: self._present())
-        self.connect('unmap', lambda *_: self._stop_ambient())
+        self.window = None
+        self.window_handler = 0
+        self.connect('map', self._mapped)
+        self.connect('unmap', self._unmapped)
         self.add_css_class('mouse-model')
         self.set_focusable(interactive)
         self.update_property([Gtk.AccessibleProperty.LABEL], [
@@ -260,6 +262,21 @@ class ModelPicture(Gtk.Overlay):
         self.fallback.set_opacity(0 if not self.camera_hold else 1)
         self._present()
         return GLib.SOURCE_REMOVE
+
+    def _mapped(self, *_):
+        if self.showcase:
+            reference = weakref.ref(self)
+            self.window = self.get_root()
+            self.window_handler = self.window.connect(
+                'notify::is-active', lambda *_: reference() and reference()._sync_playback())
+        self._present()
+
+    def _unmapped(self, *_):
+        self._stop_ambient()
+        if self.window_handler:
+            self.window.disconnect(self.window_handler)
+            self.window = None
+            self.window_handler = 0
 
     def _present(self):
         """Turn the home model into place whenever its card is shown."""
@@ -366,10 +383,13 @@ class ModelPicture(Gtk.Overlay):
         if released:
             self._sync_playback()
 
-    def _scroll(self, _controller, _dx, dy):
+    def _scroll(self, controller, _dx, dy):
         if not self.ready:
             return False
-        self._bake()
+        if controller and controller.get_unit() == Gdk.ScrollUnit.SURFACE:
+            dy /= 40  # Touchpads report pixels, wheels report notches.
+        if self.showcase:
+            self.showcase.idle = 0.0  # Zoom keeps the orientation; the sway only pauses.
         self.motion.scroll(dy)
         self._update_pose()
         return True
@@ -436,10 +456,12 @@ class ModelPicture(Gtk.Overlay):
 
     def _sync_playback(self):
         if self.showcase:
-            sway = self.ready and not self.disposed and self._animations()
-            if self.showcase.sway and not sway:
+            enabled = self.ready and not self.disposed and self._animations()
+            if self.showcase.active and not enabled:
                 self._bake()  # Pause and reduced motion freeze the visible pose.
-            self.showcase.sway = sway
+            # An unfocused window lets the sway ease out, so the frame clock can stop.
+            root = self.get_root()
+            self.showcase.sway = enabled and bool(root and root.is_active())
         active = (not self.disposed and self.get_mapped() and not self.camera_hold and self._animations()
                   and (self.motion.moving or bool(self.showcase and self.showcase.active)))
         if active and not self.ambient_tick_id:
@@ -481,7 +503,7 @@ class ModelPicture(Gtk.Overlay):
 
     def dispose_art(self):
         self.disposed = True
-        self._stop_ambient()
+        self._unmapped()
         if self.ready_source:
             GLib.source_remove(self.ready_source)
             self.ready_source = 0

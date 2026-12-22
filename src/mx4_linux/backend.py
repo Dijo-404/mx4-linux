@@ -46,7 +46,10 @@ class Backend:
         if remember and expected_stable_id and setting != "haptic-play":
             from .profiles import RememberedSettingsStore
             confirmed = {setting: response["value"], **response.get("values", {})}
-            RememberedSettingsStore().update_confirmed(expected_stable_id, confirmed, key=key)
+            try:
+                RememberedSettingsStore().update_confirmed(expected_stable_id, confirmed, key=key)
+            except BackendError as exc:
+                response["remember_error"] = str(exc)  # The mouse did change; callers report this as a side note.
         return response
 
     def battery(self, device_id, expected_stable_id):

@@ -437,7 +437,7 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
         return True
 
     primary = None
-    asleep = False
+    asleep = missed = False
     try:
         transition(controls, ring, raw_xy, thumb)
         if stop_event.is_set():
@@ -484,7 +484,9 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     except ValueError as error:
                         emit({"type": "warning", "source": "haptic", "message": str(error)})
                     else:
-                        haptic_warned = False
+                        if haptic_warned:
+                            haptic_warned = False
+                            emit({"type": "warning", "source": "haptic", "message": "Haptic feedback is available again."})
                 elif command.get("op") == "configure":
                     if (set(command) - {"thumb_wheel"} != {"op", "config_id", "controls", "ring_button", "raw_xy"}
                             or type(command.get("config_id")) is not int
@@ -524,18 +526,28 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     if not asleep:
                         decoder.release()
                         emit({"type": "warning", "message": "The mouse is asleep or out of range; its buttons resume when it wakes."})
-                    asleep = True
+                    asleep, missed = True, False
                     heartbeat = time.monotonic() + _WAKE_POLL_SECONDS
                     continue
                 owned = diversion | raw
-                stale = asleep or any(_reporting(dev, api, snapshots[cid][0])[0] & owned != expected_owned[cid]
-                                      for cid in active)
-                if thumb_expected is not None:
-                    stale = stale or thumb_status(dev)[0] & 1 != thumb_expected
+                try:
+                    stale = asleep or any(_reporting(dev, api, snapshots[cid][0])[0] & owned != expected_owned[cid]
+                                          for cid in active)
+                    if thumb_expected is not None:
+                        stale = stale or thumb_status(dev)[0] & 1 != thumb_expected
+                    if stale:
+                        require_identity(dev, ownership.stable_id)
+                except (RuntimeError, exceptions.FeatureCallError):
+                    # One lost reply: the next ping tells a sleeping mouse from a real fault.
+                    if missed:
+                        raise
+                    missed = True
+                    heartbeat = time.monotonic() + _WAKE_POLL_SECONDS
+                    continue
+                missed = False
                 if stale:
                     # transition() re-applies flags the firmware reset and still
                     # raises OwnershipConflict for any other external change.
-                    require_identity(dev, ownership.stable_id)
                     selected_thumb = thumb_decoder.active
                     decoder.release()
                     transition(sorted(active), decoder.ring, decoder.raw_xy, selected_thumb)
@@ -543,7 +555,8 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     haptic.clear()
                     if haptic_retry_at != float("inf"):
                         haptic_retry_at = 0.0
-                    emit({"type": "warning", "message": "The mouse reconnected; configured buttons are active again."})
+                    emit({"type": "warning", "reconnected": True,
+                          "message": "The mouse reconnected; configured buttons are active again."})
     except BaseException as error:
         primary = error
         raise

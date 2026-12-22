@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import tempfile
 import threading
 from copy import deepcopy
 from time import monotonic
@@ -9,9 +10,26 @@ from time import monotonic
 from .gtk_support import Adw, Gdk, Gio, GLib, Gtk
 
 from .actions import assignment_scope, set_button_assignment
-from .backend import Backend, DemoBackend
+from .backend import Backend, BackendError, DemoBackend
 from .profiles import ProfileStore, RememberedSettingsStore, apply_profile, replay_remembered
 from .reporting_state import valid_identity
+
+
+def lost_settings(device, remembered):
+    """Remembered settings that this readback no longer shows."""
+    live = {s["name"]: s.get("value") for s in device["settings"]}
+    saved = remembered["settings"]
+    # The mouse's own wheel-mode button toggles the ratchet, and free spin reports SmartShift as 1.
+    # Version 0.2.0 also remembered that 1 together with free spin.
+    ignored = {"scroll-ratchet"}
+    if live.get("scroll-ratchet") == 1 or saved.get("scroll-ratchet") == saved.get("smart-shift") == 1:
+        ignored.add("smart-shift")
+    def lost(name, value):
+        if isinstance(value, dict):
+            return any((live[name] or {}).get(key) != mapped for key, mapped in value.items())
+        return live[name] != value
+    return [name for name, value in saved.items()
+            if name in live and name not in ignored and lost(name, value)]
 
 
 class ControlWindow(Adw.ApplicationWindow):
@@ -19,12 +37,17 @@ class ControlWindow(Adw.ApplicationWindow):
         super().__init__(application=app, title="MX4 Linux", default_width=1100, default_height=800)
         self.demo = demo
         self.backend = DemoBackend() if demo else Backend()
-        self.store = ProfileStore()
-        self.remembered = RememberedSettingsStore()
+        # The preview keeps its own throwaway files and never opens the user's.
+        self.demo_files = tempfile.TemporaryDirectory(prefix="mx4-linux-demo-", ignore_cleanup_errors=True) if demo else None
+        files = Path(self.demo_files.name) if demo else None
+        self.store = ProfileStore(files and files / "profiles.json")
+        self.remembered = RememberedSettingsStore(files and files / "remembered.json")
         self.hardware_cancelled = threading.Event()
         self.operation_epoch = 0
         self._observed_online = set()
         self.battery_source = 0
+        self.wake_source = 0
+        self._wake_replaying = False
         self.replay_suppressed_identity = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mx4-device")
         self.busy = False
@@ -37,9 +60,10 @@ class ControlWindow(Adw.ApplicationWindow):
         self._selected_explicitly = False
         self.current = None
         self.setting_widgets = {}
+        self.profile_name = None
         from .desktop import DesktopController
         self.desktop_status = self.desktop_toggle = self.cancel_action = None
-        self.desktop = DesktopController(self)
+        self.desktop = DesktopController(self, files and files / "desktop.json")
         self.connect("close-request", self.on_close)
         self.closed = False
         self.quitting = False
@@ -168,6 +192,9 @@ class ControlWindow(Adw.ApplicationWindow):
         if self.battery_source:
             GLib.source_remove(self.battery_source)
             self.battery_source = 0
+        if self.wake_source:
+            GLib.source_remove(self.wake_source)
+            self.wake_source = 0
         self.wheel.stop()
         self.shell.close()
         self.desktop.close()
@@ -177,6 +204,8 @@ class ControlWindow(Adw.ApplicationWindow):
         if self.device_monitor:
             self.device_monitor.cancel()
         self.executor.shutdown(wait=False, cancel_futures=True)
+        if self.demo_files:
+            self.demo_files.cleanup()
 
     def on_device_change(self, _monitor, file, _other_file, event):
         if self.demo or self.closed or not (file.get_basename() or "").startswith("hidraw"):
@@ -250,7 +279,7 @@ class ControlWindow(Adw.ApplicationWindow):
                     message = f"Previous device operation finished{progress} before cancellation."
                 self.status.set_text(message + " Refresh to read current settings.")
                 if work != self.backend.scan:  # A cancelled read must not start itself again.
-                    self.reload(message)
+                    self.reload(message, recover=False)  # Nor may its reread repeat the cancelled work.
                 return GLib.SOURCE_REMOVE
             try:
                 result = future.result()
@@ -280,18 +309,21 @@ class ControlWindow(Adw.ApplicationWindow):
             return GLib.SOURCE_REMOVE
         future.add_done_callback(lambda _: GLib.idle_add(finish))
 
-    def reload(self, notice=None, message="Reading connected devices… Wake the mouse if it is asleep."):
+    def reload(self, notice=None, message="Reading connected devices… Wake the mouse if it is asleep.", recover=True):
         def loaded(result):
             # Consume a paused hardware job's resume even if rendering raises,
             # so hardware_paused cannot stick and block every reconnect.
             resume, self._hardware_resume = self._hardware_resume, None
             try:
                 self.devices = result["devices"]
+                if self.desktop.config is None:
+                    self.desktop.reconcile_config()
+                self.config_loaded()  # The ring or Recover may have loaded an edited file first.
                 self.render(result)
                 online = {(d.get("stable_id"), d["id"]) for d in self.devices if d.get("online") and valid_identity(d.get("stable_id"))}
                 new_connection = bool(self.current and (self.current.get("stable_id"), self.current["id"]) in online - self._observed_online)
                 self._observed_online = online
-                if new_connection and not self.demo and not self.desktop.session.running and not self.desktop._reconnect_busy:
+                if recover and new_connection and not self.demo and not self.desktop.session.running and not self.desktop._reconnect_busy:
                     epoch = self.operation_epoch
                     GLib.idle_add(lambda: self.recover_current(replay=self.current and self.current.get("stable_id") != self.replay_suppressed_identity, automatic=True) if not self.closed and epoch == self.operation_epoch else GLib.SOURCE_REMOVE)
                 if notice:
@@ -439,13 +471,20 @@ class ControlWindow(Adw.ApplicationWindow):
         # Atomic replacement may already have committed even when completion
         # reports an error. Reconcile from disk, independently of device epochs.
         self.desktop.reconcile_config()
-        self.shell.sync_local_preferences()
-        if self.desktop.config is not None:
-            self.shell.apply_appearance(self.desktop.config.get("appearance", "dark"))
+        self.config_loaded()
         self.shell.update_context()
         self.shell.update_readback()
         self.update_desktop_status()
         self.status.set_text(self.desktop.error or message)
+
+    def config_loaded(self):
+        """Unlock and fill the preferences that were built while desktop.json was unreadable."""
+        if self.desktop.config is None:
+            return
+        for name in ("appearance", "adapt_to_app", "background"):
+            self.shell.preference_widgets[(name, None)][0].set_sensitive(True)
+        self.shell.sync_local_preferences()
+        self.shell.apply_appearance(self.desktop.config.get("appearance", "dark"))
 
     def desktop_config_changed(self):
         self.shell.update_context()
@@ -524,7 +563,7 @@ class ControlWindow(Adw.ApplicationWindow):
         from .actions import _native_wtype
         if not _native_wtype() and not os.access("/dev/uinput", os.R_OK | os.W_OK):
             group.add(Adw.ActionRow(use_markup=False, title="Set up keyboard input",
-                                    subtitle="Install wtype for native Wayland shortcuts and text. See the installation guide for the optional input-access fallback."))
+                                    subtitle="Install wtype for text and in-app shortcuts. Super, media, volume and brightness keys also need virtual keyboard access; see the installation guide."))
         self.update_desktop_status()
 
     def update_desktop_status(self):
@@ -714,8 +753,11 @@ class ControlWindow(Adw.ApplicationWindow):
         def applied(response):
             if epoch != self.operation_epoch or not self.current or self.current["id"] != device_id or self.current.get("stable_id") != device.get("stable_id"):
                 return
+            notice = text
+            if response.get("remember_error"):
+                notice += f" Remembered settings were not updated: {response['remember_error']}"
             if response.get("refresh_required"):
-                self.refresh_after_write(text)
+                self.refresh_after_write(notice)
                 return
             confirmed = {setting["name"]: response["value"], **response.get("values", {})}
             for name, result in confirmed.items():
@@ -735,7 +777,7 @@ class ControlWindow(Adw.ApplicationWindow):
                 except Exception as exc:
                     self.status.set_text(f"{text} Remembered settings were not updated: {exc}")
                     return
-            self.status.set_text(text)
+            self.status.set_text(notice)
             self.toasts.add_toast(Adw.Toast(title=text, timeout=2))
         def failed(error):
             self.refresh_after_write(error)
@@ -794,7 +836,9 @@ class ControlWindow(Adw.ApplicationWindow):
         else:
             # Cancelling a device operation must not revoke requested integration.
             self.desktop.hardware_paused = False
-            self.desktop._schedule_reconnect()
+            # The reconnect must not repeat a remembered-settings replay the user just cancelled.
+            self.desktop._schedule_reconnect(replay=not self._wake_replaying)
+        self._wake_replaying = False
         self.desktop._reconnect_busy = False
         self.status.set_text("Cancelling device operation after the current request…")
 
@@ -837,22 +881,19 @@ class ControlWindow(Adw.ApplicationWindow):
                     # Unverified readback: the reconnect path rescans, recovers and
                     # revalidates this unit before it restarts the listener.
                     self.desktop._schedule_reconnect()
-            def completed(result):
+            def completed(result, report=done):
                 # The completion may request a fresh scan after a whole profile.
                 # Keep the pause until that matching readback resolves.
                 self._hardware_resume = resume_after_readback
                 try:
-                    done(result)
+                    report(result)
                 finally:
                     if not self.busy and self._hardware_resume is resume_after_readback:
                         self._hardware_resume = None
                         resume_after_readback(True)
             def failure(error):
-                self._hardware_resume = None
-                self.desktop.hardware_paused = False
-                if wanted:
-                    self.desktop._schedule_reconnect()  # Keep the intent; the listener was stopped only for the write.
-                (failed or self.status.set_text)(error)
+                # Resume like a success: a reconnect job here would replace the error text.
+                completed(error, failed or self.status.set_text)
             self.job(work, completed, message, failed=failure)
         self.desktop.wait_stopped(stopped, preserve_intent=True)
 
@@ -882,6 +923,80 @@ class ControlWindow(Adw.ApplicationWindow):
         self.background(lambda: self.backend.battery(device_id, identity), loaded, failed)
         return GLib.SOURCE_CONTINUE
 
+    def replay_after_wake(self):
+        """The listener outlives a sleep or power cycle: reapply remembered settings the mouse lost."""
+        if not self.demo and not self.closed and not self.wake_source:
+            self.wake_source = GLib.timeout_add(1000, self._check_remembered)
+
+    def _replay_blocked(self):
+        """Replaying pauses the buttons and rebuilds the page, so it waits for jobs, actions and drafts."""
+        desktop, editor = self.desktop, self.desktop.editor
+        return bool(self.busy or self.polling or self.pending_hardware or desktop.starting
+                    or not desktop.session.ready or desktop.session.stopping or desktop.action_busy
+                    or desktop.opening or desktop._held_ring_button is not None
+                    or (desktop.ring and desktop.ring.state.visible)
+                    or (editor is not None and (editor.dirty or editor.saving))
+                    or self._range_draft() or (self.profile_name and self.profile_name.get_text()))
+
+    def _check_remembered(self):
+        desktop, identity = self.desktop, self.desktop.target_identity
+        if (self.quitting or not desktop.requested_enabled or identity == self.replay_suppressed_identity
+                or desktop.reconnect_source or desktop._reconnect_busy):
+            self.wake_source = 0  # Integration is off, or its reconnect job replays by itself.
+            return GLib.SOURCE_REMOVE
+        if self._replay_blocked():
+            return GLib.SOURCE_CONTINUE
+        self.wake_source = 0
+        try:
+            remembered = self.remembered.get({"stable_id": identity})
+        except BackendError:
+            remembered = None  # Device settings already show an unreadable store.
+        def stale():
+            return not (self.current and self.current.get("online"))
+        if remembered is None and not stale():
+            return GLib.SOURCE_REMOVE
+        def loaded(result):
+            self.polling = False
+            device = next((d for d in result["devices"] if d.get("online") and d.get("stable_id") == identity), None)
+            if device is None:
+                return  # Asleep again; its next wake checks again.
+            self._observed_online.add((identity, device["id"]))
+            lost = remembered is not None and lost_settings(device, remembered)
+            if not lost and not stale():
+                return
+            if self._replay_blocked():
+                self.replay_after_wake()
+                return
+            if stale():
+                self.devices = result["devices"]
+                self.render(result)  # Read while the mouse slept: the page still says it is offline.
+            if not lost:
+                return
+            def replayed(notice):
+                self._wake_replaying = False
+                self.refresh_after_write(notice)
+            def aborted():
+                self._wake_replaying = False
+            self._wake_replaying = True
+            self.hardware_job(lambda: replay_remembered(self.backend, device, store=self.remembered,
+                                                        cancelled=lambda: self.closed or self.hardware_cancelled.is_set()),
+                              lambda count: replayed(f"Remembered settings applied · {count} changes."),
+                              "Reapplying remembered settings…",
+                              failed=lambda error: replayed(f"Remembered settings were not fully applied: {error}"),
+                              aborted=aborted)
+        def failed(_message):
+            self.polling = False
+        self.polling = True
+        self.background(self.backend.scan, loaded, failed)
+        return GLib.SOURCE_REMOVE
+
+    def _range_draft(self):
+        """Whether a range control holds an unsaved or half-typed value."""
+        values = {s["name"]: s.get("value") for s in (self.current or {}).get("settings", [])}
+        return any(isinstance(entry[0], Gtk.SpinButton) and values.get(name) is not None
+                   and entry[0].get_text() != str(values[name])
+                   for (name, _key), entry in self.setting_widgets.items())
+
     def resync_settings(self, *_):
         """On focus, show changes made on the mouse, by the CLI or by another computer, without a rebuild."""
         def idle():
@@ -889,10 +1004,7 @@ class ControlWindow(Adw.ApplicationWindow):
                     or self.desktop.session.stopping or not self.current or not self.current.get("online")
                     or not valid_identity(self.current.get("stable_id"))):
                 return False
-            values = {s["name"]: s.get("value") for s in self.current["settings"]}
-            return not any(isinstance(entry[0], Gtk.SpinButton) and values.get(name) is not None
-                           and entry[0].get_text() != str(values[name])  # An unsaved or half-typed draft.
-                           for (name, _key), entry in self.setting_widgets.items())
+            return not self._range_draft()
         if self.demo or self.closed or not self.is_active() or monotonic() - self._resynced_at < 10 or not idle():
             return
         self._resynced_at = monotonic()
@@ -922,6 +1034,9 @@ class ControlWindow(Adw.ApplicationWindow):
         self.background(self.backend.scan, loaded, failed)
 
     def recover_current(self, replay=False, automatic=False):
+        if not automatic and (self.desktop.starting or self.desktop.session.running or self.desktop.session.stopping):
+            self.status.set_text("Mouse integration is running. Disable it before recovering button reporting.")
+            return GLib.SOURCE_REMOVE
         if automatic and self.desktop.reacquire_blocked:
             self.status.set_text("Another application changed button reporting. Use Recover or enable integration explicitly to continue.")
             return GLib.SOURCE_REMOVE
@@ -956,6 +1071,9 @@ class ControlWindow(Adw.ApplicationWindow):
                 return
             self.desktop.restoration_confirmed = True
             self.desktop.reacquire_blocked = False
+            if self.integration_warning.get_revealed():
+                self.desktop.reconcile_config()  # Drops the listener's old error, but keeps a configuration error.
+                self.desktop.notify(self.desktop.error or "Previous button behavior restored.")
             self.status.set_text("Previous button reporting restored." + (f" Remembered settings applied · {result['changes']} changes." if result.get('changes') else "")
                                  + (f" Remembered settings were not fully applied: {result['replay_error']}" if result.get("replay_error") else ""))
             if result.get("changes") or result.get("replay_error"):
@@ -1059,6 +1177,7 @@ class ControlWindow(Adw.ApplicationWindow):
         from .reference_shell import choice_row
         while child := self.profile_controls.get_first_child():
             self.profile_controls.remove(child)
+        self.profile_name = None
         if not self.current or not self.current.get("online"):
             notice = Gtk.Box(spacing=12)
             notice.add_css_class("mx4-prompt")
@@ -1074,7 +1193,7 @@ class ControlWindow(Adw.ApplicationWindow):
         group = Adw.PreferencesGroup(title="Profiles", description="Save current settings and apply them manually. Haptic playback is excluded.")
         self.profile_controls.append(group)
         save_controls = Gtk.Box(spacing=8)
-        entry = Gtk.Entry(placeholder_text="Profile name", max_length=64, valign=Gtk.Align.CENTER, hexpand=True)
+        entry = self.profile_name = Gtk.Entry(placeholder_text="Profile name", max_length=64, valign=Gtk.Align.CENTER, hexpand=True)
         entry.update_property([Gtk.AccessibleProperty.LABEL], ["Profile name"])
         save_button = Gtk.Button(label="Save", valign=Gtk.Align.CENTER, sensitive=False)
         entry.connect("changed", lambda *_: save_button.set_sensitive(bool(entry.get_text().strip())))

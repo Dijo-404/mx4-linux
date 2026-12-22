@@ -407,3 +407,83 @@ def test_showcase_pointer_lean_is_bounded_follows_and_ignores_hidden_time():
         step += 1
         assert step < 120
     assert showcase.tilt == (0, 0) and not showcase.active
+
+
+@pytest.fixture
+def home_picture():
+    pytest.importorskip('gi')
+    from mx4_linux.gtk_support import Adw, Gdk, Gtk
+    from mx4_linux.mouse_view import ASSETS, ModelPicture
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        pytest.skip('Native display required')
+    Adw.init()
+    settings = Gtk.Settings.get_default()
+    previous = settings.get_property('gtk-enable-animations')
+    settings.set_property('gtk-enable-animations', True)
+    picture = ModelPicture(interactive=True)
+    picture.set_filename(str(ASSETS / 'overview.png'))
+    picture.ready = True
+    window = Gtk.Window(child=picture)
+    yield picture, window
+    picture.dispose_art()
+    window.destroy()
+    settings.set_property('gtk-enable-animations', previous)
+
+
+def test_native_touchpad_pixels_zoom_gently_and_wheel_notches_stay_exact(home_picture):
+    from types import SimpleNamespace
+    from mx4_linux.gtk_support import Gdk
+    picture, _window = home_picture
+    wheel = SimpleNamespace(get_unit=lambda: Gdk.ScrollUnit.WHEEL)
+    touchpad = SimpleNamespace(get_unit=lambda: Gdk.ScrollUnit.SURFACE)
+    assert picture._scroll(wheel, 0, -1)
+    notch = picture.motion.zoom
+    assert notch == pytest.approx(math.exp(.1))
+    picture.motion.zoom = 1.0
+    picture._scroll(touchpad, 0, -8)
+    assert 1 < picture.motion.zoom < notch
+    picture._scroll(touchpad, 0, -32)
+    assert picture.motion.zoom == pytest.approx(notch)
+
+
+def test_native_zoom_never_folds_the_pointer_lean_into_the_pose(home_picture):
+    picture, _window = home_picture
+    before = picture.motion.orientation
+    for step in range(3):
+        picture._hover(None, picture.get_width() + 1, 0)
+        for frame in range(30):
+            picture.showcase.advance(step + frame / 60)
+        assert picture.showcase.tilt != (0, 0)
+        picture._scroll(None, 0, -1)
+    assert picture.motion.orientation == before
+    assert picture.showcase.idle == 0  # Input still earns a quiet pause before the sway.
+
+
+def test_native_unfocused_window_eases_the_sway_out_without_moving_the_pose(home_picture, monkeypatch):
+    picture, window = home_picture
+    focused = True
+    monkeypatch.setattr(window, 'is_active', lambda: focused)
+    before = picture.motion.orientation
+    # Connects the focus listener exactly as mapping does, without needing a compositor.
+    picture._mapped()
+    showcase = picture.showcase
+    assert showcase.sway
+    step = 0
+    while showcase.weight < 1:
+        showcase.advance(step / 60)
+        step += 1
+        assert step < 600
+    focused = False
+    window.notify('is-active')
+    assert not showcase.sway and showcase.weight == 1  # Nothing jumps when focus leaves.
+    while showcase.advance(step / 60):
+        step += 1
+        assert step < 1200
+    assert not showcase.active and picture.motion.orientation == before
+    focused = True
+    window.notify('is-active')
+    assert showcase.sway
+    picture._unmapped()
+    focused = False
+    window.notify('is-active')
+    assert showcase.sway and not picture.window_handler

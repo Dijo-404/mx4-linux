@@ -42,6 +42,7 @@ def window(tmp_path, monkeypatch):
     window.backend.scan = Mock(side_effect=AssertionError("Editing must not trigger another scan"))
     yield window
     window.close()
+    window.desktop.requested_enabled = False  # A pending real reconnect must not run into later tests.
 
 
 def setting(window, name):
@@ -567,7 +568,7 @@ def test_failed_computer_switch_keeps_integration_requested(window, monkeypatch)
     assert window.status.get_text() == 'Mouse is busy'
     assert window.desktop.requested_enabled and window.desktop.hardware_paused is False
     assert window.replay_suppressed_identity is None
-    window.desktop._schedule_reconnect.assert_called_once()
+    window.desktop.start.assert_called_once_with(automatic=True)
 
 
 def test_sent_computer_switch_stops_integration_for_this_session(window, monkeypatch):
@@ -676,16 +677,18 @@ def test_profile_refresh_ignores_other_devices_diagnostics(window, monkeypatch, 
     assert window.desktop.requested_enabled
 
 
-def test_failed_mapping_write_keeps_integration_requested(window, monkeypatch):
+def test_failed_mapping_write_resumes_integration_and_keeps_the_error(window, monkeypatch):
     requested_integration(window, monkeypatch)
-    window.refresh_after_write = Mock()
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [window.backend.device], 'diagnostics': []})
     def work():
         raise BackendError('Write timed out')
     window.hardware_job(work, Mock(), 'Applying…', failed=window.refresh_after_write)
     settle(window)
     assert window.desktop.requested_enabled and window.desktop.hardware_paused is False
-    window.desktop._schedule_reconnect.assert_called_once()
-    window.refresh_after_write.assert_called_once_with('Write timed out')
+    # A reconnect job would replace the error with its own progress text.
+    window.desktop._schedule_reconnect.assert_not_called()
+    window.desktop.start.assert_called_once_with(automatic=True)
+    assert window.status.get_text() == 'Write timed out'
 
 
 def test_raising_completion_does_not_leave_integration_paused(window, monkeypatch):
@@ -857,6 +860,279 @@ def test_battery_answering_again_after_failure_rescans_for_replay(window, monkey
     window.reload.assert_called_once()
 
 
+def awake_after_power_cycle(window, monkeypatch, **remembered):
+    """A running listener and a remembered mouse whose live values are the demo defaults."""
+    from copy import deepcopy
+    from types import SimpleNamespace
+    device = window.backend.device
+    device['stable_id'] = window.current['stable_id'] = 'unit:a1b2c3d4'
+    saved = deepcopy(device)
+    for item in saved['settings']:
+        item['value'] = remembered.get(item['name'].replace('-', '_'), item['value'])
+    window.remembered.set_enabled(saved, True)
+    monkeypatch.setenv('XDG_STATE_HOME', str(window.remembered.path.parent / 'state'))  # Ownership locks.
+    monkeypatch.setattr(window, 'demo', False)
+    requested_integration(window, monkeypatch)
+    window.desktop.wait_stopped = Mock(side_effect=lambda callback, **_kw: callback(True))
+    monkeypatch.setattr(window.desktop, 'session', SimpleNamespace(
+        process=object(), running=True, ready=True, stopping=False, session_id=1, device_id='demo', stop=Mock()))
+    window.backend.scan = Mock(side_effect=lambda: {'ok': True, 'devices': [deepcopy(device)], 'diagnostics': []})
+    timers = []
+    monkeypatch.setattr('mx4_linux.gui.GLib.timeout_add', lambda _ms, fn: timers.append(fn) or len(timers))
+    monkeypatch.setattr('mx4_linux.gui.GLib.source_remove', Mock())
+    window.desktop.event({'type': 'warning', 'message': 'The mouse reconnected', 'reconnected': True})
+    assert len(timers) == 1
+    return timers
+
+
+def test_wake_reapplies_lost_settings_once_and_resumes_buttons(window, monkeypatch):
+    timers = awake_after_power_cycle(window, monkeypatch, dpi=1600)
+    assert timers.pop()() == GLib.SOURCE_REMOVE
+    settle(window)
+    settle(window)
+    assert next(s['value'] for s in window.backend.device['settings'] if s['name'] == 'dpi') == 1600
+    assert setting(window, 'dpi')['value'] == 1600
+    assert window.status.get_text().startswith('Remembered settings applied')
+    window.desktop.wait_stopped.assert_called_once()
+    window.desktop.start.assert_called_once_with(automatic=True)
+    assert not timers and not window.wake_source  # One wake, one replay.
+
+
+def test_wake_without_a_lost_setting_never_pauses_the_buttons(window, monkeypatch):
+    # The wheel-mode button changes the ratchet on its own.
+    timers = awake_after_power_cycle(window, monkeypatch, scroll_ratchet=1)
+    dropdown = window.setting_widgets[('dpi', None)][0]
+    window._observed_online = set()
+    timers.pop()()
+    settle(window)
+    window.backend.scan.assert_called_once()
+    window.desktop.wait_stopped.assert_not_called()
+    window.refresh_battery()
+    settle(window)
+    window.backend.scan.assert_called_once()  # The poll does not rebuild the page for this wake either.
+    assert window.setting_widgets[('dpi', None)][0] is dropdown and not timers
+
+
+@pytest.mark.parametrize('blocker', ['job', 'action', 'range', 'profile name'])
+def test_wake_replay_waits_for_jobs_actions_and_drafts(window, monkeypatch, blocker):
+    timers = awake_after_power_cycle(window, monkeypatch, dpi=1600)
+    if blocker == 'job':
+        window.busy = True
+    elif blocker == 'action':
+        window.desktop.action_busy = True
+    elif blocker == 'range':
+        window.setting_widgets[('haptic-level', None)][0].get_delegate().set_text('7')
+    else:
+        window.profile_name.set_text('Wor')
+    assert timers[0]() == GLib.SOURCE_CONTINUE
+    window.backend.scan.assert_not_called()
+    window.busy = window.desktop.action_busy = False
+    window.desktop.requested_enabled = False  # Disabled while waiting: nothing is replayed later.
+    assert timers[0]() == GLib.SOURCE_REMOVE
+    assert not window.wake_source
+    window.backend.scan.assert_not_called()
+
+
+def test_wake_replay_waits_for_a_draft_typed_during_the_scan(window, monkeypatch):
+    timers = awake_after_power_cycle(window, monkeypatch, dpi=1600)
+    timers.pop()()
+    spin = window.setting_widgets[('haptic-level', None)][0]
+    spin.get_delegate().set_text('7')
+    settle(window)
+    window.desktop.wait_stopped.assert_not_called()
+    assert spin.get_text() == '7' and window.setting_widgets[('haptic-level', None)][0] is spin
+    assert len(timers) == 1  # Checked again once the draft is gone.
+
+
+@pytest.mark.parametrize('stage', ['stopping', 'writing'])
+def test_cancelled_wake_replay_is_not_repeated_by_the_reconnect(window, monkeypatch, stage):
+    import threading
+    started, release, pending = threading.Event(), threading.Event(), []
+    def replay(*_args, **_kw):
+        started.set()
+        assert release.wait(3)
+        return 0
+    monkeypatch.setattr('mx4_linux.gui.replay_remembered', replay)
+    repeated = Mock(return_value=0)
+    monkeypatch.setattr('mx4_linux.profiles.replay_remembered', repeated)
+    timers = awake_after_power_cycle(window, monkeypatch, dpi=1600)
+    monkeypatch.delattr(window.desktop, '_schedule_reconnect')  # Use the real one.
+    window.backend.recover = Mock()
+    if stage == 'stopping':
+        window.desktop.wait_stopped = lambda callback, **_kw: pending.append(callback)
+    timers.pop()()
+    context = GLib.MainContext.default()
+    deadline = monotonic() + 3
+    while not (pending or started.is_set()) and monotonic() < deadline:
+        context.iteration(False)
+    assert pending or started.is_set()
+    window.cancel_hardware()
+    release.set()
+    for callback in pending:
+        callback(True)
+    settle(window)
+    window.desktop.session.running = window.desktop.session.ready = False
+    window.busy = True
+    timers.pop()()  # The cancelled job still runs: the reconnect checks again later.
+    window.busy = False
+    [reconnect] = timers
+    reconnect()
+    settle(window)
+    window.backend.recover.assert_called_once()
+    window.desktop.start.assert_called_once_with(automatic=True)
+    repeated.assert_not_called()
+    window.cancel_hardware()  # A later cancel of anything else keeps the reconnect's replay.
+    window.desktop.reconnect_source = 0
+    timers.pop()()
+    settle(window)
+    repeated.assert_called_once()
+
+
+@pytest.mark.parametrize('remember', [False, True])
+def test_wake_replaces_an_offline_page_and_restores_ring_haptics(window, monkeypatch, remember):
+    timers = awake_after_power_cycle(window, monkeypatch)
+    window.desktop.session.feedback = Mock()
+    if not remember:
+        window.remembered.set_enabled(window.current, False)
+    window.devices = [{**window.current, 'online': False}]
+    window.render({'devices': window.devices, 'diagnostics': []})
+    window.desktop.feedback('hover')
+    window.desktop.session.feedback.assert_not_called()
+    assert not window.setting_widgets
+    timers.pop()()
+    settle(window)
+    assert window.current['online'] and window.setting_widgets
+    window.desktop.feedback('hover')
+    window.desktop.session.feedback.assert_called_once()
+    window.desktop.wait_stopped.assert_not_called()
+    assert not timers
+
+
+def test_smart_shift_readback_in_free_spin_is_not_a_lost_setting():
+    from mx4_linux.gui import lost_settings
+    def device(**values):
+        return {'settings': [{'name': name.replace('_', '-'), 'value': value} for name, value in values.items()]}
+    remembered = {'settings': {'smart-shift': 20, 'scroll-ratchet': 2, 'reprogrammable-keys': {'83': 86}}}
+    assert lost_settings(device(smart_shift=1, scroll_ratchet=1, reprogrammable_keys={'82': 82, '83': 86}), remembered) == []
+    assert lost_settings(device(smart_shift=10, scroll_ratchet=2, reprogrammable_keys={'83': 83}), remembered) == [
+        'smart-shift', 'reprogrammable-keys']
+    # 0.2.0 remembered the free-spin readback; replaying it would undo the wheel-mode button on every wake.
+    live = device(smart_shift=20, scroll_ratchet=2)
+    assert lost_settings(live, {'settings': {'smart-shift': 1, 'scroll-ratchet': 1}}) == []
+    assert lost_settings(live, {'settings': {'smart-shift': 1, 'scroll-ratchet': 2}}) == ['smart-shift']
+    assert lost_settings(live, {'settings': {'smart-shift': 30, 'scroll-ratchet': 1}}) == ['smart-shift']
+
+
+def test_recover_clears_the_unconfirmed_restoration_banner(window):
+    window.desktop.event({'type': 'error', 'message': 'Mouse identity is unavailable or changed'})
+    window.desktop.event({'type': 'stopped', 'restored': False})
+    assert window.integration_warning.get_revealed()
+    window.recover_current()
+    settle(window)
+    assert not window.integration_warning.get_revealed() and window.desktop.error is None
+    assert window.desktop.message == 'Previous button behavior restored.'
+
+
+def test_recover_explains_why_it_waits_while_integration_runs(window):
+    window.desktop.starting = True
+    window.backend.recover = Mock()
+    window.recover_current()
+    assert 'Disable it before recovering' in window.status.get_text()
+    window.status.set_text('Profile saved.')
+    window.recover_current(automatic=True)
+    assert window.status.get_text() == 'Profile saved.'
+    window.backend.recover.assert_not_called()
+
+
+def test_demo_changes_never_touch_the_real_files(tmp_path, monkeypatch):
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        pytest.skip('A graphical session is needed for native control tests')
+    Adw.init()
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path))
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path))
+    real = [tmp_path / 'mx4-linux' / name for name in ('desktop.json', 'profiles.json', 'remembered.json')]
+    real[0].parent.mkdir()
+    for path in real:
+        path.write_text('the user\'s own data')
+    app = Adw.Application(application_id=f'io.github.mx4linux.GuiTests.t{uuid4().hex}', flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.register(None)
+    window = ControlWindow(app, demo=True)
+    try:
+        settle(window)
+        assert window.desktop.error is None
+        window.change(setting(window, 'reprogrammable-keys'), 83, 416)
+        settle(window)
+        assert window.desktop.store.read()['ring_button'] is None
+        window.profile_name.set_text('Work')
+        window.profile_name.emit('activate')
+        settle(window)
+        window.remember_current(True)
+        settle(window)
+        assert 'Work' in window.store.read() and window.remembered.get(window.current, demo=True)
+        directory = window.store.path.parent
+    finally:
+        window.shutdown()
+        window.destroy()
+    assert not directory.exists()
+    assert all(path.read_text() == 'the user\'s own data' for path in real)
+    assert sorted(real[0].parent.iterdir()) == sorted(real)
+
+
+@pytest.mark.parametrize('loaded_first', [False, True])
+def test_repaired_configuration_is_loaded_by_refresh(window, loaded_first):
+    path = window.desktop.store.path
+    path.write_text('{"version": 1,')
+    window.desktop.config = None
+    window.desktop.reconcile_config()
+    row = window.shell.preference_widgets[('background', None)][0]
+    row.set_sensitive(False)  # As built when the application starts with a broken file.
+    window.update_desktop_status()
+    assert window.integration_warning.get_revealed()
+    assert str(path) in window.integration_warning.get_title()
+    assert str(path) in window.desktop_status.get_text()
+    path.unlink()
+    window.desktop.store.update(lambda document: document.update(background=False, appearance='light'))
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [window.backend.device], 'diagnostics': []})
+    if loaded_first:
+        window.desktop_config_changed = Mock(wraps=window.desktop_config_changed)
+        window.desktop.reconcile_config()  # As opening the ring or Recover does.
+        window.desktop_config_changed.assert_called_once_with()  # The button inspector is rebuilt too.
+        assert row.get_sensitive() and not row.get_active() and window.has_css_class('mx4-light')
+    window.reload()
+    settle(window)
+    assert window.desktop.config is not None and not window.integration_warning.get_revealed()
+    assert row.get_sensitive() and not row.get_active() and window.has_css_class('mx4-light')
+
+
+@pytest.mark.parametrize('refresh', [False, True])
+def test_confirmed_change_reports_a_remembered_settings_failure_as_a_side_note(window, refresh):
+    window.backend.write = Mock(return_value={'ok': True, 'value': 1600, 'remember_error': 'Disk is full', 'refresh_required': refresh})
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [window.backend.device], 'diagnostics': []})
+    window.change(setting(window, 'dpi'), 1600)
+    settle(window)
+    assert window.backend.scan.called == refresh
+    if not refresh:
+        assert setting(window, 'dpi')['value'] == 1600
+    assert window.status.get_text() == 'Simulated change. Remembered settings were not updated: Disk is full'
+
+
+def test_only_a_hidraw_node_change_schedules_one_rescan(monkeypatch):
+    from types import SimpleNamespace
+    from mx4_linux import gui
+    changes = Gio.FileMonitorEvent
+    add = Mock(return_value=7)
+    monkeypatch.setattr(gui.GLib, 'timeout_add', add)
+    window = SimpleNamespace(demo=False, closed=False, device_refresh_source=0, refresh_after_device_change=Mock())
+    def changed(name, event):
+        ControlWindow.on_device_change(window, None, SimpleNamespace(get_basename=lambda: name), None, event)
+    changed('sda', changes.CREATED)
+    changed('hidraw3', changes.CHANGED)  # HID++ traffic itself.
+    add.assert_not_called()
+    changed('hidraw3', changes.CREATED)
+    changed('hidraw3', changes.ATTRIBUTE_CHANGED)
+    add.assert_called_once_with(750, window.refresh_after_device_change)
+
+
 def test_cancel_after_first_confirmed_profile_write_keeps_partial_count_without_stale_callbacks(window):
     import threading
     from mx4_linux.profiles import apply_profile
@@ -931,6 +1207,38 @@ def test_cancelled_operation_rereads_the_device_but_a_cancelled_read_stays_cance
     window.backend.scan.assert_called_once()
     assert (window.current is None) is read
     assert window.status.get_text().startswith('Previous device operation finished')
+
+
+def test_cancelled_first_reconnect_is_not_repeated_by_its_own_reread(window, monkeypatch):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(window, 'demo', False)
+    window.current['stable_id'] = window.backend.device['stable_id'] = 'unit:a1b2c3d4'
+    window._observed_online = set()
+    window.desktop.requested_enabled = True
+    window.desktop.target_identity = 'unit:a1b2c3d4'
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [window.backend.device], 'diagnostics': []})
+    def recover(*_args):
+        started.set()
+        assert release.wait(3)
+    window.backend.recover = Mock(side_effect=recover)
+    window.backend.write = Mock()
+    replay = Mock(return_value=0)
+    monkeypatch.setattr('mx4_linux.profiles.replay_remembered', replay)
+    monkeypatch.setattr('mx4_linux.gui.replay_remembered', replay)
+    assert window.desktop.reconnect_now()
+    assert started.wait(3)
+    window.cancel_hardware()
+    release.set()
+    settle(window)
+    context = GLib.MainContext.default()
+    while context.pending():  # An automatic recovery would be queued as an idle callback.
+        context.iteration(False)
+    settle(window)
+    window.backend.recover.assert_called_once()
+    replay.assert_not_called()
+    window.backend.write.assert_not_called()
+    assert window.current and not window.desktop.requested_enabled
 
 
 def test_background_start_stays_hidden_once_and_signals_use_explicit_quit(monkeypatch):

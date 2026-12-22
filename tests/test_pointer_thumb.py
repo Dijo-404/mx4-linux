@@ -1,6 +1,7 @@
+import sys
 from unittest.mock import Mock
 import pytest
-from mx4_linux import actions
+from mx4_linux import actions, pointer
 from mx4_linux.action_catalog import catalog_action
 
 
@@ -78,6 +79,56 @@ def test_pointer_runtime_uses_cancellable_helper(monkeypatch):
     actions.DesktopActions(config).execute('copy')
     assert invoked.call_args.args[0] == step
     invoked.call_args.args[1]()
+
+
+HELPER = '''#!{python}
+import json, signal, sys, time
+log = open({log!r}, "a", buffering=1)
+def say(value): print(json.dumps(value), flush=True)
+def terminate(*_):
+    log.write("released\\n")
+    sys.exit(1)
+signal.signal(signal.SIGTERM, terminate)
+log.write(" ".join(sys.argv[1:]) + "\\n")
+say({{"event": "ready"}})
+if sys.stdin.readline() == "go\\n": log.write("go\\n")
+while {hang}: time.sleep(.01)
+say({{"event": "result", "ok": True, "released": {released}, "compositor_sync": True}})
+'''
+CLICK = {'type': 'pointer', 'operation': 'click', 'button': 'left', 'count': 2}
+
+
+def pointer_helper(tmp_path, monkeypatch, *, released=True, hang=False):
+    path, log = tmp_path / 'mx4-pointer', tmp_path / 'log'
+    path.write_text(HELPER.format(python=sys.executable, log=str(log), released=released, hang=hang))
+    path.chmod(0o755)
+    monkeypatch.setattr(pointer, 'native_pointer', lambda: str(path))
+    # The production deadline is short; a loaded machine must not turn a slow start into a failure.
+    messages = pointer._messages
+    monkeypatch.setattr(pointer, '_messages', lambda process, check, _timeout: messages(process, check, 60))
+    return log
+
+
+def test_pointer_operation_starts_the_helper_only_after_ready_and_confirms(tmp_path, monkeypatch):
+    log = pointer_helper(tmp_path, monkeypatch)
+    pointer.pointer_operation(CLICK, lambda: None)
+    assert log.read_text().splitlines() == ['--run click left 2', 'go']
+
+
+def test_pointer_operation_reports_an_unconfirmed_release(tmp_path, monkeypatch):
+    pointer_helper(tmp_path, monkeypatch, released=False)
+    with pytest.raises(RuntimeError, match='release unconfirmed'):
+        pointer.pointer_operation(CLICK, lambda: None)
+
+
+def test_cancelled_pointer_operation_lets_the_helper_release_its_button(tmp_path, monkeypatch):
+    log = pointer_helper(tmp_path, monkeypatch, hang=True)
+    def check():
+        if log.exists() and 'go' in log.read_text().splitlines():
+            raise RuntimeError('cancelled')
+    with pytest.raises(RuntimeError, match='cancelled'):
+        pointer.pointer_operation(CLICK, check)
+    assert log.read_text().splitlines()[-1] == 'released'
 
 
 def test_pointer_catalog_is_operating_and_clear_about_current_cursor():

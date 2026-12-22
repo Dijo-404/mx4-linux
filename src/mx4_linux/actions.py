@@ -2,7 +2,8 @@
 
 Desktop integration uses niri's public IPC command line. On compatible Wayland
 desktops, wtype sends keyboard shortcuts and Unicode text without a privileged
-input device. Other keyboards use a lazily created uinput device. Importing or
+input device. Other desktops, and desktop-level keys such as Super or volume,
+use a lazily created uinput device. Importing or
 previewing an action never creates an input device. Command steps launch
 applications and return after starting them, so an editor can stay open.
 """
@@ -140,14 +141,20 @@ def _wtype_shortcut_args(codes):
 
     Map every key before emitting any events. A helper failure must never retry
     through uinput because an application may already have received the chord.
+    Virtual-keyboard keys reach only the focused window, never compositor
+    bindings, so desktop-level chords (Super, media, brightness, Print) are unmapped.
     """
     from evdev import ecodes
+
+    # shortcut: covers standard desktop chords only; custom Niri binds need a niri step.
+    if (set(codes) & {ecodes.KEY_LEFTALT, ecodes.KEY_RIGHTALT}
+            and set(codes) & {ecodes.KEY_TAB, ecodes.KEY_GRAVE, ecodes.KEY_F4}):
+        return None
 
     modifiers = {
         ecodes.KEY_LEFTCTRL: "ctrl", ecodes.KEY_RIGHTCTRL: "ctrl",
         ecodes.KEY_LEFTSHIFT: "shift", ecodes.KEY_RIGHTSHIFT: "shift",
         ecodes.KEY_LEFTALT: "alt", ecodes.KEY_RIGHTALT: "altgr",
-        ecodes.KEY_LEFTMETA: "logo", ecodes.KEY_RIGHTMETA: "logo",
     }
     names = {
         "ENTER": "Return", "ESC": "Escape", "BACKSPACE": "BackSpace",
@@ -155,22 +162,27 @@ def _wtype_shortcut_args(codes):
         "UP": "Up", "DOWN": "Down", "HOME": "Home", "END": "End",
         "PAGEUP": "Prior", "PAGEDOWN": "Next", "INSERT": "Insert", "DELETE": "Delete",
         "CAPSLOCK": "Caps_Lock", "NUMLOCK": "Num_Lock", "SCROLLLOCK": "Scroll_Lock",
-        "PAUSE": "Pause", "SYSRQ": "Print", "COMPOSE": "Multi_key", "MENU": "Menu",
+        "PAUSE": "Pause", "COMPOSE": "Multi_key", "MENU": "Menu",
         "MINUS": "minus", "EQUAL": "equal", "LEFTBRACE": "bracketleft",
         "RIGHTBRACE": "bracketright", "BACKSLASH": "backslash", "SEMICOLON": "semicolon",
         "APOSTROPHE": "apostrophe", "GRAVE": "grave", "COMMA": "comma", "DOT": "period",
         "SLASH": "slash", "KPASTERISK": "KP_Multiply", "KPMINUS": "KP_Subtract",
         "KPPLUS": "KP_Add", "KPDOT": "KP_Decimal", "KPSLASH": "KP_Divide",
         "KPENTER": "KP_Enter", "KPEQUAL": "KP_Equal", "KPCOMMA": "KP_Separator",
-        "MUTE": "XF86AudioMute", "VOLUMEDOWN": "XF86AudioLowerVolume",
-        "VOLUMEUP": "XF86AudioRaiseVolume", "PLAYPAUSE": "XF86AudioPlay",
-        "STOPCD": "XF86AudioStop", "PREVIOUSSONG": "XF86AudioPrev", "NEXTSONG": "XF86AudioNext",
-        "BRIGHTNESSDOWN": "XF86MonBrightnessDown", "BRIGHTNESSUP": "XF86MonBrightnessUp",
     }
     names.update({chr(letter): chr(letter).lower() for letter in range(ord("A"), ord("Z") + 1)})
     names.update({str(number): str(number) for number in range(10)})
     names.update({f"F{number}": f"F{number}" for number in range(1, 25)})
     names.update({f"KP{number}": f"KP_{number}" for number in range(10)})
+    if {modifiers[code] for code in codes if code in modifiers} == {"shift"}:
+        # wtype's keymap has one level per key, so Shift cannot select the US-shifted symbol itself.
+        # It also ignores case in names: "G" would type "g", but U0047 types "G".
+        names.update({chr(letter): f"U{letter:04X}" for letter in range(ord("A"), ord("Z") + 1)})
+        names.update(zip("1234567890", ("exclam", "at", "numbersign", "dollar", "percent", "asciicircum",
+                                        "ampersand", "asterisk", "parenleft", "parenright")))
+        names.update({"MINUS": "underscore", "EQUAL": "plus", "LEFTBRACE": "braceleft", "RIGHTBRACE": "braceright",
+                      "BACKSLASH": "bar", "SEMICOLON": "colon", "APOSTROPHE": "quotedbl", "GRAVE": "asciitilde",
+                      "COMMA": "less", "DOT": "greater", "SLASH": "question"})
     keysyms = {getattr(ecodes, f"KEY_{name}"): symbol for name, symbol in names.items()
                if hasattr(ecodes, f"KEY_{name}")}
     chord = []
@@ -592,14 +604,15 @@ class DesktopConfigStore:
                     mutate(config)
                     config = deepcopy(config)
                     validate_config(config)
-                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as stream:
+                target = os.path.realpath(self.path)  # Keep a symlinked (dotfiles) document linked.
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(target), delete=False) as stream:
                     filename = stream.name
                     os.fchmod(stream.fileno(), 0o600)
                     json.dump(config, stream, indent=2, ensure_ascii=False)
                     stream.write("\n")
                     stream.flush()
                     os.fsync(stream.fileno())
-                os.replace(filename, self.path)
+                os.replace(filename, target)
             return config
         except OSError as exc:
             raise RuntimeError(f"Cannot save {self.path}: {exc}") from exc
@@ -746,14 +759,17 @@ class DesktopActions:
             _run([native, *native_args], timeout=min(5, max(0.1, deadline - time.monotonic())))
             self._check(cancelled, deadline)
             return
-        from evdev import UInput, ecodes
+        from evdev import UInput, UInputError, ecodes
         owner = self._keyboard_owner
         if owner._keyboard is None:
             try:
                 capabilities = sorted({code for name, code in vars(ecodes).items()
                                        if name.startswith("KEY_") and isinstance(code, int) and 0 < code < ecodes.KEY_MAX})
                 owner._keyboard = UInput({ecodes.EV_KEY: capabilities}, name="MX4 Linux Smart Actions Keyboard")
-            except OSError as exc:
+            except (OSError, UInputError) as exc:
+                if native:
+                    raise RuntimeError(f"wtype cannot send {' + '.join(keys)} to the desktop; this shortcut needs access to /dev/uinput. "
+                                       "Run scripts/install-input-access.sh, or use a niri or command step instead.") from exc
                 raise RuntimeError("Keyboard shortcuts need wtype on a supported Wayland desktop or access to /dev/uinput. "
                                    "Run scripts/setup-wtype.sh (or install wtype), or install the bundled input-access rule and refresh the app.") from exc
             # A new keyboard needs to reach the compositor before its first key.

@@ -87,6 +87,7 @@ def native_picture(native_settings):
     picture = ModelPicture(interactive=True)
     picture.set_filename(str(ASSETS / 'overview.png'))
     window = Gtk.Window(default_width=360, default_height=360, child=picture)
+    window.is_active = lambda: True  # The home sway needs focus, which the desktop may not give a test window.
     window.present()
     pump_until(lambda: picture.get_mapped() and (picture.ready or picture.renderer.failure), seconds=5)
     try:

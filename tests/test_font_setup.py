@@ -138,6 +138,34 @@ def test_source_setup_stops_before_python_when_font_prerequisite_fails(tmp_path)
     assert not (tmp_path / '.venv').exists()
 
 
+def test_source_setup_reuses_distribution_packages_and_keeps_pointer_helper(tmp_path):
+    scripts, commands = tmp_path / 'scripts', tmp_path / 'commands'
+    built, venv = tmp_path / '.tools/pointer-build', tmp_path / '.venv/bin'
+    log = tmp_path / 'log'
+    for directory in (scripts, commands, built, venv):
+        directory.mkdir(parents=True)
+    shutil.copy2(ROOT / 'scripts' / 'setup.sh', scripts / 'setup.sh')
+    python = tmp_path / 'python'
+    for path, body in [
+        (scripts / 'setup-font.sh', ''),
+        (commands / 'uv', f'echo "uv $*" >> "{log}"\n'),  # uv would compile evdev, D-Bus and GObject again
+        (built / 'mx4-pointer', ''),
+        (venv / 'mx4-pointer', ''),
+        (venv / 'python', 'exit 1\n'),  # left behind by a Python minor upgrade
+        (python, f'echo "$*" >> "{log}"\n[ "$2" != venv ] || {{ mkdir -p "$4/bin"; cp "$0" "$4/bin/python"; }}\n'),
+    ]:
+        path.write_text('#!/bin/sh\n' + body)
+        path.chmod(0o755)
+    env = {**os.environ, 'PYTHON': str(python), 'PATH': f'{commands}:{os.environ["PATH"]}'}
+    env.pop('WAYLAND_DISPLAY', None)
+    result = subprocess.run([str(scripts / 'setup.sh')], env=env, stdin=subprocess.DEVNULL, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert 'Recreating .venv' in result.stderr
+    assert log.read_text().splitlines()[-1] == '-m pip install -e .[test,dev]'
+    assert 'uv ' not in log.read_text()
+    assert os.access(venv / 'mx4-pointer', os.X_OK)
+
+
 def test_actual_fontconfig_can_install_and_discover_bundled_fonts_in_isolation(tmp_path):
     if not all(shutil.which(command) for command in ('fc-list', 'fc-scan', 'fc-cache')):
         pytest.skip('Fontconfig commands required for isolated installation')

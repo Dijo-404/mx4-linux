@@ -35,6 +35,8 @@ OPEN_DURATION, EXIT_DURATION = .11, .12
 GROUP_GROW, GROUP_STAGGER, GROUP_FADE = .12, .025, .09
 GROUP_DURATION = GROUP_GROW + 2.5 * GROUP_STAGGER
 LABEL_DELAY, LABEL_FADE = .12, .11
+# Crossing another face on the way to a child must not close the open group.
+GROUP_DWELL_MS = 150
 
 FacePose = namedtuple("FacePose", "scale shift", defaults=(1.0, (0.0, 0.0)))
 
@@ -89,6 +91,8 @@ class ActionsRing(Gtk.Window):
         self.geometry = RingGeometry()
         self.on_adjusted = adjusted
         self._primary_start = self._drag = self._press_target = None
+        self._pointed = None  # Root or child face last under the pointer.
+        self._dwell_id = 0
         self._suppress_native = False
         self._pointer_token = 0
         self._adjusted_in_hold = False
@@ -287,11 +291,13 @@ class ActionsRing(Gtk.Window):
     def show_ring(self, config, held=False, preview=False):
         self.cancel_placement()
         if self._exiting:
-            self.cancel_exit()
+            # Unmap, or the old surface shows the ring before it is placed.
+            self.finish_exit()
         self.motion_preference_changed()
         geometry = RingGeometry(config.get("ring_scale", 100))
         state = RingState(config.get("ring_motion_gain", .45), config.get("ring_deadzone", 24))
         self.cancel_pointer()
+        self._pointed = None
         self._suppress_native = False
         self.geometry, self.state = geometry, state
         self._layout_origin = (0, 0)
@@ -564,6 +570,8 @@ class ActionsRing(Gtk.Window):
 
     def close_group(self, animate=False):
         self.cancel_pointer()
+        if self._pointed is not None and self._pointed[0] == "child":
+            self._pointed = None
         if self.group_slot is not None:
             self.expanded_state(self.buttons[self.group_slot], False)
         self.clear_fading()
@@ -613,7 +621,7 @@ class ActionsRing(Gtk.Window):
         for index, button in enumerate(self.child_buttons):
             self.selected_style(button, index == self.child_selected)
         selected, child = self.state.selected, self.child_selected
-        if selected is None and child is None and self.group_slot is None:
+        if child is None and (selected is None or (self.group_slot is not None and self._pointed is None)):
             self.close_button.add_css_class("cancel")
         else:
             self.close_button.remove_css_class("cancel")
@@ -801,20 +809,31 @@ class ActionsRing(Gtk.Window):
         return None
 
     def pointer_motion(self, _controller, x, y):
-        x, y = self.logical_point(x, y)
         if not self.state.visible or self.state.held or self._primary_start is not None:
             return
-        if self.group_slot is not None:
-            child = self.child_at(x, y)
-            if child is not None:
-                self.focus_child(child)
-                return
+        target = self.pointer_target(x, y)
+        if target is not None and target[0] == "center":
+            target = None
+        before, self._pointed = self._pointed, target
+        if target != before:
+            self.cancel_dwell()
+        if target is None:
+            # Jitter off the faces must not discard a keyboard selection.
+            if before is not None:
+                self.point_root(None)
+        elif target[0] == "child":
+            self.focus_child(target[1])
+        elif self.group_slot is None or target[1] == self.group_slot:
+            self.point_root(target[1])
+        elif not self._dwell_id:
+            self._dwell_id = GLib.timeout_add(GROUP_DWELL_MS, self.finish_dwell)
+
+    def point_root(self, index):
         before = self.state.selected
-        self.state.point(x - CENTER_X, y - CENTER_Y, spread=self.spread)
-        selected = self.state.selected
-        if selected is not None and str(selected) in self.groups():
-            self.open_group(selected)
-        elif selected is not None:
+        self.state.selected = index
+        if index is not None and str(index) in self.groups():
+            self.open_group(index)
+        elif index is not None:
             self.close_group(animate=True)
         elif self.group_slot is not None:
             self.state.selected = self.group_slot
@@ -822,10 +841,22 @@ class ActionsRing(Gtk.Window):
         self.changed(before)
         self.update_labels()
 
+    def finish_dwell(self):
+        self._dwell_id = 0
+        self.point_root(self._pointed[1])
+        return GLib.SOURCE_REMOVE
+
+    def cancel_dwell(self):
+        if self._dwell_id:
+            GLib.source_remove(self._dwell_id)
+            self._dwell_id = 0
+
     def pointer_leave(self, *_):
+        self.cancel_dwell()
         if self._primary_start is not None:
             return
-        if not self.state.held and self.group_slot is None:
+        if not self.state.held and self.group_slot is None and self._pointed is not None:
+            self._pointed = None
             before = self.state.selected
             self.state.selected = None
             self.changed(before)
@@ -837,6 +868,7 @@ class ActionsRing(Gtk.Window):
             return
         if any(type(v) not in (int, float) or not math.isfinite(v) for v in (x, y)):
             return
+        self.cancel_dwell()
         self._pointer_token += 1
         self._suppress_native = True
         self._primary_start = (x, y)
@@ -876,6 +908,7 @@ class ActionsRing(Gtk.Window):
             self.pointer_click(gesture, 1, x + dx, y + dy)
 
     def cancel_pointer(self):
+        self.cancel_dwell()
         self.press_style(self._press_target, False)
         self._primary_start = self._drag = self._press_target = None
         token = self._pointer_token = self._pointer_token + 1

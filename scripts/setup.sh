@@ -22,10 +22,11 @@ fi
 if [[ ! -x .venv/bin/python ]]; then
     "$python_bin" -m venv --system-site-packages .venv
 fi
-if command -v uv >/dev/null 2>&1; then
-    uv pip install --python .venv/bin/python -e '.[test,dev]'
-else
-    .venv/bin/python -m pip install -e '.[test,dev]'
+# Not uv: it ignores the distribution's evdev, D-Bus and GObject packages and compiles its own copies.
+.venv/bin/python -m pip install -e '.[test,dev]'
+# Recreating .venv removes the optional pointer helper; the built copy does not depend on Python.
+if [[ -x .tools/pointer-build/mx4-pointer && ! -e .venv/bin/mx4-pointer ]]; then
+    install -Dm755 .tools/pointer-build/mx4-pointer .venv/bin/mx4-pointer
 fi
 if [[ -n "${WAYLAND_DISPLAY:-}" ]] && ! command -v wtype >/dev/null 2>&1; then
     if ! "$project_dir/scripts/setup-wtype.sh"; then

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mx4_linux.backend import Backend, BackendError
+from mx4_linux.backend import Backend, BackendError, DemoBackend
 from mx4_linux.cli import main, select_device
 
 
@@ -32,6 +32,35 @@ def test_confirmed_write_is_remembered_even_when_a_related_read_failed(monkeypat
     assert seen == [(("unit:a1b2c3d4", {"smart-shift": 25}), {"key": None})]
 
 
+@pytest.mark.parametrize("broken", ["content", "directory"])
+def test_unwritable_remembered_settings_do_not_fail_confirmed_writes(monkeypatch, tmp_path, broken):
+    from mx4_linux.profiles import RememberedSettingsStore, apply_profile
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    path = RememberedSettingsStore().path
+    if broken == "content":
+        path.parent.mkdir(parents=True)
+    else:
+        (tmp_path / "elsewhere").mkdir()
+        path.parent.parent.mkdir()
+        path.parent.symlink_to(tmp_path / "elsewhere")
+    path.write_text('{"version": 2, "units": {}}')
+    device = {**DemoBackend().device, "stable_id": "unit:a1b2c3d4"}
+    sent = []
+    def request(_self, payload):
+        if payload["op"] == "scan":
+            return {"ok": True, "devices": [device]}
+        sent.append((payload["setting"], payload["value"]))
+        return {"ok": True, "value": payload["value"]}
+    monkeypatch.setattr(Backend, "request", request)
+    response = Backend().write("demo", "dpi", 1600, expected_stable_id="unit:a1b2c3d4")
+    assert response["value"] == 1600 and str(path) in response["remember_error"]
+    sent.clear()
+    profile = {"model": "MX Master 4", "demo": False, "settings": {"dpi": 1600, "haptic-level": 35}}
+    with pytest.raises(BackendError, match="Applied 2/2 changes, but remembered settings were not updated"):
+        apply_profile(Backend(), device, profile)
+    assert sent == [("dpi", 1600), ("haptic-level", 35)]
+
+
 def test_device_selection_requires_exact_unambiguous_target():
     scan = {"devices": [{"id": "a", "online": True}, {"id": "b", "online": True}]}
     with pytest.raises(BackendError):
@@ -53,6 +82,24 @@ def test_cli_forwards_numeric_key_and_boolean(monkeypatch, capsys):
     monkeypatch.setattr(Backend, "write", lambda *args, **kw: seen.append(args) or {"ok": True})
     assert main(["set", "id", "reprogrammable-keys", "86", "--key", "83"]) == 0
     assert seen[0][1:] == ("id", "reprogrammable-keys", 86, 83)
+
+
+def test_cli_profile_saves_and_applies_by_name(monkeypatch, tmp_path, capsys):
+    from mx4_linux import cli
+    from mx4_linux.profiles import ProfileStore
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    backend = DemoBackend()
+    monkeypatch.setattr(cli, "Backend", lambda: backend)
+    calls = []
+    monkeypatch.setattr(cli, "apply_profile", lambda *args: calls.append(args) or 2)
+    assert main(["profile", "save", "Work"]) == 0
+    capsys.readouterr()
+    assert main(["profile", "apply", "Work"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"applied": "Work", "changes": 2}
+    assert calls == [(backend, backend.device, ProfileStore().read()["Work"])]
+    assert main(["profile", "apply", "Missing"]) == 1
+    assert "Unknown profile: Missing" in capsys.readouterr().err
+    assert len(calls) == 1
 
 
 def test_actions_cli_dry_run_never_runs_a_desktop_command(monkeypatch, tmp_path, capsys):
@@ -116,6 +163,5 @@ def test_doctor_reports_installed_rule_and_docs_fallback(monkeypatch, tmp_path, 
 
 
 def test_demo_smart_shift_range_matches_the_mouse():
-    from mx4_linux.backend import DemoBackend
     shift = next(s for s in DemoBackend().device["settings"] if s["name"] == "smart-shift")
     assert (shift["minimum"], shift["maximum"]) == (1, 50)

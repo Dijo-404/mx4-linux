@@ -15,7 +15,7 @@ except ValueError as exc:
 
 from mx4_linux import ring
 from mx4_linux.actions import default_config
-from mx4_linux.gtk_support import Adw, Gdk, Gtk
+from mx4_linux.gtk_support import Adw, Gdk, GLib, Gtk
 from mx4_linux.ring_model import BUTTON_RADIUS, ORBIT_RADIUS, button_center
 
 
@@ -410,6 +410,108 @@ def test_hover_opens_group_and_keeps_parent_action_inert(preview):
     assert window.child_selected == 1
     assert window.callout_label.get_text() == "Paste"
     assert not preview.selected
+
+
+@pytest.mark.parametrize("scale", [75, 100, 150])
+def test_straight_walk_to_a_child_at_an_edge_keeps_the_group_open(preview, monkeypatch, scale):
+    window = preview.window
+    place_on_output(window, monkeypatch, scale, (1439, 450), groups=True)
+    crossed = 0
+    for slot in range(8):
+        window.commit(slot)
+        settle(window)
+        start = window.geometry.point(*main_position(window, slot))
+        for index, child in enumerate(list(window.child_positions)):
+            end = window.geometry.point(*child)
+            for step in range(21):
+                x, y = (a + (b - a) * step / 20 + origin for a, b, origin in zip(start, end, window._layout_origin))
+                crossed += window.pointer_target(x, y) not in (None, ("center", None), ("root", slot), ("child", index))
+                window.pointer_motion(None, x, y)
+            assert window.group_slot == slot and window.child_selected == index
+            assert window.pointer_target(x, y) == ("child", index)
+    assert crossed  # The walks really pass over other faces.
+    window.pointer_click(None, 1, x, y)
+    assert preview.selected == [(window.config["ring_groups"]["7"][5], True)]
+
+
+def test_resting_on_another_face_switches_or_closes_the_group(preview):
+    window = preview.window
+    config = default_config() | {"ring_groups": {"2": ["copy", "paste"], "3": ["copy"]}}
+    window.show_ring(config, preview=True)
+    settle(window)
+
+    def rest():
+        assert window._dwell_id
+        while window._dwell_id:
+            GLib.MainContext.default().iteration(True)
+
+    window.pointer_motion(None, *main_position(window, 2))
+    window.pointer_motion(None, *main_position(window, 3))
+    assert window.group_slot == 2
+    rest()
+    assert window.group_slot == window.state.selected == 3
+    window.pointer_motion(None, *main_position(window, 4))
+    assert window.group_slot == 3
+    rest()
+    assert window.group_slot is None and window.state.selected == 4
+
+
+@pytest.mark.parametrize("interrupt", [
+    lambda window: window.pointer_motion(None, *main_position(window, 2)),
+    lambda window: window.pointer_leave(),
+    lambda window: window.pointer_press(None, 1, *main_position(window, 4)),
+    lambda window: window.hide_ring(),
+])
+def test_group_dwell_is_cancelled_when_the_pointer_moves_on(preview, interrupt):
+    window = show_group(preview)
+    window.pointer_motion(None, *main_position(window, 2))
+    window.pointer_motion(None, *main_position(window, 4))
+    assert window._dwell_id
+    interrupt(window)
+    assert not window._dwell_id
+
+
+def test_clicking_another_face_during_the_dwell_acts_at_once(preview):
+    window = show_group(preview)
+    window.pointer_motion(None, *main_position(window, 2))
+    window.pointer_motion(None, *main_position(window, 4))
+    window.pointer_press(None, 1, *main_position(window, 4))
+    window.pointer_click(None, 1, *main_position(window, 4))
+    assert preview.selected == [(window.config["ring"][4], True)]
+
+
+def test_center_jitter_keeps_the_keyboard_selected_action(preview):
+    window = preview.window
+    window.pointer_motion(None, ring.CENTER_X, ring.CENTER_Y)
+    window.key_pressed(None, Gdk.KEY_Right, 0, 0)
+    window.key_pressed(None, Gdk.KEY_Right, 0, 0)
+    window.pointer_motion(None, ring.CENTER_X + 1, ring.CENTER_Y)
+    window.pointer_leave()
+    assert window.state.selected == 1
+    window.key_pressed(None, Gdk.KEY_Return, 0, 0)
+    assert preview.selected == [(window.config["ring"][1], True)]
+
+
+def test_center_jitter_keeps_the_keyboard_selected_child(preview):
+    window = show_group(preview)
+    window.commit(2)
+    settle(window)
+    window.key_pressed(None, Gdk.KEY_Right, 0, 0)
+    window.pointer_motion(None, ring.CENTER_X + 1, ring.CENTER_Y)
+    assert window.child_selected == 1
+    window.key_pressed(None, Gdk.KEY_Return, 0, 0)
+    assert preview.selected == [("paste", True)]
+
+
+def test_jitter_after_escaping_a_hovered_child_keeps_the_parent_selected(preview):
+    window = show_group(preview)
+    window.commit(2)
+    settle(window)
+    x, y = window.child_positions[1]
+    window.pointer_motion(None, x, y)
+    window.key_pressed(None, Gdk.KEY_Escape, 0, 0)
+    window.pointer_motion(None, x + 1, y)
+    assert window.state.selected == 2
 
 
 def test_clicking_group_parent_during_entry_cannot_run_collapsed_child(preview):
@@ -856,6 +958,19 @@ def test_center_dot_is_red_only_while_nothing_would_be_chosen(preview):
     assert window.state.selected is not None and not window.close_button.has_css_class("cancel")
 
 
+def test_center_dot_is_red_off_the_faces_of_an_open_group(preview):
+    window = show_group(preview)
+    dot = window.close_button
+    window.pointer_motion(None, *main_position(window, 2))
+    assert window.group_slot == 2 and not dot.has_css_class("cancel")
+    settle(window)
+    for nothing in ((ring.CENTER_X, ring.CENTER_Y), (ring.CENTER_X, 30)):
+        window.pointer_motion(None, *nothing)
+        assert window.group_slot == 2 and dot.has_css_class("cancel")
+        window.pointer_motion(None, *window.child_positions[1])
+        assert not dot.has_css_class("cancel")
+
+
 def test_captured_press_feedback_clears_on_cancel_and_never_moves_targets(preview):
     window = preview.window
     settle(window)
@@ -925,6 +1040,19 @@ def test_choosing_flashes_the_face_collapses_then_hides_after_running(preview, m
     assert window.tick(None, None) is False
     assert not window._exiting and not window.get_visible()
     assert not window.buttons[3].has_css_class("chosen")
+
+
+def test_reopening_during_the_collapse_hides_the_old_surface_until_placed(preview, monkeypatch):
+    window = preview.window
+    place_on_output(window, monkeypatch, 100, (1000, 600))
+    monkeypatch.setattr(ring, "PointerLocator", lambda _ready: SimpleNamespace(locate=lambda: None, cancel=lambda: None))
+    window.dismiss()
+    assert window._exiting
+    visible = []
+    monkeypatch.setattr(window, "set_visible", visible.append)
+    window.show_ring(default_config(), preview=True)
+    assert visible == [False] and window.state.visible
+    assert not window._exiting and not window._presented
 
 
 def test_reduced_motion_dismisses_without_a_collapse(preview):

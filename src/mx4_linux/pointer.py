@@ -65,7 +65,8 @@ def _messages(process, check, timeout):
 def pointer_availability():
     helper = native_pointer()
     if not helper:
-        return {'available': False, 'reason': 'Build the optional mx4-pointer helper with scripts/setup-pointer.sh.'}
+        return {'available': False, 'reason': 'Build the optional mx4-pointer helper with scripts/setup-pointer.sh '
+                                              'in a source checkout, or put it on PATH.'}
     process = None
     try:
         process = subprocess.Popen([helper, '--check'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -92,7 +93,8 @@ def pointer_operation(step, check):
     check()
     helper = native_pointer()
     if not helper:
-        raise RuntimeError('Current-cursor input requires the optional mx4-pointer helper (scripts/setup-pointer.sh).')
+        raise RuntimeError('Current-cursor input requires the optional mx4-pointer helper. Build it with '
+                           'scripts/setup-pointer.sh in a source checkout, or put it on PATH.')
     operation = step['operation']
     args = ([step['button'], str(step['count'])] if operation == 'click' else
             [str(step[key]) for key in (('dx', 'dy') if operation == 'move' else ('horizontal', 'vertical'))])

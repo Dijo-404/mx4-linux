@@ -50,25 +50,45 @@ def test_all_fixed_presets_validate_and_preview_without_execution(monkeypatch):
     ("copy", ["CTRL", "C"]), ("paste", ["CTRL", "V"]), ("cut", ["CTRL", "X"]),
     ("undo", ["CTRL", "Z"]), ("redo", ["CTRL", "SHIFT", "Z"]), ("select-all", ["CTRL", "A"]),
     ("find", ["CTRL", "F"]), ("save", ["CTRL", "S"]), ("back", ["ALT", "LEFT"]),
-    ("forward", ["ALT", "RIGHT"]), ("previous-app", ["ALT", "TAB"]), ("close-window", ["ALT", "F4"]),
-    ("play-pause", ["PLAYPAUSE"]), ("media-next", ["NEXTSONG"]), ("media-previous", ["PREVIOUSSONG"]),
-    ("mute", ["MUTE"]), ("volume-up", ["VOLUMEUP"]), ("volume-down", ["VOLUMEDOWN"]),
+    ("forward", ["ALT", "RIGHT"]),
 ])
 def test_shortcut_presets(preset, keys):
     assert catalog_action(preset)["steps"] == [{"type": "shortcut", "keys": keys}]
 
 
-@pytest.mark.parametrize("preset,main,increase,decrease", [
-    ("adjustable-volume", ["MUTE"], ["VOLUMEUP"], ["VOLUMEDOWN"]),
-    ("adjustable-zoom", ["CTRL", "0"], ["CTRL", "EQUAL"], ["CTRL", "MINUS"]),
-    ("adjustable-brightness", ["BRIGHTNESSUP"], ["BRIGHTNESSUP"], ["BRIGHTNESSDOWN"]),
+@pytest.mark.parametrize("preset,step", [
+    ("previous-app", {"type": "niri", "action": "focus-window-previous"}),
+    ("close-window", {"type": "niri", "action": "close-window"}),
+    ("play-pause", {"type": "command", "argv": ["playerctl", "play-pause"]}),
+    ("media-next", {"type": "command", "argv": ["playerctl", "next"]}),
+    ("media-previous", {"type": "command", "argv": ["playerctl", "previous"]}),
+    ("media-stop", {"type": "command", "argv": ["playerctl", "stop"]}),
+    ("mute", {"type": "command", "argv": ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]}),
+    ("volume-up", {"type": "command", "argv": ["wpctl", "set-volume", "--limit", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]}),
+    ("volume-down", {"type": "command", "argv": ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]}),
 ])
-def test_adjustable_presets(preset, main, increase, decrease):
-    action = catalog_action(preset)
-    assert action["steps"] == [{"type": "shortcut", "keys": main}]
-    assert action["adjustment"] == {
-        "increase": [{"type": "shortcut", "keys": increase}],
-        "decrease": [{"type": "shortcut", "keys": decrease}],
+def test_desktop_level_presets_do_not_depend_on_key_bindings(preset, step):
+    assert catalog_action(preset)["steps"] == [step]
+
+
+def test_adjustable_presets():
+    zoom = catalog_action("adjustable-zoom")
+    assert zoom["steps"] == [{"type": "shortcut", "keys": ["CTRL", "0"]}]
+    assert zoom["adjustment"] == {
+        "increase": [{"type": "shortcut", "keys": ["CTRL", "EQUAL"]}],
+        "decrease": [{"type": "shortcut", "keys": ["CTRL", "MINUS"]}],
+    }
+    volume = catalog_action("adjustable-volume")
+    assert volume["steps"] == catalog_action("mute")["steps"]
+    assert volume["adjustment"] == {"increase": catalog_action("volume-up")["steps"],
+                                    "decrease": catalog_action("volume-down")["steps"]}
+    brightness = catalog_action("adjustable-brightness")
+    increase = [{"type": "command", "argv": ["brightnessctl", "--class=backlight", "set", "+5%"]}]
+    assert brightness["steps"] == increase
+    assert brightness["adjustment"] == {
+        "increase": increase,
+        # --min-value keeps the panel from switching off at the bottom of the range.
+        "decrease": [{"type": "command", "argv": ["brightnessctl", "--class=backlight", "--min-value", "set", "5%-"]}],
     }
 
 

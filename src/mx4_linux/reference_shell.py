@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .actions import SHOW_RING, resolve_config
 from .cli import install_script
+from .gltf_model import POSES
 from .gtk_support import Adw, Gdk, Gtk
 from .mouse_view import ASSETS, BUTTONS, ModelPicture, MouseView
 from gi.repository import GObject, Pango
@@ -146,6 +147,7 @@ class ReferenceShell:
         self.inspector = None
         self.sidebar = None
         self.art = None
+        self.art_preview = None
         self.targets = {}
         self.preference_widgets = {}
         self.motion_enabled = True
@@ -418,7 +420,9 @@ class ReferenceShell:
     def build_configuration(self):
         body = page_box()
         body.append(label('Your settings stay on this computer', 'mx4-heading'))
-        self.configuration_status = label('Find your saved actions, preferences and mouse profiles below. You can copy these locations for your own backups.', 'mx4-subtle')
+        self.configuration_status = label(
+            'Preview only: these temporary files are deleted when you close the preview. Your own configuration is not used.' if self.window.demo else
+            'Find your saved actions, preferences and mouse profiles below. You can copy these locations for your own backups.', 'mx4-subtle')
         body.append(self.configuration_status)
         self.configuration_paths = label(f'Actions and preferences: {self.window.desktop.store.path}\n\nMouse profiles: {self.window.store.path}\n\nRemembered mouse settings: {self.window.remembered.path}')
         self.configuration_paths.set_selectable(True)
@@ -518,7 +522,7 @@ class ReferenceShell:
             copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
             copy.append(label(step, 'heading'))
             detail_label = label(detail, 'mx4-subtle')
-            detail_label.set_selectable(detail.startswith('./'))
+            detail_label.set_selectable(detail == install_script('install-udev-rule.sh'))
             copy.append(detail_label)
             row.append(copy)
             rows.append(row)
@@ -650,6 +654,7 @@ class ReferenceShell:
 
     def build_workspace(self):
         window = self.window
+        view = self.art.picture.view_name if self.art else 'overview'
         if self.art:
             self.art.dispose_art()
         self.preference_widgets = {key: value for key, value in self.preference_widgets.items()
@@ -717,6 +722,9 @@ class ReferenceShell:
         self.art_notice.set_halign(Gtk.Align.CENTER)
         art_column.append(self.art_notice)
         self.art = MouseView(window.select_target)
+        # A rebuild keeps the pose already shown instead of replaying the page turn.
+        self.art.picture.view_name = view
+        self.art.picture.motion.orientation = POSES[view]
         window.wheel = self.art
         art_column.append(self.art)
         foot = Gtk.Box(spacing=10, margin_start=18, margin_end=18, margin_bottom=14)
@@ -1092,6 +1100,7 @@ class ReferenceShell:
         self.home_picture.set_motion_enabled(self.motion_enabled)
         if self.art:
             self.art.set_motion_enabled(self.motion_enabled)
+        if self.art_preview:
             self.art_preview.set_sensitive(enabled and self.motion_enabled)
         if getattr(self, 'connect_picture', None):
             self.connect_picture.set_motion_enabled(self.motion_enabled)

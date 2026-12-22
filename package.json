@@ -15,7 +15,7 @@
     "bin/", "src/mx4_linux/**/*.py", "src/mx4_linux/icons/*.svg",
     "src/mx4_linux/assets/*.css", "src/mx4_linux/assets/mouse/*.png", "src/mx4_linux/assets/mouse/*.json", "src/mx4_linux/assets/mouse/*.glb",
     "src/mx4_linux/assets/fonts/*.ttf", "src/mx4_linux/assets/fonts/*.txt",
-    "data/", "scripts/*.sh", "pyproject.toml",
+    "data/", "scripts/*.sh", "!scripts/setup-pointer.sh", "pyproject.toml",
     "docs/", "CONTRIBUTING.md", "CHANGELOG.md", "SECURITY.md"
   ],
   "scripts": {
