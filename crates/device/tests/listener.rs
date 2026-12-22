@@ -794,6 +794,49 @@ fn without_a_journal_nothing_is_changed() {
 }
 
 #[test]
+fn a_full_disk_does_not_disturb_what_the_journal_already_holds() {
+    let sim = sim();
+    let request = json!({"controls": [83, 416], "thumb_wheel": true});
+    let mut session = Session::start(&sim, request);
+    let directory = session.journals.path().to_owned();
+    fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
+    session.mouse(|state| state.sleep(Sleep::Refused(9)));
+    session.wait(5100);
+    session.mouse(State::wake);
+    session.wait(3000);
+    session.configure(1, &[416], Some(416), false);
+    fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        session.of_type("error").is_empty(),
+        "{:?}",
+        session.messages("error")
+    );
+    assert_eq!(session.configured(), [1]);
+    assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x115));
+}
+
+#[test]
+fn a_deleted_journal_does_not_leave_the_buttons_diverted() {
+    for configured in [false, true] {
+        let sim = sim();
+        let before = state(&sim);
+        let mut session = Session::start(&sim, json!({"thumb_wheel": true}));
+        fs::remove_file(journal_file(session.journals.path()).unwrap()).unwrap();
+        if configured {
+            session.configure(1, &[83, 416], Some(416), true);
+            // The new file lists the older diversions too, for the next start after a crash.
+            let journal = session.journal().unwrap();
+            assert_eq!(journal["controls"].as_array().unwrap().len(), 2);
+            assert!(journal["thumb"].is_object());
+        }
+        session.stop();
+        assert_eq!(*session.restored(), true);
+        assert_eq!(state(&sim), before);
+        assert_eq!(session.journal(), None);
+    }
+}
+
+#[test]
 fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
     let sim = sim();
     let before = state(&sim);
@@ -1308,6 +1351,65 @@ fn a_configuration_waits_for_a_sleeping_mouse() {
     assert_eq!(session.messages("warning"), [ASLEEP, RECONNECTED]);
     assert_eq!(session.configured(), [1]);
     assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x115, 0x104));
+}
+
+#[test]
+fn a_configuration_waits_for_a_mouse_that_has_just_fallen_asleep() {
+    for sleep in [Sleep::Refused(9), Sleep::Silent] {
+        let sim = sim();
+        let mut session = Session::start(&sim, json!({}));
+        session.wait(5100);
+        session.mouse(|state| state.sleep(sleep));
+        session.configure(1, &[83, 416], Some(416), false);
+        assert_eq!(session.events.len(), 2, "{:?}", session.events);
+        assert_eq!(session.messages("warning"), [ASLEEP]);
+        session.mouse(State::wake);
+        session.wait(5000);
+        assert_eq!(session.configured(), [1]);
+        assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x105, 0x115));
+    }
+}
+
+#[test]
+fn a_mapping_lost_by_switching_off_is_no_foreign_owner() {
+    // While the button is diverted, and when it is added again later.
+    for later in [false, true] {
+        let sim = sim();
+        let request = json!({"controls": [82, 416], "thumb_wheel": true});
+        let mut session = Session::start(&sim, request);
+        if later {
+            session.configure(1, &[416], Some(416), true);
+        }
+        sim.lock().forget = |mouse| mouse.control(82).mapping = 0;
+        session.mouse(|state| state.sleep(Sleep::Refused(9)));
+        session.wait(5100);
+        session.mouse(State::wake);
+        session.wait(3000);
+        if later {
+            assert_eq!(flags(&sim, 82), 0x104);
+            session.configure(2, &[82, 416], Some(416), true);
+            assert_eq!(session.configured(), [1, 2]);
+        }
+        assert_eq!(session.messages("warning"), [ASLEEP, RECONNECTED]);
+        assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x105, 0x115));
+        assert_eq!(sim.lock().mouse.thumb[0], 1);
+        session.stop();
+        assert!(session.of_type("error").is_empty());
+        assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x104, 0x104));
+        assert_eq!(sim.lock().mouse.thumb[0], 0);
+        assert_eq!(*session.restored(), true);
+        assert_eq!(session.journal(), None);
+    }
+    // A real conflict on another button still ends the session.
+    let sim = sim();
+    let mut session = Session::start(&sim, json!({"controls": [82, 416]}));
+    session.mouse(|state| {
+        state.mouse.reset_volatile();
+        state.mouse.control(82).mapping = 0;
+        state.mouse.control(416).mapping = 83;
+        state.link(true);
+    });
+    session.assert_failed("Control 416 mapping changed", true);
 }
 
 #[test]

@@ -542,8 +542,14 @@ impl Listener {
 
     fn advance(&mut self, dev: &mut Device) -> Result<()> {
         self.drain(dev)?;
+        // A mouse that has just fallen asleep must delay a new configuration, not end the session.
+        let configures = !self.asleep
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|(_, selection)| !self.is_pressed(selection));
         // Once per call, so that a slow mouse cannot keep the next command waiting.
-        if dev.now() >= self.heartbeat {
+        if configures || dev.now() >= self.heartbeat {
             self.check_mouse(dev)?;
             self.drain(dev)?;
         }
@@ -617,10 +623,17 @@ impl Listener {
             .filter(|cid| !selection.controls.contains(cid))
             .collect();
         let mut live = Vec::new();
+        let mut reset = false;
         for &cid in selection.controls.iter().chain(removed) {
             let (control, now) = read_control(dev, cid, selection.reports_motion(cid))?;
             if let Some(Snapshot { original, expected }) = self.snapshots.get(&cid) {
+                let owned = now.flags & OWNED_BITS;
                 if now.mapping != original.mapping {
+                    // Switching off also makes the mouse forget the mapping, which is then the button.
+                    if owned == 0 && now.mapping == cid {
+                        reset = true;
+                        continue;
+                    }
                     bail!(OwnershipConflict(format!(
                         "Control {cid} mapping changed during mouse integration"
                     )));
@@ -629,7 +642,6 @@ impl Listener {
                 // original bits are applied again below. Only another pattern is a foreign owner.
                 // shortcut: a program that writes exactly the native bits looks like a reset and is
                 // diverted again; revisit if one does so other than on reconnecting.
-                let owned = now.flags & OWNED_BITS;
                 if ![*expected, 0, original.flags & OWNED_BITS].contains(&owned) {
                     bail!(OwnershipConflict(format!(
                         "Control {cid} reporting changed outside this integration; use Recover or enable integration explicitly to continue"
@@ -637,6 +649,13 @@ impl Listener {
                 }
             }
             live.push((control, now));
+        }
+        if reset {
+            // The journal holds the old mapping, so finish it and start from the mouse as it is now.
+            recover_reporting(dev, &self.journal)?;
+            self.snapshots.clear();
+            self.thumb = None;
+            return self.transition(dev, selection);
         }
         let mut thumb = None;
         if selection.thumb_wheel || self.thumb.is_some() {

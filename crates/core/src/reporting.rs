@@ -4,6 +4,7 @@
 //! before each change, so that after a crash or a lost connection it can be restored on the same
 //! unit, by this version or by 0.2.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -121,6 +122,8 @@ impl Control {
 pub struct Ownership {
     stable_id: String,
     path: PathBuf,
+    /// The last record, in case the file is deleted while the buttons are diverted.
+    written: RefCell<Option<Record>>,
     _lock: FileLock,
 }
 
@@ -131,6 +134,7 @@ impl Ownership {
         Ok(Self {
             stable_id: stable_id.to_owned(),
             path: directory.join(format!("{name}.json")),
+            written: RefCell::new(None),
             _lock: storage::file_lock(&directory.join(format!("{name}.lock")), false)?,
         })
     }
@@ -141,6 +145,10 @@ impl Ownership {
 
     /// The unfinished record, if there is one. A damaged record is an error and stays as it is.
     pub fn read(&self) -> Result<Option<Record>> {
+        Ok(self.stored()?.or_else(|| self.written.borrow().clone()))
+    }
+
+    fn stored(&self) -> Result<Option<Record>> {
         let read = || {
             let Some(value) = storage::read_json(&self.path, MAX_BYTES)? else {
                 return Ok(None);
@@ -179,7 +187,7 @@ impl Ownership {
             }
             None => record.controls.push(control),
         }
-        storage::atomic_json(&self.path, &record)
+        self.write(record)
     }
 
     /// Record the original state of the thumb wheel. Call this before each change of it.
@@ -194,7 +202,16 @@ impl Ownership {
             original,
             touched: [1, 0],
         });
-        storage::atomic_json(&self.path, &record)
+        self.write(record)
+    }
+
+    /// A record that is already stored needs no space on a full disk.
+    fn write(&self, record: Record) -> Result<()> {
+        if self.stored()?.as_ref() != Some(&record) {
+            storage::atomic_json(&self.path, &record)?;
+        }
+        self.written.replace(Some(record));
+        Ok(())
     }
 
     fn read_or_new(&self) -> Result<Record> {
@@ -209,12 +226,12 @@ impl Ownership {
     /// Forget the record, once the mouse confirmed that everything is restored.
     pub fn clear(&self) -> Result<()> {
         match fs::remove_file(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-            Ok(()) => Ok(storage::fsync_dir(
-                self.path.parent().unwrap_or(Path::new(".")),
-            )?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(()) => storage::fsync_dir(self.path.parent().unwrap_or(Path::new(".")))?,
         }
+        self.written.replace(None);
+        Ok(())
     }
 }
 
