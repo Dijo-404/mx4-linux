@@ -1448,7 +1448,8 @@ impl DesktopConfigStore {
         }
         let mut path = self.path.clone().into_os_string();
         path.push(".lock");
-        storage::file_lock(Path::new(&path), true).map_err(|error| self.cannot_save(error))
+        storage::file_lock(&storage::link_target(Path::new(&path)), true)
+            .map_err(|error| self.cannot_save(error))
     }
 
     fn write(&self, config: &Config) -> Result<()> {
@@ -1457,7 +1458,8 @@ impl DesktopConfigStore {
         if text.len() as u64 >= MAX_CONFIG_BYTES {
             text = serde_json::to_string(config)?;
         }
-        storage::atomic_write(&self.path, &text).map_err(|error| self.cannot_save(error))
+        storage::atomic_write(&storage::link_target(&self.path), &text)
+            .map_err(|error| self.cannot_save(error))
     }
 
     fn cannot_save(&self, error: impl std::fmt::Display) -> anyhow::Error {
