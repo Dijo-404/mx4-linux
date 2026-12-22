@@ -6,6 +6,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{self, Write},
     mem,
     path::Path,
     time::{Duration, Instant},
@@ -498,7 +499,9 @@ impl Listener {
         let error = match (error, restoration) {
             // The journal remains for the next start; the first error says why the session ended.
             (Some(error), Err(deferred)) => {
-                eprintln!(
+                // Not `eprintln`, which panics if the window that read the log is gone.
+                let _ = writeln!(
+                    io::stderr(),
                     "Reporting restoration deferred until the mouse is reachable: {deferred:#}"
                 );
                 Some(error)
