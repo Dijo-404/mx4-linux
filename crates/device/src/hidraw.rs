@@ -18,8 +18,8 @@ use crate::hidpp::{Channel, SOFTWARE_ID};
 pub const SYSTEM_CLASS: &str = "/sys/class/hidraw";
 const LOGITECH: u32 = 0x046D;
 const BOLT_RECEIVER: u32 = 0xC548;
-/// MX Master 4 and its Business/Mac variants.
-const BLUETOOTH_MICE: [u32; 2] = [0xB042, 0xB048];
+/// MX Master 4 and its Business/Mac variants, over Bluetooth and in the records of a receiver.
+pub(crate) const PRODUCTS: [u32; 2] = [0xB042, 0xB048];
 const USB: u32 = 3;
 const BLUETOOTH: u32 = 5;
 const RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -150,7 +150,7 @@ fn connection(uevent: &str) -> Option<Connection> {
         .map(|field| u32::from_str_radix(field, 16).ok());
     match (fields.next()??, fields.next()??, fields.next()??) {
         (USB, LOGITECH, BOLT_RECEIVER) => Some(Connection::Bolt),
-        (BLUETOOTH, LOGITECH, product) if BLUETOOTH_MICE.contains(&product) => {
+        (BLUETOOTH, LOGITECH, product) if PRODUCTS.contains(&product) => {
             Some(Connection::Bluetooth)
         }
         _ => None,

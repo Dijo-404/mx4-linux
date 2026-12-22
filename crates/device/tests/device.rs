@@ -592,8 +592,10 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
         assert!(!devices[0].online());
     }
+    // Unless the product ID already tells what it is.
     let sim = Sim::new(Bolt);
     sim.lock().asleep = Some(Sleep::Refused(9));
+    sim.lock().mouse.product = [0x99, 0xB0];
     sim.lock()
         .fail(0x83B5, 0x60 + SLOT, 0, 2, Fault::LoseRequest);
     let (devices, diagnostics) = scan(&sim);
@@ -602,6 +604,29 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         diagnostics[0].message,
         "The mouse in slot 2 did not report its name; wake it and scan again"
     );
+}
+
+#[test]
+fn a_variant_with_a_shortened_name_is_found_while_it_does_not_tell_its_own() {
+    for asleep in [true, false] {
+        let sim = Sim::new(Bolt);
+        {
+            let mut state = sim.lock();
+            state.mouse.name = "MX Master 4 B".into();
+            state.mouse.product = [0x48, 0xB0];
+            state.asleep = asleep.then_some(Sleep::Refused(9));
+            state.fail(0x0005, 0x00, 0, 1, Fault::LoseReply);
+        }
+        let (devices, diagnostics) = scan(&sim);
+        assert_eq!((devices.len(), diagnostics), (1, vec![]));
+        assert_eq!(devices[0].online(), !asleep);
+        assert_eq!(devices[0].name, "MX Master 4");
+    }
+    // The name from the mouse itself decides.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.name = "MX Anywhere 3S".into();
+    let (devices, diagnostics) = scan(&sim);
+    assert_eq!((devices.len(), diagnostics), (0, vec![]));
 }
 
 #[test]

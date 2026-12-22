@@ -62,6 +62,8 @@ pub struct SimControl {
 #[derive(Clone, Debug)]
 pub struct Mouse {
     pub name: String,
+    /// Product ID, low byte first.
+    pub product: [u8; 2],
     pub unit: [u8; 4],
     pub dpi: u16,
     pub dpi_default: u16,
@@ -105,6 +107,7 @@ impl Default for Mouse {
         };
         Self {
             name: "MX Master 4".into(),
+            product: [0x42, 0xB0],
             unit: [0x5E, 0x1F, 0x0D, 0x3C],
             dpi: 1000,
             dpi_default: 1000,
@@ -490,14 +493,15 @@ impl State {
 
     /// The receiver's note that the mouse connected or disconnected.
     pub fn link(&mut self, connected: bool) {
+        let [low, high] = self.mouse.product;
         self.push(vec![
             0x10,
             SLOT,
             0x41,
             0x10,
             if connected { 0x02 } else { 0x42 },
-            0x42,
-            0xB0,
+            low,
+            high,
         ]);
     }
 
@@ -645,11 +649,15 @@ impl State {
             ]),
             (0x83, 0xB5, record @ 0x50..=0x5F) => {
                 let (kind, _, serial) = paired(record - 0x50)?;
+                let [low, high] = match record - 0x50 {
+                    SLOT => self.mouse.product,
+                    _ => [0x37, 0xB0],
+                };
                 Some(long(
                     0xFF,
                     access,
                     register,
-                    &[&[record, kind, 0x42, 0xB0], &serial[..]].concat(),
+                    &[&[record, kind, low, high], &serial[..]].concat(),
                 ))
             }
             (0x83, 0xB5, record @ 0x60..=0x6F) => {

@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::{
     errors::HidppError,
     hidpp::{Channel, DIRECT, Device},
-    hidraw::{Connection, Hardware, Node},
+    hidraw::{Connection, Hardware, Node, PRODUCTS},
 };
 
 const FIRMWARE: u16 = 0x0003;
@@ -139,7 +139,7 @@ fn paired(
         // An empty slot is refused by the receiver. Ask twice: a refusal names no slot, so it can be
         // meant for another program, and one lost reply must not hide the mouse.
         let mut record = || receiver.register::<8>(PAIRING, &[0x50 + number]);
-        let Ok([_, kind, _, _, serial @ ..]) = record().or_else(|_| record()) else {
+        let Ok([_, kind, low, high, serial @ ..]) = record().or_else(|_| record()) else {
             continue;
         };
         occupied += 1;
@@ -153,6 +153,11 @@ fn paired(
         if let Ok([_, _, length, name @ ..]) = record().or_else(|_| record()) {
             let length = usize::from(length).min(name.len());
             device.name = String::from_utf8_lossy(&name[..length]).into_owned();
+        }
+        // The receiver shortens the names of the variants, for example to "MX Master 4 B".
+        let product = u16::from_le_bytes([low, high]);
+        if !is_mx4(&device.name) && PRODUCTS.contains(&product.into()) {
+            device.name = "MX Master 4".to_owned();
         }
         mice.push(device);
     }
