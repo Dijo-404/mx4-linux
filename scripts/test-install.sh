@@ -13,9 +13,14 @@ absent() { [[ ! -e "$1" && ! -L "$1" ]] || failed "$1 exists"; }
 fakes="$work/fakes"
 mkdir "$fakes"
 export LOG="$work/log" STATE="$work/state" RELEASES="$work/server/mx4-linux/releases"
-for command in sudo udevadm modprobe; do
+for command in udevadm modprobe; do
     printf '#!/bin/sh\necho "%s $*" >>"$LOG"\n' "$command" >"$fakes/$command"
 done
+cat >"$fakes/sudo" <<'FAKE'
+#!/bin/sh
+echo "sudo $*" >>"$LOG"
+[ ! -e "$STATE/hang-up" ] || kill -HUP "$PPID"
+FAKE
 cat >"$fakes/systemctl" <<'FAKE'
 #!/bin/sh
 case "$2" in
@@ -143,6 +148,21 @@ equal "$("$link")" old
 equal "$(tail -n 1 "$LOG")" 'systemctl --user start mx4-linux.service'
 nothing_left
 
+begin 'a running program is not replaced without busctl'
+old_version
+touch "$STATE/running"
+mkdir "$work/no-busctl"
+ln -s /usr/bin/* "$work/no-busctl"
+cp --remove-destination "$fakes"/* "$work/no-busctl"
+mv -f -- "$work/no-busctl/busctl" "$work/no-busctl/pgrep"
+PATH="$work/no-busctl" refused
+contains "$work/out" 'Quit MX4 Linux'
+equal "$("$link")" old
+nothing_left
+rm "$STATE/running"
+PATH="$work/no-busctl" install
+equal "$("$link" --version)" 'mx4-linux 9.9.9'
+
 for change in 'touch new' 'git -c user.name=t -c user.email=t@example.org commit -q --allow-empty -m mine'; do
     begin "work in the old folder is kept: $change"
     old_version
@@ -178,6 +198,7 @@ old_version
 pack 'echo "error while loading shared libraries: libadwaita-1.so.0" >&2; exit 127'
 refused
 contains "$work/out" 'libadwaita-1.so.0'
+equal "$(grep -c 'install -y' "$work/out" || true)" 0
 equal "$("$link")" old
 equal "$(cat "$LOG")" ''
 
@@ -216,7 +237,18 @@ printf '#!/bin/sh\nexit 1\n' >"$fakes/cmp"
 chmod +x "$fakes/cmp"
 bash "$root/install.sh" --help >/dev/null
 "$work/$release/install.sh" >"$work/out" 2>&1
-equal "$(cat "$LOG")" "sudo -- $app/scripts/install-udev-rule.sh"
+[[ "$(cat "$LOG")" == "sudo -- "*/tree/scripts/install-udev-rule.sh ]] || failed "$(cat "$LOG")"
+
+begin 'closing the terminal at the sudo prompt keeps the old version'
+old_version
+touch "$STATE/is-enabled" "$STATE/hang-up"
+code=0
+"$work/$release/install.sh" >"$work/out" 2>&1 || code=$?
+equal "$code" 129
+equal "$("$link")" old
+contains "$unit" "$app/.venv/bin/mx4-linux"
+equal "$(tail -n 1 "$LOG")" 'systemctl --user start mx4-linux.service'
+nothing_left
 
 begin 'autostart without a user session still adds the access rule and launcher'
 touch "$STATE/no-session"
@@ -224,7 +256,7 @@ code=0
 "$work/$release/install.sh" --autostart >"$work/out" 2>&1 || code=$?
 rm "$fakes/cmp"
 equal "$code" 1
-contains "$LOG" "sudo -- $app/scripts/install-udev-rule.sh"
+contains "$LOG" '/tree/scripts/install-udev-rule.sh'
 [[ -f "$desktop" ]] || failed 'no launcher'
 
 begin 'wrong options'

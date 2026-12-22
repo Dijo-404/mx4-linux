@@ -34,7 +34,10 @@ if (( bundle )); then
             read -r name version source <<<"$crate"
             [[ "$source" != "("/* ]] || continue
             printf '\n===== %s %s: %s\n\n' "$name" "$version" "${licence% (\*)}"
-            find "$registry"/*/"$name-${version#v}" -maxdepth 1 -type f \
-                \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +
+            text="$(find "$registry"/*/"$name-${version#v}" -maxdepth 1 -type f \
+                \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cat {} +)"
+            if [[ "$name" == gtk4-layer-shell?(-sys) ]]; then text="$(<licenses/gtk4-layer-shell-gir.txt)"; fi
+            [[ -n "$text" ]] || { printf 'No licence text found for %s %s\n' "$name" "$version" >&2; exit 1; }
+            printf '%s\n' "$text"
         done >"$tree/licenses/crates.txt"
 fi
