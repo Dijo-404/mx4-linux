@@ -66,7 +66,9 @@ missing_to_build() {
 # The reason why the program does not start, or nothing. The dynamic linker names a missing or too old library.
 missing_to_run() {
     local output
-    output="$("$tree/bin/mx4-linux" --version 2>&1)" || printf '%s' "$(head -n 1 <<<"${output:-it ended without a message}")"
+    output="$("$tree/bin/mx4-linux" --version 2>&1)" && return
+    output="$(head -n 1 <<<"${output:-it ended without a message}")"
+    printf '%s' "${output#"$tree/bin/"}"
 }
 
 # Call the check named $1 and install packages if it finds something missing. $2 selects the packages.

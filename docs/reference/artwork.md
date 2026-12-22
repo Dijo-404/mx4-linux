@@ -1,6 +1,6 @@
 # Mouse artwork
 
-The runtime artwork now comes from the user's actual [MX4 model](models/mxmaster4mac-whitesilver-ar-360.glb). Nine transparent768×768 renders, their hashes, camera settings, finite wheel timeline and registered surface anchors are in `src/mx4_linux/assets/mouse/`. See [model preparation](model-bake.md) and [model inventory](model-inventory.json). GTK consumes the baked images; the Three/browser tools used for preparation are not runtime dependencies. Actual capabilities, battery and channel status come from device discovery. The supplied application logo remains unchanged.
+The runtime artwork now comes from the user's actual [MX4 model](models/mxmaster4mac-whitesilver-ar-360.glb). Nine transparent768×768 renders, their hashes, camera settings, finite wheel timeline and registered surface anchors are in `crates/app/assets/mouse/`. See [model preparation](model-bake.md) and [model inventory](model-inventory.json). GTK consumes the baked images; the Three/browser tools used for preparation are not runtime dependencies. Actual capabilities, battery and channel status come from device discovery. The supplied application logo remains unchanged.
 
 The source model has no animation tracks. The bounded wheel movement is newly authored illustration, using the actual wheel geometry and materials. Its static power/channel LEDs do not establish live state. Reduced motion uses the static overview. No full wheel spin or unverified thumb-wheel rotation is shipped.
 
