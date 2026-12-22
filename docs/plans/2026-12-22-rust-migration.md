@@ -29,7 +29,7 @@ Requests are served one at a time in order. Notifications that arrive while a re
 
 ## Rules for the port
 
-- HID++ software ID `0x0C`; ignore replies that carry another one. Never write to a device whose identity was not just verified. Every write is read back.
+- HID++ software ID `0x0C` in the device process, `0x0E` in one-shot commands and the hardware check, which can run next to it; ignore replies that carry another one. Never write to a device whose identity was not just verified. Every write is read back.
 - The reporting journal, `configuration_lock`, `desktop.json`, `profiles.json`, `remembered.json` and `integration.json` keep their paths, formats, limits and permissions, so 0.2.1 and 0.3.0 can replace each other.
 - Errors are `anyhow` with the same user-visible text as in Python. No `unwrap`/`expect` on input, I/O or device data. `unsafe` only for libc/GL calls, each with a reason.
 - Pure logic is compared with the Python implementation through checked-in JSON fixtures in `crates/*/tests/golden/`. Generators are throwaway scripts and stay out of the repository.

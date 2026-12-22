@@ -19,6 +19,7 @@ use mx4_core::{
 };
 use mx4_device::{
     engine::{self, Engine},
+    hidpp::ONE_SHOT_SOFTWARE_ID,
     hidraw::Hardware,
 };
 use serde_json::{Value as Json, json};
@@ -113,8 +114,11 @@ pub fn main() -> ExitCode {
 
 /// Execute a command and return what to print.
 fn run(command: Option<Command>) -> Result<String> {
-    // For these commands this process is the device process.
-    let engine = || Engine::new(Hardware::system(), reporting::reporting_dir(), io::sink());
+    // These commands talk to the mouse themselves, maybe next to a running device process.
+    let engine = || {
+        let hardware = Hardware::system().with_software_id(ONE_SHOT_SOFTWARE_ID);
+        Engine::new(hardware, reporting::reporting_dir(), io::sink())
+    };
     match command {
         // CONNECTION POINT: only the preview runs until the window can use the mouse. `gui` without
         // --demo (also without a command), `ring`, `actions` and `profile` are still missing.

@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::hidpp::Channel;
+use crate::hidpp::{Channel, SOFTWARE_ID};
 
 /// Where the kernel lists HID devices.
 pub const SYSTEM_CLASS: &str = "/sys/class/hidraw";
@@ -58,6 +58,7 @@ type Opener = Box<dyn Fn(&Path) -> io::Result<Box<dyn Transport>>>;
 pub struct Hardware {
     class: PathBuf,
     open: Opener,
+    software_id: u8,
     channels: RefCell<HashMap<PathBuf, Weak<RefCell<Channel>>>>,
 }
 
@@ -74,7 +75,16 @@ impl Hardware {
         Self {
             class: class.into(),
             open: Box::new(open),
+            software_id: SOFTWARE_ID,
             channels: RefCell::default(),
+        }
+    }
+
+    /// Mark requests with another software ID than the device process.
+    pub fn with_software_id(self, software_id: u8) -> Self {
+        Self {
+            software_id,
+            ..self
         }
     }
 
@@ -120,7 +130,10 @@ impl Hardware {
         if let Some(channel) = channels.get(&node.path).and_then(Weak::upgrade) {
             return Ok(channel);
         }
-        let channel = Rc::new(RefCell::new(Channel::new((self.open)(&node.path)?)));
+        let channel = Rc::new(RefCell::new(Channel::new(
+            (self.open)(&node.path)?,
+            self.software_id,
+        )));
         channels.insert(node.path.clone(), Rc::downgrade(&channel));
         Ok(channel)
     }

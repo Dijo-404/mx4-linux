@@ -24,7 +24,7 @@ use mx4_core::reporting::{self, OWNED_BITS, Ownership};
 use mx4_device::{
     engine::{self, Engine},
     features::{self, Capability, Setting},
-    hidpp::{DIRECT, Device},
+    hidpp::{DIRECT, Device, ONE_SHOT_SOFTWARE_ID},
     hidraw::{Hardware, Hidraw, SYSTEM_CLASS, Transport},
     receiver, thumb_wheel,
 };
@@ -77,7 +77,8 @@ fn prepare() -> Result<Guide> {
             log: log.clone(),
             started,
         }))
-    });
+    })
+    .with_software_id(ONE_SHOT_SOFTWARE_ID);
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut guide = Guide::new(
         hardware,
