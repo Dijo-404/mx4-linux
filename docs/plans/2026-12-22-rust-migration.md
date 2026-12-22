@@ -1,0 +1,43 @@
+# Rust migration (0.3.0)
+
+Goal: the whole product in Rust with GTK 4 and libadwaita. No Python, no Solaar, no Node wrapper at runtime. Behaviour, texts, look, file formats and command line stay those of 0.2.1 unless this plan says otherwise. The Python source on `main` is the specification; its tests are the list of cases to port.
+
+## Crates
+
+| Crate | Holds | Must not contain |
+| :--- | :--- | :--- |
+| `crates/core` (`mx4-core`) | configuration, Smart Action execution, profiles, reporting ownership, geometry, motion, glTF, Niri IPC | GTK, HID |
+| `crates/device` (`mx4-device`) | hidraw transport, HID++ 1.0/2.0, Bolt receiver, settings, listener, the device process | GTK |
+| `crates/app` (`mx4-linux`) | the only binary: GTK window, ring, editor, command line, `mx4-linux device` | HID access outside the device process |
+
+## Processes
+
+One systemd user service (`mx4-linux.service`) with two processes:
+
+1. `mx4-linux gui --background`: window, ring, actions. It reads Niri's event stream from `$NIRI_SOCKET` itself, without a helper process.
+2. `mx4-linux device`: started by the first, owns every hidraw handle for as long as it runs. It serves settings, battery, Easy-Switch and the button listener from one loop, so a hung mouse cannot freeze the window and a crashed window still gets the buttons restored (stdin EOF, SIGTERM, SIGINT and SIGHUP all restore reporting, then exit).
+
+## Device protocol
+
+JSON lines on stdin and stdout, logs on stderr. A request carries an integer `id`; its single reply repeats the `id`. Field names, setting descriptors, values, error texts and events are those of `device_worker.py` and `event_worker.py`:
+
+- `{"id":1,"op":"scan"}`, `write`, `battery`, `recover`, `switch_host`: request and reply bodies as in `device_worker.handle_request`.
+- `{"id":2,"op":"listen", ...}` with the configuration line of `event_worker`; then `configure`, `haptic` and `stop` while listening. `stop` ends listening and restores the buttons; the process stays.
+- Events have no `id`: `ready`, `configured`, `button`, `motion`, `thumb`, `warning`, `error`, `stopped`, exactly as today, plus `"session": <id of the listen request>`.
+
+Requests are served one at a time in order. Notifications that arrive while a request waits for its reply are queued and decoded in order. While listening, `write` of anything except button mappings is allowed; button mappings and `switch_host` require `stop` first, as today.
+
+## Rules for the port
+
+- HID++ software ID `0x0C`; ignore replies that carry another one. Never write to a device whose identity was not just verified. Every write is read back.
+- The reporting journal, `configuration_lock`, `desktop.json`, `profiles.json`, `remembered.json` and `integration.json` keep their paths, formats, limits and permissions, so 0.2.1 and 0.3.0 can replace each other.
+- Errors are `anyhow` with the same user-visible text as in Python. No `unwrap`/`expect` on input, I/O or device data. `unsafe` only for libc/GL calls, each with a reason.
+- Pure logic is compared with the Python implementation through checked-in JSON fixtures in `crates/*/tests/golden/`. Generators are throwaway scripts and stay out of the repository.
+- The protocol crate is written from the HID++ behaviour; where code is adapted from Solaar (GPL-2.0-or-later) the file says so.
+- `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` stay clean.
+
+## Order
+
+1. Device crate and command line, tested on a real mouse. Core crate. Ring and 3D view widgets.
+2. Window, pages, editor, integration controller.
+3. Installer, CI, release; delete Python, npm and their tests.
