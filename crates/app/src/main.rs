@@ -1,4 +1,3 @@
-fn main() {
-    eprintln!("The Rust version of MX4 Linux is not ready yet.");
-    std::process::exit(1);
+fn main() -> std::process::ExitCode {
+    mx4_linux::cli::main()
 }
