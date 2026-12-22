@@ -279,6 +279,27 @@ fn a_failed_save_or_change_keeps_the_file() {
     );
 }
 
+/// Indentation makes this valid document larger than the limit of `read`.
+#[test]
+fn a_large_document_can_be_read_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = DesktopConfigStore::new(directory.path().join("desktop.json"));
+    let mut config = default_config();
+    let mut action = config.actions["copy"].clone();
+    let argv = vec!["a".to_owned(); 64];
+    action.steps = vec![Step::Command { argv }; MAX_STEPS];
+    for index in 0..40 {
+        config
+            .actions
+            .insert(format!("large-{index}"), action.clone());
+    }
+    assert!(serde_json::to_string_pretty(&config).unwrap().len() as u64 > MAX_CONFIG_BYTES);
+    store.save(&config).unwrap();
+    assert_eq!(store.read().unwrap(), config);
+    assert_eq!(store.update(|_| Ok(())).unwrap(), config);
+    assert_eq!(store.read().unwrap(), config);
+}
+
 #[test]
 fn an_unreadable_document_is_reported_and_never_replaced() {
     let directory = tempfile::tempdir().unwrap();
@@ -310,13 +331,16 @@ fn a_symlinked_document_stays_linked_even_before_its_target_exists() {
     fs::create_dir(&dotfiles).unwrap();
     let store = DesktopConfigStore::new(directory.path().join("desktop.json"));
     symlink("dotfiles/desktop.json", &store.path).unwrap();
+    let lock = directory.path().join("desktop.json.lock");
+    symlink("dotfiles/desktop.json.lock", &lock).unwrap();
     for scale in [120, 130] {
         let change = |config: &mut Config| {
             config.ring_scale = Some(scale);
             Ok(())
         };
         store.update(change).unwrap();
-        assert!(store.path.is_symlink());
+        assert!(store.path.is_symlink() && lock.is_symlink());
+        assert!(dotfiles.join("desktop.json.lock").is_file());
         let target = DesktopConfigStore::new(dotfiles.join("desktop.json"));
         assert_eq!(target.read().unwrap().ring_scale, Some(scale));
     }

@@ -736,9 +736,11 @@ fn reduced_motion_jumps_and_leaves_no_frame_callback() {
 #[ignore = "needs a display"]
 fn the_settings_are_watched_only_while_the_ring_is_mapped() {
     let ring = Fixture::new();
-    assert!(ring.settings_handler.borrow().is_some());
+    let connection = ring.settings_handler.take();
+    assert!(connection.is_some());
+    ring.settings_handler.set(connection);
     ring.hide_ring(false);
-    assert!(ring.settings_handler.borrow().is_none());
+    assert!(ring.settings_handler.take().is_none());
 }
 
 #[gtk::test]
@@ -1077,6 +1079,8 @@ fn a_click_needs_the_same_face_at_both_ends() {
 #[ignore = "needs a display"]
 fn the_keyboard_returns_to_the_face_that_had_it() {
     let ring = Fixture::new();
+    // Its label explains the keys, and "generic" widgets have no name.
+    assert_eq!(ring.canvas.accessible_role(), gtk::AccessibleRole::Group);
     ring.roots[3].button.grab_focus();
     ring.yield_keyboard();
     assert!(ring.keyboard_yielded.get());

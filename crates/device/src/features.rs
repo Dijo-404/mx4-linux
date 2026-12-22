@@ -959,22 +959,14 @@ fn read_host(dev: &mut Device, host: &mut Host, has_names: bool) -> Result<(), H
         }
         name.extend(&part[..usize::from(length - offset).min(14)]);
     }
+    // Names come from other computers: nothing invisible and nothing that reorders text.
     if let Ok(name) = String::from_utf8(name)
         && !name.trim().is_empty()
-        && name.chars().all(is_printable)
+        && mx4_core::config::plain_string(&name, 96)
     {
         host.name = name;
     }
     Ok(())
-}
-
-/// Names come from other computers: no control characters and nothing invisible that reorders text.
-fn is_printable(c: char) -> bool {
-    c == ' '
-        || !(c.is_control()
-            || c.is_whitespace()
-            || matches!(c, '\u{AD}' | '\u{61C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}')
-            || matches!(c, '\u{2060}'..='\u{206F}' | '\u{E000}'..='\u{F8FF}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'))
 }
 
 /// Move the mouse to another computer. It disconnects without an answer.

@@ -428,6 +428,8 @@ pub struct State {
     pub requests: Vec<Vec<u8>>,
     /// Reports to deliver just before the next reply, after the request was written.
     pub before_reply: Vec<Vec<u8>>,
+    /// What the mouse also forgets when it wakes up, as after switching it off.
+    pub forget: fn(&mut Mouse),
     /// Called with each changing request before the mouse sees it, to check what must precede it.
     pub on_write: Option<WriteHook>,
     /// Paths opened so far.
@@ -508,10 +510,12 @@ impl State {
     pub fn wake(&mut self) {
         self.asleep = None;
         self.mouse.reset_volatile();
+        (self.forget)(&mut self.mouse);
         self.notify(0x1D4B, 0x00, &[1, 1, 1]);
     }
 
-    /// Let one or more calls of a feature function go wrong, after `skip` good ones.
+    /// Let one or more calls of a feature function go wrong, after `skip` good ones. For a receiver
+    /// register, `feature` is the request and `function` its first parameter.
     pub fn fail(&mut self, feature: u16, function: u8, skip: usize, times: usize, fault: Fault) {
         self.faults.push(Planned {
             feature,
@@ -562,6 +566,11 @@ impl State {
         let before = std::mem::take(&mut self.before_reply);
         self.inbox.extend(before);
         if number != self.number() {
+            match self.planned_fault(u16::from_be_bytes([index, address]), params[0]) {
+                Some(Fault::LoseRequest) => return,
+                Some(Fault::Meanwhile(action)) => action(self),
+                _ => {}
+            }
             let reply = match self.connection {
                 Connection::Bolt if number == 0xFF => self.register(index, address, &params),
                 _ => None,
@@ -718,6 +727,7 @@ impl Sim {
             neighbours: Vec::new(),
             requests: Vec::new(),
             before_reply: Vec::new(),
+            forget: |_| {},
             on_write: None,
             opened: Vec::new(),
             held: Vec::new(),

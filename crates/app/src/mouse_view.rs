@@ -129,6 +129,11 @@ mod baked {
         const NAME: &'static str = "Mx4BakedPicture";
         type Type = super::BakedPicture;
         type ParentType = gtk::Widget;
+
+        fn class_init(class: &mut Self::Class) {
+            // The default role "generic" has no name, so the label would be lost.
+            class.set_accessible_role(gtk::AccessibleRole::Img);
+        }
     }
 
     impl ObjectImpl for BakedPicture {
@@ -260,7 +265,6 @@ mod model {
         pub next_frame: Cell<f64>,
         pub on_pose_changed: RefCell<Option<Rc<dyn Fn()>>>,
         pub disposed: Cell<bool>,
-        pub ready: Cell<bool>,
         pub ready_source: RefCell<Option<glib::SourceId>>,
         pub settings_handler: Connection,
         pub window_handler: Connection,
@@ -282,7 +286,6 @@ mod model {
                 next_frame: Cell::default(),
                 on_pose_changed: RefCell::default(),
                 disposed: Cell::default(),
-                ready: Cell::default(),
                 ready_source: RefCell::default(),
                 settings_handler: Cell::default(),
                 window_handler: Cell::default(),
@@ -295,6 +298,11 @@ mod model {
         const NAME: &'static str = "Mx4ModelPicture";
         type Type = super::ModelPicture;
         type ParentType = adw::Bin;
+
+        fn class_init(class: &mut Self::Class) {
+            // The default role "generic" has no name, so the label would be lost.
+            class.set_accessible_role(gtk::AccessibleRole::Group);
+        }
     }
 
     impl ObjectImpl for ModelPicture {
@@ -319,6 +327,13 @@ mod model {
                 picture,
                 move || picture.renderer_failed()
             ));
+            // Without its GL context the renderer shows nothing until every texture is loaded again.
+            // This runs before the renderer lets go of it, so `ready` is not up to date here.
+            self.renderer.connect_unrealize(clone!(
+                #[weak]
+                picture,
+                move |_| picture.imp().fallback.set_opacity(1.0)
+            ));
             self.settings_handler.set(connect_animations(clone!(
                 #[weak]
                 picture,
@@ -332,6 +347,12 @@ mod model {
     }
 
     impl WidgetImpl for ModelPicture {
+        fn focus(&self, _: gtk::DirectionType) -> bool {
+            // AdwBin offers Tab only to its child, which takes no focus.
+            let picture = self.obj();
+            picture.is_focusable() && !picture.is_focus() && picture.grab_focus()
+        }
+
         fn map(&self) {
             self.parent_map();
             self.obj().mapped();
@@ -447,7 +468,7 @@ impl ModelPicture {
 
     /// Whether the 3D view is shown instead of the illustration.
     pub fn ready(&self) -> bool {
-        self.imp().ready.get()
+        self.imp().renderer.ready()
     }
 
     /// A page turn is in progress.
@@ -460,7 +481,6 @@ impl ModelPicture {
         if imp.disposed.get() {
             return;
         }
-        imp.ready.set(true);
         // GLArea reports readiness while GTK is snapshotting. Moving callouts
         // here would invalidate their allocation in the middle of that snapshot.
         if imp.ready_source.borrow().is_none() {
@@ -542,7 +562,6 @@ impl ModelPicture {
 
     fn renderer_failed(&self) {
         let imp = self.imp();
-        imp.ready.set(false);
         imp.motion.borrow_mut().stop();
         self.stop_ambient();
         imp.renderer.set_visible(false);
@@ -1484,13 +1503,9 @@ impl MouseView {
 pub(crate) mod tests {
     use super::*;
 
-    /// Runs a test on the GTK thread. These tests open windows, so they need
-    /// `MX4_GUI_TESTS=1` and a display; Broadway covers all but the 3D view.
+    /// Runs a test on the GTK thread. These tests open windows, so they are ignored unless
+    /// `scripts/test-gui.sh` provides a display; Broadway covers all but the 3D view.
     pub(crate) fn gui(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
-        if std::env::var_os("MX4_GUI_TESTS").is_none() {
-            eprintln!("Skipped: set MX4_GUI_TESTS=1 to open test windows.");
-            return;
-        }
         gtk::test_synced(move || {
             adw::init().unwrap();
             gtk::Settings::default()
@@ -1498,6 +1513,20 @@ pub(crate) mod tests {
                 .set_gtk_enable_animations(true);
             test();
         });
+    }
+
+    /// Reports a skipped 3D test, or fails it where the display offers the OpenGL that
+    /// `ModelRenderer` asks for: there the renderer itself is broken.
+    #[track_caller]
+    pub(crate) fn assert_no_opengl(failure: &str) {
+        let display = gdk::Display::default().unwrap();
+        let context = display.create_gl_context().and_then(|context| {
+            context.set_allowed_apis(gdk::GLAPI::GL);
+            context.set_required_version(3, 3);
+            context.realize()
+        });
+        assert!(context.is_err(), "The 3D view failed: {failure}");
+        eprintln!("Skipped: {failure}");
     }
 
     #[track_caller]
@@ -1560,9 +1589,11 @@ pub(crate) mod tests {
         (picture, window)
     }
 
+    /// Whether a settled picture shows the 3D view; `false` only on a display without OpenGL.
+    #[track_caller]
     fn live(picture: &ModelPicture) -> bool {
         if !picture.ready() {
-            eprintln!("Skipped: {:?}", picture.imp().renderer.failure());
+            assert_no_opengl(&picture.imp().renderer.failure().unwrap());
         }
         picture.ready()
     }
@@ -1647,6 +1678,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn page_turns_reach_side_and_underside_then_park() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1675,6 +1707,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn pause_reduced_motion_and_hiding_stop_the_frame_clock() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1717,6 +1750,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn projected_targets_follow_the_live_page_pose() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1747,6 +1781,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn failure_restores_the_registered_baked_targets_and_bounds_the_cache() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1780,6 +1815,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn wheel_preview_restores_the_live_model_and_cancels_when_hidden() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1810,6 +1846,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn callouts_select_their_target_and_describe_it() {
         gui(|| {
             let clicked = Rc::new(RefCell::new(Vec::new()));
@@ -1858,6 +1895,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn home_drag_zoom_keyboard_and_reset() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1927,6 +1965,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn home_presents_leans_coasts_and_pause_freezes_the_visible_pose() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1975,6 +2014,66 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
+    fn tab_reaches_the_interactive_picture_only_and_leaves_it() {
+        gui(|| {
+            for interactive in [true, false] {
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                let picture = ModelPicture::new(interactive);
+                picture.set_size_request(200, 200);
+                let (before, after) = (gtk::Button::new(), gtk::Button::new());
+                row.append(&before);
+                row.append(&picture);
+                row.append(&after);
+                let window = window(&row, 400, 300);
+                // Tab follows the places of the widgets.
+                pump(|| after.width() > 0);
+                before.grab_focus();
+                for (direction, end) in [
+                    (gtk::DirectionType::TabForward, &after),
+                    (gtk::DirectionType::TabBackward, &before),
+                ] {
+                    if interactive {
+                        window.child_focus(direction);
+                        assert!(picture.is_focus(), "{direction:?}");
+                    }
+                    window.child_focus(direction);
+                    assert!(end.is_focus(), "{direction:?}");
+                }
+                // A widget with the role "generic" cannot carry the label with the keys.
+                assert_eq!(picture.accessible_role(), gtk::AccessibleRole::Group);
+                let fallback = &picture.imp().fallback;
+                assert_eq!(fallback.accessible_role(), gtk::AccessibleRole::Img);
+                window.destroy();
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_picture_put_back_shows_the_illustration_until_the_model_is_loaded() {
+        gui(|| {
+            let (picture, window) = home_picture();
+            let fallback = &picture.imp().fallback;
+            let live_before = live(&picture);
+            if !live_before {
+                fallback.set_opacity(0.0); // As behind a live model.
+            }
+            assert_eq!(fallback.opacity(), 0.0);
+            window.set_child(gtk::Widget::NONE);
+            assert!(!picture.ready() && fallback.opacity() == 1.0);
+            window.set_child(Some(&picture));
+            if live_before {
+                assert!(!picture.ready() && fallback.opacity() == 1.0);
+                pump(|| settled(&picture));
+                assert!(live(&picture) && fallback.opacity() == 0.0);
+            }
+            window.destroy();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn home_failure_preserves_the_image_and_releases_input() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1996,6 +2095,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn pictures_and_views_are_freed_with_their_window() {
         gui(|| {
             let (view, first) = mouse_view();

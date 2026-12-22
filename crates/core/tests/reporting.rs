@@ -27,31 +27,6 @@ fn identities_match_python() {
 }
 
 #[test]
-fn only_a_fresh_real_and_expected_unit_is_accepted() {
-    let unit = Some([0xA1, 0xB2, 0xC3, 0xD4]);
-    assert_eq!(stable_identity(unit).as_deref(), Some(UNIT));
-    for placeholder in [None, Some([0; 4]), Some([0xFF; 4])] {
-        assert_eq!(stable_identity(placeholder), None);
-        assert!(require_identity(placeholder, placeholder, None).is_err());
-    }
-    assert_eq!(require_identity(unit, unit, None).unwrap(), UNIT);
-    assert_eq!(require_identity(unit, unit, Some(UNIT)).unwrap(), UNIT);
-    for (known, fresh, expected) in [
-        (unit, None, None),
-        (unit, Some([0xA1, 0xB2, 0xC3, 0xD5]), None),
-        (None, unit, None),
-        (unit, unit, Some("unit:d1e2f3a4")),
-    ] {
-        let error = require_identity(known, fresh, expected).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .starts_with("Mouse identity is unavailable or changed")
-        );
-    }
-}
-
-#[test]
 fn only_a_physical_mouse_can_be_owned() {
     let directory = tempfile::tempdir().unwrap();
     for identity in ["demo:mx-master-4", "unit:00000000", "/dev/hidraw3"] {

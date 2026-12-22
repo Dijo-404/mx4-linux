@@ -518,6 +518,19 @@ fn files_are_those_of_python() {
 }
 
 #[test]
+fn a_symlinked_integration_intent_is_replaced_so_that_it_can_be_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("elsewhere.json");
+    fs::write(&target, "{}").unwrap();
+    let intent = directory.path().join("state/integration.json");
+    fs::create_dir(intent.parent().unwrap()).unwrap();
+    symlink(&target, &intent).unwrap();
+    save_integration_intent(&intent, true, Some(UNIT)).unwrap();
+    assert_eq!(read_integration_intent(&intent).as_deref(), Some(UNIT));
+    assert_eq!(fs::read_to_string(&target).unwrap(), "{}");
+}
+
+#[test]
 fn remembering_is_opt_in_and_only_follows_confirmed_settings() {
     let directory = tempfile::tempdir().unwrap();
     let store = RememberedSettingsStore::new(directory.path().join("remembered.json"));
@@ -581,12 +594,25 @@ fn profile_names_are_checked_and_other_profiles_are_kept() {
     )
     .unwrap();
     symlink(&target, &store.path).unwrap();
+    let lock = directory.path().join("profiles.json.lock");
+    symlink("dotfiles/profiles.json.lock", &lock).unwrap();
     store.save(&"é".repeat(64), &device).unwrap();
-    assert!(store.path.is_symlink());
+    assert!(store.path.is_symlink() && lock.is_symlink());
     let saved: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
     assert_eq!(saved["profiles"]["Old"], old);
     assert_eq!(store.read().unwrap().len(), 2);
-    assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
+    // The document and its lock, but no temporary file.
+    assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 2);
+
+    // One more profile would make the file larger than the limit of `read`.
+    let full =
+        json!({"model": "MX Master 4", "settings": {}, "note": "a".repeat(1024 * 1024 - 150)});
+    let full = json!({"version": 1, "profiles": {"Old": full}}).to_string();
+    fs::write(&target, &full).unwrap();
+    let error = store.save("Work", &device).unwrap_err().to_string();
+    assert!(error.ends_with("Profile file is too large."), "{error}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), full);
+    assert_eq!(store.read().unwrap().len(), 1);
 
     fs::write(&target, "broken").unwrap();
     let error = store.save("Work", &device).unwrap_err().to_string();

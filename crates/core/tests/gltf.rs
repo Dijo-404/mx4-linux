@@ -206,6 +206,11 @@ fn rejects_truncated_external_and_malformed_models() {
         ),
         (
             "/images/0",
+            json!({"mimeType": "image/jpeg", "bufferView": 0}),
+            "embedded PNG",
+        ),
+        (
+            "/images/0",
             json!({"mimeType": "image/png", "bufferView": 9999}),
             "buffer view",
         ),

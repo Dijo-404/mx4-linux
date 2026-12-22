@@ -98,6 +98,13 @@ pub fn devices(
         for mut device in candidates {
             match device.identify() {
                 Ok(true) => found.push(device),
+                Ok(false) if device.name.is_empty() => diagnostics.push(Diagnostic::new(
+                    &node.path,
+                    format!(
+                        "The mouse in slot {} did not report its name; wake it and scan again",
+                        device.number
+                    ),
+                )),
                 Ok(false) => {}
                 Err(error) => diagnostics.push(Diagnostic::new(&node.path, error)),
             }
@@ -129,9 +136,10 @@ fn paired(
         if occupied >= count {
             break;
         }
-        // An empty slot is refused by the receiver.
-        let Ok([_, kind, _, _, serial @ ..]) = receiver.register::<8>(PAIRING, &[0x50 + number])
-        else {
+        // An empty slot is refused by the receiver. Ask twice: a refusal names no slot, so it can be
+        // meant for another program, and one lost reply must not hide the mouse.
+        let mut record = || receiver.register::<8>(PAIRING, &[0x50 + number]);
+        let Ok([_, kind, _, _, serial @ ..]) = record().or_else(|_| record()) else {
             continue;
         };
         occupied += 1;
@@ -140,9 +148,9 @@ fn paired(
         }
         let mut device = Device::new(channel.clone(), node.path.clone(), number);
         device.serial = Some(hex(&serial).to_uppercase());
-        // The only name available while the mouse sleeps.
-        if let Ok([_, _, length, name @ ..]) = receiver.register::<16>(PAIRING, &[0x60 + number, 1])
-        {
+        // The only name available while the mouse sleeps. Ask twice for the same reasons.
+        let mut record = || receiver.register::<16>(PAIRING, &[0x60 + number, 1]);
+        if let Ok([_, _, length, name @ ..]) = record().or_else(|_| record()) {
             let length = usize::from(length).min(name.len());
             device.name = String::from_utf8_lossy(&name[..length]).into_owned();
         }
