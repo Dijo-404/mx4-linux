@@ -360,7 +360,6 @@ impl ActionsRing {
         let callout_label = gtk::Label::builder()
             .single_line_mode(true)
             .ellipsize(pango::EllipsizeMode::End)
-            .max_width_chars(26)
             .build();
         callout.append(&callout_label);
         stage.put(&callout, 0.0, 0.0);
@@ -734,6 +733,7 @@ impl ActionsRing {
         let attributes = pango::AttrList::new();
         attributes.insert(pango::AttrSize::new_size_absolute(font));
         label.set_attributes(Some(&attributes));
+        label.set_max_width_chars((26.0 * geometry.scale).ceil() as i32);
         label.set_margin_top(geometry.size(4.0));
         label.set_margin_bottom(geometry.size(4.0));
         label.set_margin_start(geometry.size(11.0));

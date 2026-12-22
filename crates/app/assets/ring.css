@@ -28,6 +28,7 @@ window.mx4-ring {
     background: #fbfbfc; color: #2e2e36; border-radius: 9999px;
     box-shadow: 0 1px 3px rgba(0,0,0,.3);
 }
+.mx4-ring .ring-callout label { font-size: 12px; }
 
 .mx4-ring-preview {
     font-family: "Berkeley Mono", "JetBrains Mono", "IBM Plex Mono", "Adwaita Mono", monospace;
