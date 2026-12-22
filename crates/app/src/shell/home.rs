@@ -79,8 +79,9 @@ impl Home {
         let toggle = gtk::Button::builder()
             .label("Enable")
             .valign(gtk::Align::Center)
-            .css_classes(["mx4-secondary"])
             .build();
+        // Not `css_classes`, which would replace `text-button` of GTK.
+        toggle.add_css_class("mx4-secondary");
         toggle.connect_clicked(glib::clone!(
             #[weak]
             controller,

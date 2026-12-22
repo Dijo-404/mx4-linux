@@ -140,6 +140,7 @@ fn set_animations(enabled: bool) {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn every_callout_opens_its_inspector_and_back_leaves_it() {
     preview(|window, shell| {
         let pages = [
@@ -194,6 +195,7 @@ fn every_callout_opens_its_inspector_and_back_leaves_it() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn an_unreported_control_has_no_callout_and_no_inspector() {
     let edit = |scan: &mut Value| {
         let settings = scan["devices"][0]["settings"].as_array_mut().unwrap();
@@ -212,6 +214,7 @@ fn an_unreported_control_has_no_callout_and_no_inspector() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_page_without_any_reported_control_says_so() {
     let edit = |scan: &mut Value| scan["devices"][0]["settings"] = json!([]);
     scanned(edit, |window, shell| {
@@ -228,6 +231,7 @@ fn a_page_without_any_reported_control_says_so() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn unknown_and_remapped_values_are_named_on_the_mouse() {
     let edit = |scan: &mut Value| {
         for setting in scan["devices"][0]["settings"].as_array_mut().unwrap() {
@@ -268,6 +272,7 @@ fn unknown_and_remapped_values_are_named_on_the_mouse() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_missing_mouse_leaves_home_and_help_usable() {
     let edit = |scan: &mut Value| scan["devices"] = json!([]);
     scanned(edit, |window, shell| {
@@ -284,6 +289,7 @@ fn a_missing_mouse_leaves_home_and_help_usable() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn disconnected_pages_explain_the_next_steps() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
@@ -344,6 +350,7 @@ fn disconnected_pages_explain_the_next_steps() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_sleeping_mouse_hides_the_assignment_context() {
     let edit = |scan: &mut Value| scan["devices"][0]["online"] = json!(false);
     scanned(edit, |window, shell| {
@@ -362,6 +369,7 @@ fn a_sleeping_mouse_hides_the_assignment_context() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn only_applications_with_an_active_profile_are_a_context() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
@@ -405,6 +413,7 @@ fn only_applications_with_an_active_profile_are_a_context() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn long_names_keep_the_closed_choices_narrow() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
@@ -429,6 +438,7 @@ fn long_names_keep_the_closed_choices_narrow() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn feedback_events_follow_their_master_switch() {
     preview(|window, shell| {
         window.navigate(Route::Haptics);
@@ -469,6 +479,7 @@ fn feedback_events_follow_their_master_switch() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn readback_updates_the_labels_and_descriptions_on_the_mouse() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
@@ -499,6 +510,7 @@ fn readback_updates_the_labels_and_descriptions_on_the_mouse() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn pressure_presets_show_the_confirmed_threshold() {
     let edit = |scan: &mut Value| {
         let settings = scan["devices"][0]["settings"].as_array_mut().unwrap();
@@ -529,6 +541,7 @@ fn pressure_presets_show_the_confirmed_threshold() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn dismissing_the_overlay_returns_to_the_overview() {
     preview(|window, shell| {
         for narrow in [false, true] {
@@ -556,6 +569,7 @@ fn dismissing_the_overlay_returns_to_the_overview() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_rebuilt_workspace_keeps_the_pose_without_a_turn() {
     preview(|window, shell| {
         window.navigate(Route::Haptics);
@@ -568,6 +582,7 @@ fn a_rebuilt_workspace_keeps_the_pose_without_a_turn() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn an_inspector_opens_before_the_first_allocation_of_a_rebuilt_page() {
     preview(|window, shell| {
         load(window, &with_profiles(&[EDITOR], &[EDITOR]));
@@ -587,10 +602,12 @@ fn an_inspector_opens_before_the_first_allocation_of_a_rebuilt_page() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn the_integration_switch_is_on_home_and_off_in_the_preview() {
     preview(|window, shell| {
         let toggle = &shell.home.toggle;
         assert!(toggle.is_ancestor(&shell.home.page));
+        assert!(toggle.has_css_class("text-button") && toggle.has_css_class("mx4-secondary"));
         window.controller.notify("A message of the controller");
         assert_eq!(shell.home.status.text(), "A message of the controller");
         assert_eq!(toggle.label().unwrap(), "Enable");
@@ -601,6 +618,7 @@ fn the_integration_switch_is_on_home_and_off_in_the_preview() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn several_mice_can_be_chosen_except_during_a_job() {
     let edit = |scan: &mut Value| {
         let devices = scan["devices"].as_array_mut().unwrap();
@@ -638,6 +656,7 @@ fn several_mice_can_be_chosen_except_during_a_job() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn an_unknown_battery_is_named_everywhere() {
     for (battery, expected) in [
         (json!("79%"), "79%"),
@@ -654,6 +673,7 @@ fn an_unknown_battery_is_named_everywhere() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn identifiers_and_locations_can_be_copied() {
     preview(|window, shell| {
         window.navigate(Route::Settings);
@@ -685,6 +705,7 @@ fn identifiers_and_locations_can_be_copied() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn the_narrow_window_reaches_every_page() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
@@ -720,6 +741,7 @@ fn the_narrow_window_reaches_every_page() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn paused_and_reduced_motion_reach_every_drawing() {
     preview(|window, shell| {
         window.navigate(Route::Point);
@@ -751,6 +773,7 @@ fn paused_and_reduced_motion_reach_every_drawing() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn links_navigate_by_their_whole_row() {
     preview(|window, shell| {
         window.navigate(Route::Settings);
@@ -770,6 +793,7 @@ fn links_navigate_by_their_whole_row() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn preferences_start_from_the_document_and_follow_the_theme() {
     preview(|window, shell| {
         let values = || {
@@ -801,6 +825,7 @@ fn preferences_start_from_the_document_and_follow_the_theme() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn an_unreadable_document_shows_native_functions_and_no_choices() {
     gui(|| {
         let setup = Setup::demo().unwrap();
@@ -822,6 +847,7 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn shortcuts_open_their_page_of_the_editor() {
     preview(|window, shell| {
         let editor = || {

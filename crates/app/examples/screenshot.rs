@@ -47,7 +47,9 @@ const SHOTS: [(&str, Route, Option<Target>); 21] = [
 
 fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
-    let output = arguments.next().context("Usage: screenshot OUT [light]")?;
+    let output = arguments
+        .next()
+        .context("Usage: screenshot OUT [light] [narrow]")?;
     let options: Vec<_> = arguments.collect();
     let (light, narrow) = ["light", "narrow"]
         .map(|option| options.iter().any(|other| other == option))
