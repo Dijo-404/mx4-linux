@@ -1,5 +1,3 @@
-//! The step builder of the selected routine.
-
 use adw::prelude::*;
 use gtk::accessible::Property;
 use gtk::glib;
@@ -12,7 +10,6 @@ use super::actions_page::{hint, text_of};
 use super::draft::{StepForm, StepKind, Steps};
 
 impl Editor {
-    /// Change the fields of the selected routine, unless it is edited as JSON.
     fn edit_steps<T>(&self, edit: impl FnOnce(&mut Vec<StepForm>) -> Option<T>) -> Option<T> {
         self.edit_draft(|draft| match &mut draft.steps {
             Steps::Form(steps) => edit(steps),
@@ -21,7 +18,6 @@ impl Editor {
         .flatten()
     }
 
-    /// Rebuild the rows of the steps, with one of them expanded.
     pub(super) fn render_steps(&self, expanded: Option<usize>) {
         let page = &self.actions_page;
         for row in page.step_rows.take() {
@@ -135,7 +131,6 @@ impl Editor {
         row
     }
 
-    /// An entry for one field of a step.
     fn add_field(
         &self,
         row: &adw::ExpanderRow,
@@ -187,7 +182,6 @@ impl Editor {
             .build()
     }
 
-    /// Replaces the step by one that opens an installed application.
     fn application_chooser(&self, index: usize) -> gtk::Box {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -238,7 +232,6 @@ impl Editor {
         }
     }
 
-    /// Move a step to another position, or remove it.
     fn move_step(&self, index: usize, target: Option<usize>) {
         self.edit_steps(|steps| {
             match target {
@@ -267,7 +260,6 @@ impl Editor {
         }
     }
 
-    /// Replace a step, or append one if there is room.
     fn set_step(&self, index: Option<usize>, step: StepForm) {
         let index = self.edit_steps(|steps| {
             let index = index.unwrap_or(steps.len());

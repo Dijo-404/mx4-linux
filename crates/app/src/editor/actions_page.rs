@@ -1,5 +1,3 @@
-//! The page of routines: choosing, creating, naming and deleting them.
-
 use std::cell::RefCell;
 
 use adw::prelude::*;
@@ -17,19 +15,16 @@ use super::{Editor, Lists, alert, dropdown, intro, page, show_alert};
 pub(super) struct ActionsPage {
     pub page: gtk::Box,
     pub scroll: gtk::ScrolledWindow,
-    /// Selects the routine to edit.
     pub chooser: gtk::DropDown,
     pub delete: gtk::Button,
     pub template: gtk::DropDown,
     pub create: gtk::Button,
     pub create_row: gtk::Box,
-    /// For the template that opens an application.
     pub application_box: gtk::Box,
     pub name: adw::EntryRow,
     pub id: adw::EntryRow,
     pub app: adw::EntryRow,
     pub details_error: gtk::Label,
-    /// Holds the action ID.
     pub advanced: adw::ExpanderRow,
     pub steps: adw::PreferencesGroup,
     pub step_rows: RefCell<Vec<adw::ExpanderRow>>,
@@ -37,7 +32,6 @@ pub(super) struct ActionsPage {
     pub step_kind: gtk::DropDown,
     pub add_step: gtk::Button,
     pub step_row: gtk::Box,
-    /// For a new step that opens an application.
     pub step_application_box: gtk::Box,
     pub json_box: gtk::Box,
     pub json: gtk::TextBuffer,
@@ -45,7 +39,6 @@ pub(super) struct ActionsPage {
 }
 
 impl ActionsPage {
-    /// The handlers follow in [`Editor::connect_actions_page`].
     pub fn new(lists: &Lists) -> Self {
         let (page, scroll) = page();
         let (heading, _) = intro(
@@ -63,7 +56,6 @@ impl ActionsPage {
             .icon_name("user-trash-symbolic")
             .tooltip_text("Delete selected routine")
             .build();
-        // Not `css_classes`, which would replace `image-button` of GTK.
         delete.add_css_class("mx4-delete");
         delete.update_property(&[Property::Label("Delete selected routine")]);
         let chooser_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -202,7 +194,6 @@ fn column(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
 }
 
-/// A dropdown and the button that adds what it names.
 fn add_row(dropdown: &gtk::DropDown, button: &gtk::Button) -> gtk::Box {
     dropdown.set_hexpand(true);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -213,14 +204,12 @@ fn add_row(dropdown: &gtk::DropDown, button: &gtk::Button) -> gtk::Box {
 
 fn entry(title: &str, max_length: i32) -> adw::EntryRow {
     let entry = adw::EntryRow::builder().title(title).build();
-    // `EntryRow::max_length` needs libadwaita 1.6.
     if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
         text.set_max_length(max_length);
     }
     entry
 }
 
-/// A row of help text.
 pub(super) fn hint(text: &str) -> adw::ActionRow {
     adw::ActionRow::builder()
         .use_markup(false)
@@ -276,7 +265,6 @@ fn help() -> adw::ExpanderRow {
         .use_markup(false)
         .title("Step examples and help")
         .build();
-    // A plain row: static help must not be activatable or add a Tab stop.
     row.add_row(
         &gtk::ListBoxRow::builder()
             .child(&content)
@@ -339,14 +327,12 @@ impl Editor {
         ));
     }
 
-    /// Show another routine for editing.
     pub(super) fn select_routine(&self, key: &str) {
         self.selected.replace(key.to_owned());
         self.refresh_choices();
         self.load_selected();
     }
 
-    /// Fill the fields of the actions page with the selected draft.
     pub(super) fn load_selected(&self) {
         let Some(draft) = self.draft() else {
             return;
@@ -362,7 +348,6 @@ impl Editor {
         self.validate_selected();
     }
 
-    /// Show the steps in the builder or as JSON.
     fn show_steps(&self, steps: &Steps) {
         let page = &self.actions_page;
         page.step_application_box.set_visible(false);
@@ -409,7 +394,6 @@ impl Editor {
         self.validate_selected();
     }
 
-    /// Show what is wrong with the selected routine beside its field. Returns whether it is valid.
     pub(super) fn validate_selected(&self) -> bool {
         let page = &self.actions_page;
         for entry in [&page.name, &page.id] {
@@ -471,7 +455,6 @@ impl Editor {
         }
     }
 
-    /// The steps of the selected routine for the other view.
     fn converted_steps(&self, use_json: bool) -> Result<Steps> {
         let steps = self.draft().map(|draft| draft.steps.value());
         let steps = steps.unwrap_or_else(|| Ok(json!([])))?;
@@ -509,8 +492,6 @@ impl Editor {
         }
     }
 
-    /// Create and select a routine. The caller refreshes the widgets. Returns whether there was
-    /// room for it.
     pub(super) fn add_draft(&self, prefix: &str, label: &str, steps: Vec<Step>) -> bool {
         let result = {
             let mut drafts = self.drafts.borrow_mut();
@@ -532,7 +513,6 @@ impl Editor {
         }
     }
 
-    /// Ask, then delete the selected routine.
     pub(super) fn delete_selected(&self) -> Option<adw::AlertDialog> {
         let key = self.selected();
         let (fallback, label, replacement) = {

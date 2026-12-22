@@ -1,10 +1,8 @@
-//! Opening the Actions Ring for the focused application, and what the user chose in it.
-
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use gtk::glib;
@@ -19,42 +17,37 @@ use crate::timer;
 
 use super::{Controller, Message, Request, RingView, assignments};
 
-/// How long the compositor may take to unmap the ring or to move its keyboard.
+// The compositor needs a moment to unmap the ring or to move its keyboard.
 pub(super) const SURFACE_DELAY: Duration = Duration::from_millis(80);
+const HOVER_AFTER_PULSE: Duration = Duration::from_millis(150);
+const COMPLETE_AFTER_SELECT: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub(super) struct Ring {
     pub view: RefCell<Option<Rc<dyn RingView>>>,
-    /// The assignments, the window and the action definitions from when it opened.
     pub invocation: RefCell<Option<Rc<Invocation>>>,
-    /// The Niri query before showing it is running.
     pub opening: Cell<bool>,
-    /// Renewed to forget a ring that is still opening.
     pub open_token: Token,
-    /// The button that opened it and is still down.
     pub held_button: Cell<Option<u16>>,
-    /// Watches the focus when no integration does.
     pub observer: RefCell<Option<FocusObserver>>,
     pub observer_token: Token,
-    /// Set from the observer's thread, so that it stops an action before the main loop reacts.
     pub focus_lost: RefCell<Flag>,
-    /// The choice that waits for the ring to unmap and for an adjustment to finish.
     pub selection: RefCell<Option<Choice>>,
+    pulsed_at: Cell<Option<Instant>>,
+    select_pulse: RefCell<Option<(String, Instant)>>,
 }
 
 pub(super) struct Invocation {
     pub config: Arc<Config>,
     pub target: Option<FocusedWindow>,
-    pub cycles: HashMap<String, CycleToken>,
+    cycles: HashMap<String, CycleToken>,
 }
 
 pub(super) struct Choice {
     pub action_id: String,
     pub preview: bool,
     pub invocation: Option<Rc<Invocation>>,
-    /// The dispatch epoch it belongs to.
     pub dispatch: Flag,
-    /// The 80 ms for unmapping have passed.
     pub ready: bool,
 }
 
@@ -68,7 +61,6 @@ impl Controller {
         view.filter(|view| view.visible())
     }
 
-    /// Close the ring if it is open; [`Self::dismissed`] follows before this returns.
     pub(super) fn dismiss_ring(&self) {
         if let Some(view) = self.visible_ring() {
             view.dismiss();
@@ -79,18 +71,15 @@ impl Controller {
         self.ring.invocation.borrow().clone()
     }
 
-    /// The window that the present or last ring acts on.
     pub(super) fn ring_target(&self) -> Option<FocusedWindow> {
         self.invocation()
             .and_then(|invocation| invocation.target.clone())
     }
 
-    /// Another window took the focus while the ring was open.
     pub(super) fn ring_focus_lost(&self) -> bool {
         self.ring.focus_lost.borrow().is_set()
     }
 
-    /// The ring is opening or open, or its choice has not finished (`_quit_after_ring`).
     pub fn ring_in_use(&self) -> bool {
         self.ring.opening.get()
             || self.ring.selection.borrow().is_some()
@@ -98,7 +87,6 @@ impl Controller {
             || self.ring_visible()
     }
 
-    /// Listening, with no press, ring or action in progress: the listener may be paused.
     pub fn idle(&self) -> bool {
         self.session.ready()
             && !self.starting()
@@ -108,7 +96,6 @@ impl Controller {
             && !self.ring_visible()
     }
 
-    /// Open the ring for the focused application, or close it if it is open.
     pub fn open_ring(&self, preview: bool, from_button: bool) {
         if self.closed.get() || self.action_busy() {
             self.notify("A Smart Action is running; wait or cancel it first.");
@@ -166,9 +153,7 @@ impl Controller {
         self.worker.run(move || Ok(niri.focused_window()), focused);
     }
 
-    /// Show the opening ring for the window that has the focus.
     fn show_ring(&self, target: Option<FocusedWindow>, opening: Opening) -> Result<()> {
-        // A later observation or configuration wins over this older query.
         let stale =
             opening.revision != self.focus.revision.get() || opening.session != self.session.id();
         if !stale && target != *self.focus.context.borrow() {
@@ -206,11 +191,10 @@ impl Controller {
         })));
         self.watch_ring_context();
         view.show(&config, opening.preview)?;
-        self.feedback(HapticSource::Open, &config, opening.preview);
+        self.feedback(HapticSource::Open, None, &config, opening.preview);
         Ok(())
     }
 
-    /// The ring's callbacks. They hold the controller weakly, since it owns the ring.
     fn ring_callbacks(&self) -> RingCallbacks {
         RingCallbacks {
             selected: Box::new(glib::clone!(
@@ -249,7 +233,12 @@ impl Controller {
         self.stop_ring_context();
         self.cancel_adjustments();
         if let Some(invocation) = &invocation {
-            self.feedback(HapticSource::Select, &invocation.config, preview);
+            self.feedback(
+                HapticSource::Select,
+                Some(action_id),
+                &invocation.config,
+                preview,
+            );
         }
         let dispatch = self.running.dispatch.flag();
         self.ring.selection.replace(Some(Choice {
@@ -276,7 +265,6 @@ impl Controller {
         );
     }
 
-    /// Run the choice once the ring is unmapped and no adjustment runs.
     pub(super) fn dispatch_selection(&self) {
         if self.adjusting.running.get() {
             return;
@@ -301,14 +289,12 @@ impl Controller {
         });
     }
 
-    /// The ring closed, or has to be forgotten.
     pub(super) fn dismissed(&self) {
         self.stop_ring_context();
         self.cancel_adjustments();
         self.revoke_choices();
     }
 
-    /// Nothing chosen so far may run any more, and what runs has to end.
     fn revoke_choices(&self) {
         self.ring.selection.take();
         self.running.dispatch.renew();
@@ -318,23 +304,27 @@ impl Controller {
     fn hovered(&self) {
         if let Some(invocation) = self.invocation() {
             let preview = self.ring_is_preview();
-            self.feedback(HapticSource::Hover, &invocation.config, preview);
+            self.feedback(HapticSource::Hover, None, &invocation.config, preview);
         }
     }
 
-    /// A haptic pulse, if the configuration, the battery and the session allow it.
-    pub(super) fn feedback(&self, source: HapticSource, config: &Config, preview: bool) {
+    pub(super) fn feedback(
+        &self,
+        source: HapticSource,
+        action_id: Option<&str>,
+        config: &Config,
+        preview: bool,
+    ) {
         if self.closed.get()
             || preview
             || self.demo
             || !self.session.ready()
             || !config.haptic_feedback
             || !config.haptic_event(source)
+            || self.pulse_would_stack(source, action_id)
         {
             return;
         }
-        // Without a current device a scan is running or has failed; the listener still owns its
-        // mouse.
         if let Some(device) = self.host().and_then(|host| host.current()) {
             let listening = device.unit.online && device.unit.id == self.session.device_id();
             let saving = config.haptic_power_save == Some(true) && battery_low(&device.battery);
@@ -344,17 +334,38 @@ impl Controller {
         }
         let waveforms = config.haptic_waveforms.as_ref();
         let waveform = waveforms.and_then(|waveforms| waveforms.get(&source).copied());
-        self.session
-            .feedback(waveform.unwrap_or(0), source != HapticSource::Hover);
+        self.session.feedback(waveform.unwrap_or(0));
+        let now = timer::now();
+        self.ring.pulsed_at.set(Some(now));
+        if source == HapticSource::Select {
+            let pulse = action_id.map(|id| (id.to_owned(), now));
+            self.ring.select_pulse.replace(pulse);
+        }
     }
 
-    /// Notice when another window takes the focus while the ring is open.
+    fn pulse_would_stack(&self, source: HapticSource, action_id: Option<&str>) -> bool {
+        let within = |at: Instant, gap| timer::now().duration_since(at) < gap;
+        match source {
+            HapticSource::Open | HapticSource::Select => false,
+            HapticSource::Hover => {
+                let last = self.ring.pulsed_at.get();
+                last.is_some_and(|at| within(at, HOVER_AFTER_PULSE))
+            }
+            HapticSource::Complete => {
+                let select = self.ring.select_pulse.borrow();
+                select.as_ref().is_some_and(|(id, at)| {
+                    Some(id.as_str()) == action_id && within(*at, COMPLETE_AFTER_SELECT)
+                })
+            }
+        }
+    }
+
     fn watch_ring_context(&self) {
         self.stop_ring_context();
         let lost = Flag::default();
         self.ring.focus_lost.replace(lost.clone());
         if self.focus.observer.borrow().is_some() && self.focus.available.get() != Some(false) {
-            return; // The observer of the integration works; actions verify the focus as well.
+            return;
         }
         let (mailbox, target) = (self.mailbox.clone(), self.ring_target());
         let token = self.ring.observer_token.get();
@@ -362,7 +373,7 @@ impl Controller {
             if let ContextEvent::Focus(Some(window)) = event
                 && Some(&window) != target.as_ref()
             {
-                lost.set(); // At once, for the delays of an action on the worker.
+                lost.set();
             }
             mailbox.push(Message::RingFocus { token });
         });
@@ -375,7 +386,6 @@ impl Controller {
     }
 }
 
-/// What was true when the ring was asked for.
 struct Opening {
     token: u64,
     revision: u64,
@@ -387,7 +397,6 @@ struct Opening {
     from_button: bool,
 }
 
-/// Whether the battery was read as low within the last minute. An unknown state is not low.
 pub(super) fn battery_low(battery: &Battery) -> bool {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let age = now.ok().zip(battery.battery_observed_at);

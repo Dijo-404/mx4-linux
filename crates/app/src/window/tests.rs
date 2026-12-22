@@ -1,12 +1,11 @@
-//! The window with a scripted mouse and a recorded listening session, on a private display.
-
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::{fs, panic};
 
 use anyhow::bail;
-use gio::FileMonitorEvent;
 use gtk::prelude::{EditableExt, EntryExt};
 use mx4_core::config::{Appearance, AssignmentTarget, ButtonAssignment, set_button_assignment};
 use mx4_core::execute::Executor;
@@ -16,7 +15,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::controller::Message;
 use crate::device_process::{DeviceMessage, Event, Reason};
-use crate::testing::{FakeNiri, gui, pump};
+use crate::testing::{FakeNiri, application, gui, pump};
 use crate::timer::virtual_time::VirtualTime;
 use crate::widgets::{dropdown_strings, selected};
 
@@ -27,7 +26,6 @@ const SECOND: Duration = Duration::from_secs(1);
 
 type Script = Box<dyn FnMut(&Value) -> Option<Result<Value>> + Send>;
 
-/// The simulated mouse, which records its requests and can be told to answer differently.
 struct Mouse {
     simulation: Backend,
     identity: &'static str,
@@ -53,7 +51,6 @@ impl Mouse {
         self.simulate(request)
     }
 
-    /// The simulation knows only the identity of the preview.
     fn simulate(&self, request: &Value) -> Result<Value> {
         let renamed = |value: &Value, from: &str, to: &str| -> Value {
             serde_json::from_str(&value.to_string().replace(from, to)).unwrap()
@@ -64,7 +61,6 @@ impl Mouse {
         Ok(renamed(&reply, PREVIEW, self.identity))
     }
 
-    /// Answer requests with `script`, and those for which it returns `None` as usual.
     fn script(&self, script: impl FnMut(&Value) -> Option<Result<Value>> + Send + 'static) {
         *self.script.lock().unwrap() = Box::new(script);
     }
@@ -73,7 +69,6 @@ impl Mouse {
         self.script(move |request| (request["op"] == op).then(|| Err(anyhow::anyhow!(message))));
     }
 
-    /// Hold the next request of this kind until the returned gate is dropped.
     fn block(&self, op: &'static str) -> mpsc::Sender<()> {
         let (gate, wait) = mpsc::channel();
         self.script(move |request| {
@@ -85,7 +80,6 @@ impl Mouse {
         gate
     }
 
-    /// The requests of this kind since the last [`Self::forget`].
     fn requests(&self, op: &str) -> Vec<Value> {
         let requests = self.requests.lock().unwrap();
         requests
@@ -111,7 +105,6 @@ impl Mouse {
         self.scan().devices[0].setting(name).unwrap().value.clone()
     }
 
-    /// Change it on the mouse itself, or from another computer.
     fn set(&self, name: &str, value: Value, key: Option<u16>) {
         let request = json!({"op": "write", "device_id": "demo", "expected_stable_id": self.identity,
             "setting": name, "value": value, "key": key});
@@ -122,18 +115,15 @@ impl Mouse {
 struct Fixture {
     window: Rc<Window>,
     mouse: Arc<Mouse>,
-    /// Records what the listening session sends.
     process: Arc<DeviceProcess>,
     time: VirtualTime,
     files: PathBuf,
 }
 
-/// Run a test with the window of the preview.
 fn preview(test: fn(&Fixture)) {
     run(true, |_| {}, test);
 }
 
-/// Run a test with a mouse that may be listened to. Its first scan and recovery are done.
 fn real(test: impl FnOnce(&Fixture) + Send + panic::UnwindSafe + 'static) {
     run(false, |_| {}, test);
 }
@@ -183,22 +173,6 @@ fn run(
     });
 }
 
-/// GTK keeps an application that never ran, so each one needs a name of its own on the bus.
-fn application() -> adw::Application {
-    static NUMBER: AtomicU32 = AtomicU32::new(0);
-    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let id = format!(
-        "io.github.mx4linux.WindowTests.p{}.t{number}",
-        std::process::id()
-    );
-    let application = adw::Application::builder()
-        .application_id(id)
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
-    application.register(gio::Cancellable::NONE).unwrap();
-    application
-}
-
 impl Fixture {
     #[track_caller]
     fn settle(&self) {
@@ -239,7 +213,6 @@ impl Fixture {
         self.window.controller.store.read().unwrap()
     }
 
-    /// Edit `desktop.json` as another program would, and let the window read it.
     fn save(&self, change: impl FnOnce(&mut Config)) {
         let mut document = self.document();
         change(&mut document);
@@ -248,14 +221,12 @@ impl Fixture {
         self.window.shell.update_context();
     }
 
-    /// No save of `desktop.json` can succeed after this.
     fn break_saving(&self) {
         let lock = self.files.join("desktop.json.lock");
         let _ = fs::remove_file(&lock);
         fs::create_dir(lock).unwrap();
     }
 
-    /// Remember the settings of the mouse, with one of them different.
     fn remember(&self, name: &str, value: impl Into<Value>) {
         let mut device = self.window.current().unwrap().unit.clone();
         let mut settings = device.settings.iter_mut();
@@ -264,7 +235,6 @@ impl Fixture {
         store.set_enabled(&device, true).unwrap();
     }
 
-    /// Enable the integration until the mouse reports its buttons.
     fn listen(&self) {
         self.window.controller.start(false);
         self.confirm_listening();
@@ -284,7 +254,6 @@ impl Fixture {
         self.process.report(DeviceMessage::Event { session, event });
     }
 
-    /// The listener ends with this outcome.
     #[track_caller]
     fn stopped(&self, restored: Option<bool>) {
         let id = self.window.controller.session.id();
@@ -293,7 +262,6 @@ impl Fixture {
         pump(|| !session.running() || session.id() != id);
     }
 
-    /// The operations that the session sent since the last call.
     fn sent(&self) -> Vec<String> {
         let sent = self.process.sent();
         sent.iter()
@@ -301,7 +269,6 @@ impl Fixture {
             .collect()
     }
 
-    /// The mouse reports that it woke up, and the check for lost settings is due next.
     fn wake(&self) {
         self.event(Event::Warning {
             message: "The mouse reconnected".to_owned(),
@@ -310,7 +277,6 @@ impl Fixture {
         pump(|| self.window.wake_timer.is_set());
     }
 
-    /// Open the editor with an unsaved change.
     fn edited(&self) -> Rc<Editor> {
         self.window.widget.present();
         self.window.navigate(Route::Ring);
@@ -323,7 +289,6 @@ impl Fixture {
         editor
     }
 
-    /// Open the ring without running actions.
     #[track_caller]
     fn open_ring(&self) {
         self.window.controller.open_ring(true, false);
@@ -335,7 +300,6 @@ impl Fixture {
         self.window.key_pressed(gdk::Key::Escape, none) == glib::Propagation::Stop
     }
 
-    /// The menus for local actions, by button.
     fn menus(&self) -> HashMap<u16, gtk::DropDown> {
         let mut found = Vec::new();
         collect(self.window.shell.controls.upcast_ref(), &mut found);
@@ -398,14 +362,12 @@ mod navigation {
             at(Route::Home, None);
             assert!(!test.escape() && !window.is_closed());
 
-            // An inspector opens again on the way back.
             window.navigate(Route::Point);
             window.select_target(Target::Pointer);
             window.navigate(Route::Profiles);
             window.go_back();
             at(Route::Point, Some(Target::Pointer));
 
-            // The settings page is an inspector itself, and closing it leaves the page.
             window.navigate(Route::Settings);
             window.navigate(Route::Configuration);
             assert!(test.escape());
@@ -508,7 +470,6 @@ mod devices {
             window.show(scan.clone());
             assert_eq!(shown(), "other");
             assert!(test.status().contains("asleep"));
-            // Gone and back, it is not the user's choice any more.
             let without = Scan {
                 devices: scan.devices[..1].to_vec(),
                 ..Scan::default()
@@ -556,11 +517,27 @@ mod devices {
     fn only_a_changed_hidraw_node_schedules_one_scan_after_the_running_job() {
         real(|test| {
             let window = &test.window;
-            window.node_changed("sda", FileMonitorEvent::Created);
-            window.node_changed("hidraw3", FileMonitorEvent::Changed); // HID++ traffic itself.
+            let directory = test.files.join("dev");
+            fs::create_dir(&directory).unwrap();
+            let (node, disk) = (directory.join("hidraw3"), directory.join("sda"));
+            fs::write(&node, "").unwrap();
+            let path = CString::new(directory.as_os_str().as_bytes()).unwrap();
+            let mut events = device::watch_nodes(&path).unwrap();
+            fs::write(&node, "traffic").unwrap();
+            fs::write(disk, "").unwrap();
+            window.nodes_changed(&mut events);
             assert!(!window.refresh_timer.is_set());
-            window.node_changed("hidraw3", FileMonitorEvent::Created);
-            window.node_changed("hidraw3", FileMonitorEvent::AttributeChanged);
+            for change in [
+                (|node| fs::set_permissions(node, fs::Permissions::from_mode(0o600)))
+                    as fn(&PathBuf) -> std::io::Result<()>,
+                |node| fs::remove_file(node),
+                |node| fs::write(node, ""),
+            ] {
+                window.refresh_timer.cancel();
+                change(&node).unwrap();
+                window.nodes_changed(&mut events);
+                assert!(window.refresh_timer.is_set());
+            }
             window.pending_hardware.set(Some(0));
             test.time.advance(2 * SECOND);
             assert!(window.refresh_timer.is_set() && !window.busy.get());
@@ -608,7 +585,7 @@ mod devices {
                 window.reload();
                 test.settle();
                 test.time.advance(Duration::ZERO);
-                assert!(!window.busy.get()); // It was awake in the last scan already.
+                assert!(!window.busy.get());
                 window.observed_online.take();
                 window.reload();
                 test.settle();
@@ -640,7 +617,7 @@ mod changes {
             assert_eq!(test.dropdown("dpi", None), dropdown);
             assert_eq!(test.status(), "Simulated change.");
             test.change("dpi", 1600, None);
-            assert!(!test.window.busy.get()); // The mouse has this value.
+            assert!(!test.window.busy.get());
             assert_eq!(test.mouse.count("write"), 1);
 
             let mapping = test.dropdown(MAPPINGS, Some(83));
@@ -743,7 +720,6 @@ mod changes {
             assert_eq!(test.setting("haptic-level").value, 30);
             assert!(!marked() && !test.window.range_draft());
 
-            // Applying the displayed value corrects a change made elsewhere.
             test.mouse.set("haptic-level", json!(0), None);
             apply.emit_clicked();
             test.settle();
@@ -855,7 +831,6 @@ mod jobs {
             window.navigate(Route::Point);
             window.select_target(Target::Pointer);
             assert!(!test.dropdown("dpi", None).is_sensitive());
-            // A second one is refused, and its control shows the confirmed value again.
             test.dropdown("dpi", None).set_selected(3);
             assert_eq!(selected(&test.dropdown("dpi", None)), Some(2));
             drop(gate);
@@ -879,7 +854,7 @@ mod jobs {
             test.settle();
             assert_eq!(test.mouse.count("write"), 1);
             assert!(test.status().contains("1/2"), "{}", test.status());
-            assert_eq!(test.setting("dpi").value, 1600); // Read again.
+            assert_eq!(test.setting("dpi").value, 1600);
         });
     }
 
@@ -918,7 +893,7 @@ mod jobs {
                 assert!(status.starts_with("Previous device operation finished"));
                 assert_eq!(status.contains("with 2 confirmed changes"), !read);
                 test.time.advance(Duration::ZERO);
-                assert!(!window.busy.get()); // Nor does it recover by itself.
+                assert!(!window.busy.get());
             });
         }
     }
@@ -989,7 +964,6 @@ mod hardware {
                 assert!(!window.busy.get() && test.mouse.count("write") == 0);
                 let unconfirmed = test.status().contains("not confirmed");
                 assert_eq!(unconfirmed, !cancelled);
-                // The integration is still wanted, and nothing holds it back.
                 let controller = &window.controller;
                 assert!(controller.requested() && controller.reconnect_scheduled());
             });
@@ -1018,7 +992,6 @@ mod hardware {
         StaysOff,
     }
 
-    /// Finish a profile with this readback, and see what becomes of the integration.
     fn after_readback(then: Then, readback: fn(&mut Scan) -> Result<()>) {
         real(move |test| {
             let (window, controller) = (&test.window, &test.window.controller);
@@ -1249,7 +1222,7 @@ mod recovery {
             assert!(status.starts_with("Previous button reporting restored."));
             assert!(status.contains("not fully applied") && status.contains("dpi failed"));
             assert_eq!(test.window.controller.restoration_confirmed(), Some(true));
-            assert_eq!(test.mouse.count("scan"), 2); // Of the replay, and of the page.
+            assert_eq!(test.mouse.count("scan"), 2);
         });
     }
 }
@@ -1265,7 +1238,7 @@ mod quiet_reads {
             window.set_status("Profile saved.");
             let gate = test.mouse.block("battery");
             window.refresh_battery();
-            window.refresh_battery(); // A slow read must not queue another one.
+            window.refresh_battery();
             assert!(!window.busy.get() && window.shell.controls.is_sensitive());
             assert!(!window.cancel_device.get_visible() && !window.spinner.get_visible());
             assert_eq!(test.status(), "Profile saved.");
@@ -1292,6 +1265,31 @@ mod quiet_reads {
             assert_eq!(battery.battery_percent, Some(75.0));
             assert_eq!(battery.battery.as_deref(), Some("75%"));
             assert_eq!(test.status(), "Profile saved.");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_hidden_window_that_listens_reads_the_battery_only_to_save_power() {
+        real(|test| {
+            let polls = |expected| {
+                test.time.advance(30 * SECOND);
+                test.settle();
+                assert_eq!(test.mouse.count("battery"), expected);
+                test.mouse.forget();
+            };
+            polls(1);
+            test.listen();
+            polls(0);
+            test.save(|document| document.haptic_power_save = Some(true));
+            polls(1);
+            test.save(|document| document.haptic_power_save = None);
+            test.window
+                .update_current(|device| device.battery = Default::default());
+            test.window.resync_settings();
+            test.settle();
+            let battery = &test.window.current().unwrap().battery;
+            assert_eq!(battery.battery_percent, Some(80.0));
         });
     }
 
@@ -1339,7 +1337,7 @@ mod quiet_reads {
             assert_eq!(test.setting("scroll-ratchet").value, 1);
             assert_eq!(test.mouse.count("write"), 0);
             window.resync_settings();
-            assert!(!window.polling.get()); // Not again within 10 seconds.
+            assert!(!window.polling.get());
             test.time.advance(10 * SECOND);
             window.resync_settings();
             assert!(window.polling.get());
@@ -1354,7 +1352,7 @@ mod quiet_reads {
             test.mouse.set("haptic-level", json!(0), None);
             let spin = test.range("haptic-level");
             let text = spin.delegate().unwrap();
-            text.set_text("7"); // Typed, not committed.
+            text.set_text("7");
             window.resync_settings();
             assert!(!window.polling.get());
             text.set_text("50");
@@ -1403,7 +1401,6 @@ mod wake {
     #[ignore = "needs a display"]
     fn without_a_lost_setting_the_buttons_keep_working() {
         real(|test| {
-            // The wheel-mode button changes the ratchet on its own.
             test.remember("scroll-ratchet", 1);
             let dropdown = test.dropdown("dpi", None);
             test.listen();
@@ -1411,7 +1408,7 @@ mod wake {
             test.wake();
             test.time.advance(SECOND);
             test.settle();
-            test.window.refresh_battery(); // Nor does the poll rebuild the page for this wake.
+            test.window.refresh_battery();
             test.settle();
             assert_eq!(test.mouse.count("scan"), 1);
             assert!(test.sent().is_empty() && !test.window.wake_timer.is_set());
@@ -1501,7 +1498,6 @@ mod wake {
                 test.confirm_listening();
                 assert_eq!(test.mouse.count("recover"), 1);
                 assert_eq!(test.mouse.count("write"), writes);
-                // A later cancel of anything else keeps the replay of the reconnect.
                 test.mouse.set("dpi", json!(1000), None);
                 test.stopped(None);
                 window.cancel_hardware();
@@ -1546,7 +1542,6 @@ mod files {
         preview(|test| {
             let window = &test.window;
             let store = &window.controller.store;
-            // Not read by the window yet.
             store
                 .update(|document| {
                     document.background = Some(false);
@@ -1555,7 +1550,7 @@ mod files {
                 .unwrap();
             window.save_local_preference(Preference::Appearance(Appearance::Light));
             assert!(!window.cancel_device.get_visible());
-            window.cancel_hardware(); // Only about the mouse: the file is saved all the same.
+            window.cancel_hardware();
             test.settle();
             let config = window.controller.config().unwrap();
             assert_eq!(*config, test.document());
@@ -1660,7 +1655,6 @@ mod files {
                 active.insert(app.to_owned(), "app".to_owned());
                 document.adapt_to_app = Some(false);
             });
-            // The first chooser of an assignment context offers it after General.
             let mut choosers = Vec::new();
             collect(window.widget.upcast_ref(), &mut choosers);
             let chooser: gtk::DropDown = choosers
@@ -1739,7 +1733,6 @@ mod files {
                     .is_none()
             });
 
-            // The mouse has this mapping already, but the local action hides it.
             test.window
                 .save_button_assignment(416, ButtonAssignment::ShowRing, None);
             test.settle();
@@ -1797,7 +1790,6 @@ mod files {
         assert!(clear(&mut document, Some("editor"), 83).unwrap());
         assert!(!clear(&mut document, Some("editor"), 83).unwrap());
         assert_eq!(document.button_bindings[&83], "copy");
-        // The ring button of the document counts in every application that has no other one.
         assert!(clear(&mut document, Some("editor"), 416).unwrap());
         assert_eq!(document.ring_button, Some(416));
         assert!(clear(&mut document, None, 416).unwrap());
@@ -1915,11 +1907,10 @@ mod quitting {
             let window = &test.window;
             let editor = test.edited();
             window.request_quit(false);
-            window.request_quit(false); // Still the same question.
+            window.request_quit(false);
             click(&editor.close_question().unwrap(), "Keep editing");
             assert!(editor.dirty() && editor.visible() && !window.is_quitting());
             pump(|| editor.widget.visible_dialog().is_none());
-            // Closing the editor alone later does not quit either.
             editor.close();
             click(&editor.close_question().unwrap(), "Discard changes");
             pump(|| !editor.visible());

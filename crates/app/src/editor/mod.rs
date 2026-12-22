@@ -1,9 +1,3 @@
-//! The editor of the ring and the Smart Actions.
-//!
-//! Editing never runs an action. Drafts hold incomplete input until the user saves; the whole
-//! document is validated before it is written. Selecting another routine keeps every field of the
-//! present one. What needs no widget is in `draft.rs`, and tested there.
-
 mod actions_page;
 mod draft;
 mod picker;
@@ -32,15 +26,11 @@ use draft::{Draft, Drafts};
 
 const TITLE: &str = "Actions Ring and Smart Actions";
 
-/// What the editor is opened with.
 pub struct Options {
     pub parent: gtk::Window,
     pub store: DesktopConfigStore,
-    /// For the integration row and to announce a saved document.
     pub controller: Weak<Controller>,
-    /// Whether the window has an awake mouse and no job, so that the integration can be enabled.
     pub can_enable: Box<dyn Fn() -> bool>,
-    /// The installed applications, read whenever the user wants to choose one.
     pub applications: fn() -> Vec<Application>,
 }
 
@@ -51,26 +41,18 @@ pub struct Editor {
     controller: Weak<Controller>,
     can_enable: Box<dyn Fn() -> bool>,
     applications: fn() -> Vec<Application>,
-    /// Saves; file locks and fsync can wait indefinitely on a slow filesystem.
     worker: Worker,
 
-    /// The edited document. Its actions are placeholders for the drafts, so that the shared
-    /// assignment rules can work on it.
     config: RefCell<Config>,
-    /// What the file held when the editor opened.
     opened: Config,
     drafts: RefCell<Drafts>,
-    /// The key of the selected routine: its ID when the editor opened, not an edited one.
     selected: RefCell<String>,
     dirty: Cell<bool>,
     saving: Cell<bool>,
-    /// Widgets are being filled, so their change handlers do nothing.
     loading: Cell<bool>,
-    /// The next close needs no question.
     allow_close: Cell<bool>,
     close_dialog: RefCell<Option<adw::AlertDialog>>,
     compact: Cell<bool>,
-    /// The box of the open application list, and what had the focus before.
     picker: RefCell<Option<(gtk::Box, Option<gtk::Widget>)>>,
 
     title: adw::WindowTitle,
@@ -80,17 +62,13 @@ pub struct Editor {
     lists: Lists,
     ring_page: ring_page::RingPage,
     actions_page: actions_page::ActionsPage,
-    /// Handlers on objects that outlive the editor.
     global_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
 }
 
-/// The names of all routines, each list shared by the dropdowns of its kind.
 #[derive(Default)]
 struct Lists {
     routines: gtk::StringList,
-    /// After "No action".
     grouped: gtk::StringList,
-    /// After the button's own function and the ring.
     buttons: gtk::StringList,
 }
 
@@ -103,7 +81,6 @@ impl Lists {
     }
 }
 
-/// Replace only what differs. A replaced string loses its selection.
 fn set_strings(list: &gtk::StringList, strings: &[&str]) {
     if list.n_items() as usize != strings.len() {
         list.splice(0, list.n_items(), strings);
@@ -116,7 +93,6 @@ fn set_strings(list: &gtk::StringList, strings: &[&str]) {
     }
 }
 
-/// A dropdown with its name beside it, or above it in a narrow window.
 struct Choice {
     row: ChoiceRow,
     dropdown: gtk::DropDown,
@@ -155,7 +131,6 @@ fn orientation(compact: bool) -> gtk::Orientation {
     }
 }
 
-/// The body of a page and what scrolls it.
 fn page() -> (gtk::Box, gtk::ScrolledWindow) {
     let page = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -174,7 +149,6 @@ fn page() -> (gtk::Box, gtk::ScrolledWindow) {
     (page, widgets::scroll(&clamp))
 }
 
-/// The heading of a page. Returns the description too.
 fn intro(title: &str, description: &str) -> (gtk::Box, gtk::Label) {
     let intro = gtk::Box::new(gtk::Orientation::Vertical, 8);
     intro.add_css_class("mx4-editor-intro");
@@ -184,7 +158,6 @@ fn intro(title: &str, description: &str) -> (gtk::Box, gtk::Label) {
     (intro, description)
 }
 
-/// A hidden error that is announced when it appears.
 fn alert() -> gtk::Label {
     gtk::Label::builder()
         .accessible_role(gtk::AccessibleRole::Alert)
@@ -195,13 +168,11 @@ fn alert() -> gtk::Label {
         .build()
 }
 
-/// Show an error, or hide it if it is empty.
 fn show_alert(alert: &gtk::Label, text: &str) {
     alert.set_text(text);
     alert.set_visible(!text.is_empty());
 }
 
-/// Lets `glib::clone!` capture `self` weakly in methods that take `&self`.
 impl glib::clone::Downgrade for Editor {
     type Weak = Weak<Self>;
 
@@ -219,8 +190,6 @@ impl Drop for Editor {
 }
 
 impl Editor {
-    /// Build a modal editor for the document on disk. The caller shows it with [`Self::show`] and
-    /// keeps the `Rc` until the widget is hidden.
     pub fn new(options: Options) -> Result<Rc<Self>> {
         let config = options.store.read()?;
         let drafts = Drafts::of(&config)?;
@@ -233,7 +202,6 @@ impl Editor {
             .default_width(840)
             .default_height(760)
             .build();
-        // Not `css_classes`, which would replace the classes of GTK.
         widget.add_css_class("mx4-shell");
         widget.add_css_class("mx4-editor");
         let lists = Lists::default();
@@ -282,7 +250,6 @@ impl Editor {
         Ok(editor)
     }
 
-    /// Put the parts together.
     fn build(&self) {
         self.save_button.add_css_class("suggested-action");
         self.save_button
@@ -342,7 +309,6 @@ impl Editor {
         responsive.add_breakpoint(compact);
         self.widget.set_content(Some(&responsive));
 
-        // It bubbles, so that open popovers use Escape before the editor does.
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to = editor)]
@@ -361,7 +327,6 @@ impl Editor {
         ));
     }
 
-    /// Follow the color theme and the reduced motion of the desktop.
     fn follow_preferences(&self) {
         let style = adw::StyleManager::default();
         let theme = style.connect_dark_notify(glib::clone!(
@@ -443,8 +408,6 @@ impl Editor {
         glib::Propagation::Proceed
     }
 
-    /// Show a page, for a mouse button if `cid` names one: its dropdown, or the routine that it
-    /// runs in the application `context_app`.
     pub fn show(&self, page: EditorPage, cid: Option<u16>, context_app: Option<&str>) {
         self.stack.set_visible_child_name(match page {
             EditorPage::Ring => "ring",
@@ -477,28 +440,22 @@ impl Editor {
         self.widget.is_visible()
     }
 
-    /// It holds changes that are not saved.
     pub fn dirty(&self) -> bool {
         self.dirty.get()
     }
 
-    /// It refuses to close until the save has finished.
     pub fn saving(&self) -> bool {
         self.saving.get()
     }
 
-    /// Close, or ask about unsaved changes first. The question is [`Self::close_question`].
     pub fn close(&self) {
         self.widget.close();
     }
 
-    /// The open question about unsaved changes, for a Quit that waits for its answer:
-    /// connect to `response`, which is `confirm` to discard them.
     pub fn close_question(&self) -> Option<adw::AlertDialog> {
         self.close_dialog.borrow().clone()
     }
 
-    /// Ask before a destructive step, inside this window.
     fn ask(
         &self,
         question: &Question,
@@ -515,14 +472,12 @@ impl Editor {
         )
     }
 
-    /// Change widgets without treating it as input of the user.
     fn quietly(&self, change: impl FnOnce()) {
         let before = self.loading.replace(true);
         change();
         self.loading.set(before);
     }
 
-    /// Something was edited: enable Save and hide the last error.
     fn mark_dirty(&self) {
         self.dirty.set(true);
         self.save_button.set_sensitive(true);
@@ -534,7 +489,6 @@ impl Editor {
         self.selected.borrow().clone()
     }
 
-    /// A copy of the selected draft.
     fn draft(&self) -> Option<Draft> {
         let drafts = self.drafts.borrow();
         drafts.0.get(self.selected.borrow().as_str()).cloned()
@@ -545,7 +499,6 @@ impl Editor {
         drafts.0.get_mut(self.selected.borrow().as_str()).map(edit)
     }
 
-    /// The key at a position of the lists.
     fn routine_at(&self, index: usize) -> Option<String> {
         let drafts = self.drafts.borrow();
         drafts.0.get_index(index).map(|(key, _)| key.clone())
@@ -555,7 +508,6 @@ impl Editor {
         self.drafts.borrow().0.get_index_of(action_id)
     }
 
-    /// Refill every list of routines after one was added, removed, renamed or assigned.
     fn refresh_choices(&self) {
         let labels: Vec<String> = {
             let drafts = self.drafts.borrow();

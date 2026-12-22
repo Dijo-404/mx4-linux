@@ -1,6 +1,3 @@
-//! The commands about actions and profiles. `cli.rs` parses the command line, serves the hardware
-//! commands itself and calls these; the text on stdout and stderr and the exit codes are 0.2's.
-
 use std::fs;
 use std::path::Path;
 
@@ -12,7 +9,6 @@ use serde_json::{Map, Value, json};
 
 use crate::backend::{Backend, Device};
 
-/// `actions list`: action IDs with their labels and step counts.
 pub fn list_actions(store: &DesktopConfigStore) -> Result<Value> {
     let actions = store.read()?.actions;
     let actions = actions.into_iter().map(|(id, action)| {
@@ -22,7 +18,6 @@ pub fn list_actions(store: &DesktopConfigStore) -> Result<Value> {
     Ok(actions.collect::<Map<_, _>>().into())
 }
 
-/// `actions show [ID]`.
 pub fn show_action(store: &DesktopConfigStore, id: Option<&str>) -> Result<Value> {
     let config = store.read()?;
     let Some(id) = id.filter(|id| !id.is_empty()) else {
@@ -33,7 +28,6 @@ pub fn show_action(store: &DesktopConfigStore, id: Option<&str>) -> Result<Value
     Ok(serde_json::to_value(action)?)
 }
 
-/// `actions run ID [--dry-run]`: no controller, so local steps are refused.
 pub fn run_action(
     store: &DesktopConfigStore,
     executor: &Executor,
@@ -50,7 +44,6 @@ pub fn run_action(
     Ok(serde_json::to_value(outcome)?)
 }
 
-/// `actions validate PATH` and, with `import`, `actions import PATH`.
 pub fn check_actions(store: &DesktopConfigStore, path: &Path, import: bool) -> Result<Value> {
     let cannot_read = |error| anyhow!("Cannot read {}: {error}", path.display());
     let size = fs::metadata(path).map_err(cannot_read)?.len();
@@ -66,12 +59,10 @@ pub fn check_actions(store: &DesktopConfigStore, path: &Path, import: bool) -> R
     Ok(json!({"ok": true, command: path.display().to_string()}))
 }
 
-/// `profile list`.
 pub fn list_profiles(store: &ProfileStore) -> Result<Value> {
     Ok(serde_json::to_value(store.read()?)?)
 }
 
-/// `profile save NAME [--device ID]`.
 pub fn save_profile(
     store: &ProfileStore,
     backend: &Backend,
@@ -83,7 +74,6 @@ pub fn save_profile(
     Ok(json!({"saved": name, "path": store.path.display().to_string()}))
 }
 
-/// `profile apply NAME [--device ID]`.
 pub fn apply_profile(
     store: &ProfileStore,
     backend: &Backend,
@@ -104,7 +94,6 @@ fn required(name: Option<&str>) -> Result<&str> {
         .context("A profile name is required.")
 }
 
-/// The awake mouse with this ID, or the only one.
 fn select_device(backend: &Backend, id: Option<&str>) -> Result<Device> {
     let id = id.filter(|id| !id.is_empty());
     let devices = backend.scan()?.devices.into_iter();
@@ -136,7 +125,6 @@ mod tests {
         (directory, desktop, profiles, backend)
     }
 
-    /// It must not launch anything, and there is no niri.
     fn executor() -> Executor {
         let mut executor = Executor::new(|id| panic!("launched {id}"));
         executor.niri = Niri::at("/nonexistent/niri.sock");
@@ -174,7 +162,6 @@ mod tests {
             (&outcome["dry_run"], &outcome["completed"]),
             (&json!(true), &json!(0))
         );
-        // Without the running application its own steps fail before any other has an effect.
         let error = message(run_action(&store, &executor(), "copy", false));
         assert!(error.contains("require the native controller"), "{error}");
     }

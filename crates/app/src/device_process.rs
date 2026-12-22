@@ -1,8 +1,3 @@
-//! The client side of `mx4-linux device`, the only process that opens the mouse.
-//!
-//! One child serves both the blocking requests of a worker thread and the listening session of the
-//! main thread. It starts with the first request, and again after it has died.
-
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
@@ -15,28 +10,17 @@ use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// How long a request may take, together with those before it.
 const REPLY: Duration = Duration::from_secs(90);
-/// How long a process that was asked to end may restore the buttons before it is killed.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// The longest line of the device that is read. A scan of several mice is long.
 const MAX_LINE: u64 = 1 << 20;
 
-/// What the reading threads pass to the main thread, in the order of the device's output.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeviceMessage {
-    /// An event of the listening session that the `listen` request `session` started.
     Event { session: u64, event: Event },
-    /// The device refused a request made with [`DeviceProcess::send`].
     Refused { id: u64, error: String },
-    /// The process ended, also when it was asked to. No message of it follows.
-    Exited {
-        /// Its last lines of stderr, for the error text.
-        detail: String,
-    },
+    Exited { detail: String },
 }
 
-/// An event of a listening session, as `event_worker.py` wrote it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Event {
@@ -47,21 +31,12 @@ pub enum Event {
     Button {
         control: u16,
         pressed: bool,
-        /// Not a real release: the listener let go of the button.
         #[serde(default)]
         cancelled: bool,
     },
-    /// Raw motion while the ring button is held. Unused: the ring opens latched and follows the
-    /// pointer, since 0.2 never opened it in its held mode.
-    Motion {
-        dx: i32,
-        dy: i32,
-    },
-    /// Unused, like the thumb wheel diversion itself.
-    Thumb,
+    Motion,
     Warning {
         message: String,
-        /// The mouse is back after sleep or a power cycle and may have lost its settings.
         #[serde(default)]
         reconnected: bool,
     },
@@ -70,9 +45,7 @@ pub enum Event {
         #[serde(default)]
         reason: Option<Reason>,
     },
-    /// The last event of a session.
     Stopped {
-        /// Whether the original button behavior is confirmed; `None` if nobody knows.
         #[serde(default)]
         restored: Option<bool>,
     },
@@ -86,44 +59,34 @@ pub enum Reason {
     Other,
 }
 
-type Sink = Arc<dyn Fn(DeviceMessage) + Send + Sync>;
-
-/// Shared by the backend (worker thread) and the session (main thread).
 pub struct DeviceProcess {
     program: Program,
     shared: Arc<Shared>,
-    /// [`REPLY`] and [`PATIENCE`], shorter in tests.
     reply: Duration,
     patience: Duration,
 }
 
 enum Program {
     Command(fn() -> Command),
-    /// Accepts every request without a process, for tests of the session and the controller.
     #[cfg(test)]
     Recorder(Mutex<Vec<Value>>),
 }
 
-/// What the reading threads need as well.
 struct Shared {
     state: Mutex<State>,
-    /// A process has ended.
     ended: Condvar,
-    sink: Sink,
+    sink: Box<dyn Fn(DeviceMessage) + Send + Sync>,
 }
 
 #[derive(Default)]
 struct State {
     running: Option<Running>,
-    /// Of the latest request. The IDs go on when the process is replaced.
     last_id: u64,
     closed: bool,
 }
 
 struct Running {
-    /// Reaped only under the lock that also guards this struct, so its process ID stays valid.
     child: Child,
-    /// `None` once the process was told to end: it takes no more requests.
     input: Option<ChildStdin>,
     first_id: u64,
     waiting: HashMap<u64, Sender<Result<Value>>>,
@@ -142,7 +105,6 @@ impl State {
             .is_some_and(|running| running.input.is_none())
     }
 
-    /// Write one request and return its ID. After an error the process is on its way out.
     fn write(&mut self, mut request: Value) -> (u64, io::Result<()>) {
         self.last_id += 1;
         let id = self.last_id;
@@ -153,8 +115,6 @@ impl State {
             return (id, Err(io::ErrorKind::BrokenPipe.into()));
         };
         let written = match &mut running.input {
-            // The pipe holds 64 KiB, far more than all requests that a hung device leaves unread
-            // before it is killed, so this does not block.
             Some(input) => input.write_all(format!("{request}\n").as_bytes()),
             None => Err(io::ErrorKind::BrokenPipe.into()),
         };
@@ -178,12 +138,10 @@ impl State {
 }
 
 impl DeviceProcess {
-    /// `sink` is called on a reading thread: it may only queue the message.
     pub fn new(sink: impl Fn(DeviceMessage) + Send + Sync + 'static) -> Self {
         Self::with_command(Self::own_command, sink)
     }
 
-    /// For one command in the terminal, which has to work while the window keeps its own process.
     pub fn one_shot() -> Self {
         let command = || {
             let mut command = Self::own_command();
@@ -193,7 +151,6 @@ impl DeviceProcess {
         Self::with_command(command, |_| {})
     }
 
-    /// With another program in place of the device, for tests.
     pub fn with_command(
         command: fn() -> Command,
         sink: impl Fn(DeviceMessage) + Send + Sync + 'static,
@@ -201,7 +158,6 @@ impl DeviceProcess {
         Self::with_program(Program::Command(command), sink)
     }
 
-    /// Without a process: [`Self::send`] only records, and the test answers with messages.
     #[cfg(test)]
     pub fn recorder(sink: impl Fn(DeviceMessage) + Send + Sync + 'static) -> Self {
         Self::with_program(Program::Recorder(Default::default()), sink)
@@ -216,15 +172,13 @@ impl DeviceProcess {
             shared: Arc::new(Shared {
                 state: Mutex::default(),
                 ended: Condvar::new(),
-                sink: Arc::new(sink),
+                sink: Box::new(sink),
             }),
             reply: REPLY,
             patience: PATIENCE,
         }
     }
 
-    /// The requests sent to a [`Self::recorder`] since the last call, without their IDs, and the
-    /// signals as `{"signal": "terminate"}` or `"kill"`.
     #[cfg(test)]
     pub fn sent(&self) -> Vec<Value> {
         match &self.program {
@@ -233,23 +187,18 @@ impl DeviceProcess {
         }
     }
 
-    /// This very binary, even if an update has replaced its file.
     fn own_command() -> Command {
         use std::os::unix::process::CommandExt;
+        // Unlike `current_exe`, it works after an update has replaced the file.
         let mut command = Command::new("/proc/self/exe");
         command.arg0("mx4-linux").arg("device");
         command
     }
 
-    /// Send a request and wait up to 90 seconds for its reply, or for the error in it.
-    ///
-    /// For worker threads. After the timeout the process is hung, so it is killed; a session of it
-    /// then ends with `Exited`, and its journal lets the next `recover` restore the buttons.
     pub fn request(&self, request: Value) -> Result<Value> {
         let (sender, reply) = mpsc::channel();
         let mut state = self.replaceable();
         self.start(&mut state)?;
-        // If this fails, the process is ending, and then its reader answers with the reason.
         let (id, _) = state.write(request);
         if let Some(running) = &mut state.running {
             running.waiting.insert(id, sender);
@@ -266,7 +215,6 @@ impl DeviceProcess {
         })
     }
 
-    /// The state without a process that is on its way out; one that hangs meanwhile is killed.
     fn replaceable(&self) -> MutexGuard<'_, State> {
         let mut state = self.shared.state();
         for signal in [None, Some(libc::SIGKILL)] {
@@ -283,8 +231,6 @@ impl DeviceProcess {
         state
     }
 
-    /// Send a request without waiting and return its ID. The reply comes as a message only if it
-    /// is a refusal. Only `listen` starts the process.
     pub fn send(&self, request: Value) -> Result<u64> {
         let mut state = self.shared.state();
         #[cfg(test)]
@@ -302,22 +248,18 @@ impl DeviceProcess {
         Ok(id)
     }
 
-    /// Whether the process that got the request `id` still runs.
     pub fn serves(&self, id: u64) -> bool {
         self.shared.state().serves(id)
     }
 
-    /// Queue a message as if the device had sent it.
     pub fn report(&self, message: DeviceMessage) {
         (self.shared.sink)(message);
     }
 
-    /// SIGTERM: the device restores the buttons and exits.
     pub fn terminate(&self) {
         self.signal("terminate", libc::SIGTERM);
     }
 
-    /// SIGKILL, for a device that hangs in a request to the mouse.
     pub fn kill(&self) {
         self.signal("kill", libc::SIGKILL);
     }
@@ -333,14 +275,12 @@ impl DeviceProcess {
         self.shared.state().end(Some(signal));
     }
 
-    /// Close its input, which makes it restore the buttons and exit, and start no new one.
     pub fn shutdown(&self) {
         let mut state = self.shared.state();
         state.closed = true;
         state.end(None);
     }
 
-    /// Start the process if there is none.
     fn start(&self, state: &mut State) -> Result<()> {
         ensure!(!state.closed, "MX4 Linux is closing.");
         if state.running.is_some() {
@@ -367,7 +307,6 @@ impl DeviceProcess {
         let thread = |name: &str| thread::Builder::new().name(name.to_owned());
         thread("mx4-device-errors").spawn(move || copy_errors(errors, &sender))?;
         let shared = self.shared.clone();
-        // It waits for the lock before it needs `running`.
         thread("mx4-device-reader").spawn(move || shared.read(output, &diagnosis))?;
         state.running = Some(Running {
             child,
@@ -379,7 +318,6 @@ impl DeviceProcess {
     }
 }
 
-/// The process does not outlive its owner, even without [`DeviceProcess::shutdown`].
 impl Drop for DeviceProcess {
     fn drop(&mut self) {
         self.shutdown();
@@ -388,17 +326,14 @@ impl Drop for DeviceProcess {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
-        // Every change of the state is complete before anything can panic.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Pass on everything that the process says, then reap it. Runs on a thread of its own.
     fn read(&self, output: ChildStdout, diagnosis: &Receiver<String>) {
         let mut output = BufReader::new(output);
         let mut valid = true;
         let mut line = Vec::new();
         while read_line(&mut output, MAX_LINE, &mut line) {
-            // After an invalid line the rest is only drained, so that the device can finish.
             if valid && self.pass_on(&line).is_none() {
                 valid = false;
                 self.state().end(Some(libc::SIGTERM));
@@ -423,7 +358,7 @@ impl Shared {
                 for reply in waiting.into_iter().flatten().map(|(_, reply)| reply) {
                     let _ = reply.send(Err(anyhow!("Device worker failed. {reason}")));
                 }
-                // Still locked: nothing of a next process may come before this.
+                // Under the lock, so that no message of a next process comes first.
                 (self.sink)(DeviceMessage::Exited { detail });
                 self.ended.notify_all();
                 return;
@@ -433,7 +368,6 @@ impl Shared {
         }
     }
 
-    /// `None` if the line is not one of the protocol.
     fn pass_on(&self, line: &[u8]) -> Option<()> {
         let message: Value = serde_json::from_slice(line).ok()?;
         if message.get("type").is_some() {
@@ -450,7 +384,6 @@ impl Shared {
         });
         match (waiting, error) {
             (Some(reply), error) => {
-                // The caller may have given up.
                 let _ = reply.send(error.map_or(Ok(message), |error| Err(anyhow!(error))));
             }
             (None, Some(error)) => (self.sink)(DeviceMessage::Refused { id, error }),
@@ -460,21 +393,18 @@ impl Shared {
     }
 }
 
-/// Read one line of at most `limit` bytes; `false` at the end.
 fn read_line(input: &mut impl BufRead, limit: u64, line: &mut Vec<u8>) -> bool {
     line.clear();
     let read = input.take(limit).read_until(b'\n', line);
     read.is_ok_and(|length| length > 0)
 }
 
-/// Copy the messages of the device to our stderr and pass on the last ones at the end.
 fn copy_errors(errors: ChildStderr, diagnosis: &Sender<String>) {
     let mut errors = BufReader::new(errors);
     let mut last = VecDeque::new();
     let mut line = Vec::new();
     while read_line(&mut errors, 65536, &mut line) {
         let text = String::from_utf8_lossy(&line);
-        // Not `eprintln!`: our stderr may be closed.
         let _ = writeln!(io::stderr(), "{}", text.trim_end());
         if last.len() == 8 {
             last.pop_front();
@@ -525,7 +455,6 @@ mod tests {
             message: "text".to_owned(),
             reason,
         };
-        // The device's own type, so a field renamed on one side only fails here.
         for (sent, event) in [
             (Sent::Ready(applied()), Event::Ready),
             (
@@ -537,19 +466,7 @@ mod tests {
             ),
             (sent_button(false), button(false)),
             (sent_button(true), button(true)),
-            (
-                Sent::Motion { dx: -4, dy: 1 },
-                Event::Motion { dx: -4, dy: 1 },
-            ),
-            (
-                Sent::Thumb {
-                    rotation: 1,
-                    timestamp: 2,
-                    status: 0,
-                    flags: 0,
-                },
-                Event::Thumb,
-            ),
+            (Sent::Motion { dx: -4, dy: 1 }, Event::Motion),
             (sent_warning(Some("haptic"), false), warning(false)),
             (sent_warning(None, true), warning(true)),
             (sent_error(None), error(None)),
@@ -576,7 +493,6 @@ mod tests {
         }
     }
 
-    /// A process that runs this shell script in place of the device.
     macro_rules! device {
         ($script:literal) => {{
             let (sender, messages) = mpsc::channel();
@@ -652,7 +568,6 @@ mod tests {
     #[test]
     fn a_dead_process_explains_itself_and_the_next_request_starts_another() {
         let (process, messages) = device!("read line; echo first >&2; echo no access >&2; exit 1");
-        // Only `listen` and a blocking request start it.
         assert!(process.send(json!({"op": "stop"})).is_err());
         for first in [2, 3] {
             let error = process.request(json!({"op": "scan"})).unwrap_err();
@@ -677,7 +592,6 @@ mod tests {
 
     #[test]
     fn a_hung_request_ends_the_process_and_the_next_one_waits_for_that() {
-        // The first process ignores everything but SIGKILL, and so does its successor.
         let (mut process, messages) = device!("trap '' TERM; while :; do sleep 0.02; done");
         process.reply = Duration::from_millis(100);
         for _ in 0..2 {
@@ -687,7 +601,6 @@ mod tests {
         assert_eq!(messages.recv_timeout(LIMIT), Ok(exited("")));
         assert_eq!(messages.recv_timeout(LIMIT), Ok(exited("")));
 
-        // Told to end, it stays: the next request loses its patience.
         process.send(json!({"op": "listen"})).unwrap();
         process.terminate();
         let error = process.send(json!({"op": "listen"})).unwrap_err();

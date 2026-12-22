@@ -1,8 +1,3 @@
-//! Installed desktop applications, discovered read-only and launched on demand.
-//!
-//! GIO handles the desktop entries: it understands Flatpak, field codes, DBus activation and
-//! terminal applications without reparsing an Exec command.
-
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -18,7 +13,6 @@ pub struct Application {
     pub icon: Option<gio::Icon>,
 }
 
-/// Visible launchers sorted by name, never running them. `gio::AppInfo::all` includes hidden ones.
 pub fn installed() -> Vec<Application> {
     let applications: HashMap<_, _> = gio::AppInfo::all()
         .into_iter()
@@ -48,8 +42,6 @@ pub fn installed() -> Vec<Application> {
     applications
 }
 
-/// Launch exactly the installed entry that a saved application step names. Runs on the action
-/// worker's thread.
 pub fn launch(desktop_id: &str) -> Result<()> {
     ensure!(
         valid_desktop_id(desktop_id),

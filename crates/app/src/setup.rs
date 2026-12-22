@@ -1,5 +1,3 @@
-//! What an instance of the window works with: the user's files and mouse, or the preview's.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,7 +14,6 @@ use crate::background::Mailbox;
 use crate::controller::Message;
 use crate::device_process::DeviceProcess;
 
-/// Every path and process is here, so that a test can never reach the user's by accident.
 pub struct Setup {
     pub demo: bool,
     pub desktop: DesktopConfigStore,
@@ -26,7 +23,6 @@ pub struct Setup {
     pub process: Arc<DeviceProcess>,
     pub mailbox: Arc<Mailbox<Message>>,
     pub executor: Arc<Executor>,
-    /// Holds the files of the preview and deletes them at its end.
     pub directory: Option<TempDir>,
 }
 
@@ -50,7 +46,6 @@ impl Setup {
         }
     }
 
-    /// The preview keeps its own throwaway files and never opens the user's, nor a mouse.
     pub fn demo() -> Result<Self> {
         let directory = tempfile::Builder::new()
             .prefix("mx4-linux-demo-")
@@ -73,7 +68,6 @@ impl Setup {
     }
 }
 
-/// The device process, not started yet, and the queue of its events.
 fn device() -> (Arc<DeviceProcess>, Arc<Mailbox<Message>>) {
     let mailbox = Arc::new(Mailbox::default());
     let sink = mailbox.clone();

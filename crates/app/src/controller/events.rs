@@ -1,5 +1,3 @@
-//! Messages from the device and from Niri, and the assignments for the focused application.
-
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,32 +14,21 @@ use crate::timer::{self, Timer};
 
 use super::{Controller, Message, Request};
 
-/// How long a press waits for the assignments that it was meant for.
 const PRESS_WAITS: Duration = Duration::from_secs(2);
-/// Seconds before a dead observer is started again, by the number of failures so far.
 const RESTART_DELAYS: [u64; 5] = [1, 2, 5, 10, 30];
 
-/// The focused application and which assignments the mouse has for it.
 #[derive(Default)]
 pub(super) struct Focus {
-    /// The focused window, but never the ring's own.
     pub context: RefCell<Option<FocusedWindow>>,
-    /// Whether Niri can be observed; `None` until the first event.
     pub available: Cell<Option<bool>>,
     pub observer: RefCell<Option<FocusObserver>>,
-    /// Restarts a dead observer with a backoff.
     pub restart: Timer,
     pub attempt: Cell<usize>,
-    /// Stale messages of earlier observers and starts are recognized by it.
     pub token: Token,
-    /// Counts changes of the context or the document...
     pub revision: Token,
-    /// ...and this is the revision whose assignments the mouse has confirmed.
     pub active_revision: Cell<u64>,
-    /// The latest unconfirmed request: its number, assignments and revision.
     pub pending: RefCell<Option<(u64, Arc<Config>, u64)>>,
-    /// A press before that confirmation; it runs under the new assignments within 2 seconds.
-    pub pending_press: Cell<Option<(u16, Instant)>>,
+    pending_press: Cell<Option<(u16, Instant)>>,
 }
 
 impl Controller {
@@ -83,7 +70,6 @@ impl Controller {
                 abandoned,
                 shown,
             } => {
-                // Nobody listens if the action has given up meanwhile.
                 let _ = shown.send(self.show_utility(&operation, &abandoned));
             }
         }
@@ -96,7 +82,6 @@ impl Controller {
         host.map_or(Ok(()), |host| host.show_utility(operation))
     }
 
-    /// One event of the present session.
     fn event(&self, event: Event) {
         if self.closed.get() {
             return;
@@ -111,7 +96,6 @@ impl Controller {
                         self.focus.active_revision.set(revision);
                         self.run_pending_press();
                     }
-                    // An older request: its assignments are not wanted any more.
                     _ => drop(self.focus.pending.replace(pending)),
                 }
             }
@@ -125,7 +109,7 @@ impl Controller {
                     self.button(control, pressed);
                 }
             }
-            Event::Motion { .. } | Event::Thumb => {}
+            Event::Motion => {}
             Event::Warning {
                 message,
                 reconnected,
@@ -154,7 +138,7 @@ impl Controller {
         let unavailable = self.focus.available.get() == Some(false);
         for note in [
             unavailable.then(|| CONTEXT_UNAVAILABLE.to_owned()),
-            self.take_note(),
+            self.integration.note.take(),
         ]
         .into_iter()
         .flatten()
@@ -170,7 +154,6 @@ impl Controller {
         };
         let held = self.ring.held_button.get() == Some(cid);
         if !pressed {
-            // The ring stays open, and other releases mean nothing.
             if held {
                 self.ring.held_button.set(None);
             }
@@ -193,8 +176,6 @@ impl Controller {
         }
     }
 
-    /// Hardware buttons never move the focus: act on the present one, not on a possibly stale
-    /// context.
     fn run_binding(&self, cid: u16, config: Arc<Config>) {
         if let Some(action_id) = config.button_bindings.get(&cid).cloned() {
             self.execute(Request {
@@ -206,7 +187,6 @@ impl Controller {
         }
     }
 
-    /// Run a press that arrived while the mouse had not yet confirmed other assignments.
     fn run_pending_press(&self) {
         if !self.assignments_current() {
             return;
@@ -233,7 +213,6 @@ impl Controller {
         self.notify(message);
     }
 
-    /// Forget an opening or open ring, a held button, and everything chosen so far.
     pub(super) fn abandon_input(&self) {
         self.ring.open_token.renew();
         self.ring.opening.set(false);
@@ -251,7 +230,7 @@ impl Controller {
                 self.restart_observer();
                 None
             }
-            // The ring itself has taken the focus; its application is still the context.
+            // Niri reports no focused window while the ring, a layer surface, has the keyboard.
             ContextEvent::Focus(None) if self.ring.opening.get() || self.ring_visible() => return,
             ContextEvent::Focus(context) => {
                 self.focus.available.set(Some(true));
@@ -270,7 +249,6 @@ impl Controller {
         self.configure_context();
     }
 
-    /// Ask the mouse for the controls of the present context, unless it reports them already.
     pub(super) fn configure_context(&self) {
         if !self.session.ready() {
             return;
@@ -280,13 +258,10 @@ impl Controller {
             Err(error) => return self.notify(error.to_string()),
         };
         let effective = self.effective.borrow().clone();
+        // Asking the mouse again for the same controls would suppress the next press.
         if self.focus.pending.borrow().is_none()
             && effective.is_some_and(|now| Reporting::of(&now) == Reporting::of(&resolved))
         {
-            // Another window often diverts the same controls, and labels, actions or haptic
-            // choices never reach the mouse. That reporting is confirmed already: asking again
-            // would suppress the next press and could interrupt reporting during a click. A
-            // pending request for other controls must still be answered first.
             self.effective.replace(Some(resolved));
             self.focus.active_revision.set(self.focus.revision.get());
             self.run_pending_press();
@@ -298,7 +273,6 @@ impl Controller {
         }
     }
 
-    /// Watch the focus for the integration, in place of an earlier observer.
     pub(super) fn observe_focus(&self) {
         let (mailbox, token) = (self.mailbox.clone(), self.focus.token.get());
         // The old one ends first, or its last event could follow the first of the new one.
@@ -310,7 +284,6 @@ impl Controller {
         self.focus.observer.replace(Some(observer));
     }
 
-    /// Start a dead observer again, for example after a restart of niri or an early login.
     fn restart_observer(&self) {
         if self.focus.observer.borrow().is_none() || self.focus.restart.is_set() {
             return;
@@ -328,9 +301,8 @@ impl Controller {
         );
     }
 
-    /// End the observer and everything that waits for it.
     pub(super) fn stop_context(&self) {
-        self.set_starting(false);
+        self.integration.starting.set(false);
         self.focus.token.renew();
         self.focus.revision.renew();
         self.focus.pending.take();
@@ -339,7 +311,6 @@ impl Controller {
         self.focus.observer.take();
     }
 
-    /// Whether the mouse has confirmed the assignments of the present context.
     pub fn assignments_current(&self) -> bool {
         self.focus.active_revision.get() == self.focus.revision.get()
     }

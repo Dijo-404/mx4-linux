@@ -1,5 +1,3 @@
-//! Main-loop timers and the monotonic clock, both replaceable in tests.
-
 use std::cell::Cell;
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -7,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use gtk::glib;
 
-/// Run `callback` once on the main thread after `delay`. It cannot be cancelled: check a token.
 pub fn after(delay: Duration, callback: impl FnOnce() + 'static) {
     #[cfg(test)]
     let Some(callback) = virtual_time::schedule(delay, callback) else {
@@ -19,7 +16,6 @@ pub fn after(delay: Duration, callback: impl FnOnce() + 'static) {
     });
 }
 
-/// The monotonic clock. Use it wherever 0.2 used `time.monotonic()` next to a timer.
 pub fn now() -> Instant {
     #[cfg(test)]
     if let Some(now) = virtual_time::now() {
@@ -28,9 +24,6 @@ pub fn now() -> Instant {
     Instant::now()
 }
 
-/// A slot for at most one pending timer, like the `*_source` attributes of 0.2.
-///
-/// Starting it again replaces the pending timer; dropping it cancels.
 #[derive(Default)]
 pub struct Timer(Rc<Slot>);
 
@@ -41,7 +34,6 @@ struct Slot {
 }
 
 impl Timer {
-    /// Whether a timer is pending. Inside a one-shot callback this is already false.
     pub fn is_set(&self) -> bool {
         self.0.armed.get()
     }
@@ -50,7 +42,6 @@ impl Timer {
         self.0.arm(false);
     }
 
-    /// Run `callback` once after `delay`.
     pub fn start(&self, delay: Duration, callback: impl FnOnce() + 'static) {
         let generation = self.0.arm(true);
         let slot = Rc::downgrade(&self.0);
@@ -64,7 +55,6 @@ impl Timer {
         });
     }
 
-    /// Run `callback` every `interval` until it breaks. The slot stays set while it runs.
     pub fn repeat(&self, interval: Duration, callback: impl FnMut() -> ControlFlow<()> + 'static) {
         let generation = self.0.arm(true);
         Slot::tick(&self.0, generation, interval, callback);
@@ -94,7 +84,6 @@ impl Slot {
                 return;
             }
             let flow = callback();
-            // The callback may have cancelled or restarted this very slot.
             let Some(slot) = current() else { return };
             match flow {
                 ControlFlow::Continue(()) => Self::tick(&slot, generation, interval, callback),
@@ -104,13 +93,11 @@ impl Slot {
     }
 }
 
-/// Timers under the control of a test: nothing fires until the test advances the clock.
 #[cfg(test)]
 pub mod virtual_time {
     use super::*;
     use std::cell::RefCell;
 
-    /// When it is due, its number and what to call.
     type Scheduled = (Duration, u64, Box<dyn FnOnce()>);
 
     struct Clock {
@@ -124,7 +111,6 @@ pub mod virtual_time {
         static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) };
     }
 
-    /// Virtual time on this thread for as long as the guard lives.
     pub struct VirtualTime(());
 
     impl VirtualTime {
@@ -139,19 +125,6 @@ pub mod virtual_time {
             Self(())
         }
 
-        /// The remaining delays of all scheduled callbacks, cancelled ones included.
-        pub fn pending(&self) -> Vec<Duration> {
-            CLOCK.with_borrow(|clock| {
-                let clock = clock.as_ref().unwrap();
-                clock
-                    .pending
-                    .iter()
-                    .map(|(due, ..)| *due - clock.elapsed)
-                    .collect()
-            })
-        }
-
-        /// Move the clock and run everything that falls due, in order.
         pub fn advance(&self, by: Duration) {
             let end = CLOCK.with_borrow(|clock| clock.as_ref().unwrap().elapsed) + by;
             loop {
@@ -175,7 +148,6 @@ pub mod virtual_time {
 
     impl Drop for VirtualTime {
         fn drop(&mut self) {
-            // Taken out first: a dropped callback may own something that touches the clock.
             drop(CLOCK.take());
         }
     }
@@ -184,7 +156,6 @@ pub mod virtual_time {
         CLOCK.with_borrow(|clock| clock.as_ref().map(|clock| clock.base + clock.elapsed))
     }
 
-    /// Take over the callback in virtual time; give it back in real time.
     pub(super) fn schedule<F: FnOnce() + 'static>(delay: Duration, callback: F) -> Option<F> {
         CLOCK.with_borrow_mut(|clock| {
             let Some(clock) = clock else {

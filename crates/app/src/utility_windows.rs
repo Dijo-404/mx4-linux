@@ -1,5 +1,3 @@
-//! The windows of the local steps: Stopwatch and Tap Tempo, and the system bell.
-
 use std::cell::RefCell;
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -13,7 +11,6 @@ use mx4_core::utilities::{Stopwatch, TapTempo};
 
 use crate::timer::{self, Timer};
 
-/// Both windows are built when they are needed first, and then only hidden and shown.
 pub struct UtilityWindows {
     parent: glib::WeakRef<gtk::Window>,
     stopwatch: RefCell<Option<Rc<StopwatchWindow>>>,
@@ -29,7 +26,6 @@ impl UtilityWindows {
         }
     }
 
-    /// Open the window of the step, or ask the display for a bell, which it may suppress.
     pub fn show(&self, step: &LocalStep) -> Result<()> {
         match step {
             LocalStep::Bell => gdk::Display::default()
@@ -73,7 +69,6 @@ impl UtilityWindows {
     }
 }
 
-/// What both windows consist of.
 struct Parts {
     window: adw::Window,
     label: gtk::Label,
@@ -139,7 +134,6 @@ impl Parts {
     }
 }
 
-/// Hiding it pauses the clock and stops its timer.
 struct StopwatchWindow {
     parts: Parts,
     clock: RefCell<Stopwatch>,
@@ -259,7 +253,6 @@ mod tests {
 
     const TICK: Duration = Duration::from_millis(100);
 
-    /// The only button with this label below `widget`.
     fn button(widget: &impl IsA<gtk::Widget>, label: &str) -> Option<gtk::Button> {
         let widget = widget.as_ref();
         if let Some(button) = widget.downcast_ref::<gtk::Button>()

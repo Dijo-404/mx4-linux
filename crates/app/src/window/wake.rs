@@ -1,11 +1,10 @@
-//! Quiet reads: the battery, changes made on the mouse, and settings lost while it slept.
-
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
+use mx4_core::config::Config;
 use mx4_core::profiles::lost_settings;
 use serde_json::Value;
 
@@ -16,7 +15,6 @@ use super::device::connection;
 use super::{Job, Window};
 
 impl Window {
-    /// The listener outlives a sleep or a power cycle: reapply remembered settings the mouse lost.
     pub(super) fn check_after_wake(&self) {
         if self.demo || self.closed.get() || self.wake_timer.is_set() {
             return;
@@ -44,13 +42,11 @@ impl Window {
             || controller.reconnect_scheduled()
             || controller.reconnect_busy()
         {
-            // The integration is off, or its reconnect replays by itself.
             return ControlFlow::Break(());
         }
         if self.replay_blocked() {
             return ControlFlow::Continue(());
         }
-        // The device page shows already that the store is unreadable.
         let remembered = self.backend.remembered.get(Some(&identity));
         let remembered = remembered.ok().flatten();
         if remembered.is_none() && self.awake().is_some() {
@@ -64,7 +60,7 @@ impl Window {
                 window.polling.set(false);
                 let Ok(scan) = result else { return };
                 let Some(device) = scan.online(&identity).cloned() else {
-                    return; // Asleep again; its next wake checks again.
+                    return;
                 };
                 window
                     .observed_online
@@ -82,7 +78,7 @@ impl Window {
                     return;
                 }
                 if stale {
-                    window.show(scan); // The page still says that the mouse is offline.
+                    window.show(scan);
                 }
                 if lost {
                     window.replay(device);
@@ -109,8 +105,6 @@ impl Window {
         );
     }
 
-    /// Replaying pauses the buttons and rebuilds the page, so it waits for jobs, actions and
-    /// drafts.
     fn replay_blocked(&self) -> bool {
         let editor = self.editor.borrow().clone();
         let profile_name = self.profile_name.borrow().clone();
@@ -122,9 +116,15 @@ impl Window {
             || profile_name.is_some_and(|entry| !entry.text().is_empty())
     }
 
-    /// Every 30 seconds, without disabling the controls or replacing the last notice.
     pub(super) fn refresh_battery(&self) {
         if self.occupied() || self.polling.get() || self.quitting.get() || self.closed.get() {
+            return;
+        }
+        let power_save = |config: Arc<Config>| config.haptic_power_save == Some(true);
+        if !self.widget.is_visible()
+            && self.controller.session.ready()
+            && !self.controller.config().is_some_and(power_save)
+        {
             return;
         }
         let Some(device) = self.awake() else { return };
@@ -150,8 +150,7 @@ impl Window {
                 let battery: Battery = result.unwrap_or_default();
                 window.update_current(|device| device.battery = battery);
                 window.shell.update_battery();
-                // A Bolt receiver keeps its device node while the link is lost. So a poll that
-                // answers again after a failure is the only sign of a wake; the scan replays.
+                // A Bolt receiver keeps its node while the mouse is away: only this answer shows a wake.
                 let observed = window.observed_online.borrow().contains(&connection);
                 if answered && !observed && !window.demo {
                     window.reload();
@@ -160,15 +159,12 @@ impl Window {
         );
     }
 
-    /// The window still shows this mouse in this connection.
     pub(super) fn shows_unit(&self, device: &Arc<Device>) -> bool {
         self.current().is_some_and(|current| {
             current.unit.id == device.unit.id && current.unit.stable_id == device.unit.stable_id
         })
     }
 
-    /// When the window gets the focus: show changes made on the mouse, by the command line or by
-    /// another computer, without a rebuild.
     pub(super) fn resync_settings(&self) {
         let now = timer::now();
         let recent = |last| now.duration_since(last) < Duration::from_secs(10);
@@ -188,7 +184,6 @@ impl Window {
             move || backend.scan(),
             move |window, result| {
                 window.polling.set(false);
-                // The battery poll reports a mouse that cannot be reached.
                 let Ok(scan) = result else { return };
                 if !window.may_resync() || !window.shows_unit(&device) {
                     return;
@@ -210,7 +205,6 @@ impl Window {
             && !self.range_draft()
     }
 
-    /// Show the values of a readback in the present controls.
     fn show_values(&self, live: &Device) {
         let keys: Vec<_> = self.setting_widgets.borrow().keys().cloned().collect();
         for (name, key) in keys {
@@ -222,6 +216,8 @@ impl Window {
                 self.confirm_value(&name, key, value);
             }
         }
+        self.update_current(|device| device.battery = live.battery.clone());
+        self.shell.update_battery();
         self.shell.update_readback();
     }
 }

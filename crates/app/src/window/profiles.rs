@@ -1,5 +1,3 @@
-//! The page of saved mouse profiles.
-
 use std::collections::BTreeMap;
 
 use adw::prelude::*;
@@ -13,7 +11,6 @@ use super::device::text_row;
 use super::{Job, Window};
 
 impl Window {
-    /// Rebuild the page for the shown mouse.
     pub(super) fn add_profiles(&self) {
         clear(&self.shell.profile_controls);
         self.profile_name.take();
@@ -60,7 +57,6 @@ impl Window {
             .label("Check again")
             .valign(gtk::Align::Center)
             .build();
-        // Not `css_classes`, which would replace `text-button` of GTK.
         retry.add_css_class("mx4-secondary");
         retry.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
@@ -136,7 +132,6 @@ impl Window {
             .label("Apply")
             .valign(gtk::Align::Center)
             .build();
-        // In the order of the names.
         let profiles: Vec<_> = profiles.into_values().collect();
         apply.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]

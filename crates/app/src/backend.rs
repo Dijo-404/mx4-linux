@@ -1,5 +1,3 @@
-//! Requests to the mouse, from a worker thread: the device process or the preview's mouse.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,10 +9,8 @@ use serde_json::{Value, json};
 
 use crate::device_process::DeviceProcess;
 
-/// A mouse as the last scan or change confirmed it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Device {
-    /// The connection, the stable ID and the settings.
     #[serde(flatten)]
     pub unit: profiles::Device,
     pub name: String,
@@ -29,7 +25,6 @@ pub struct Device {
 }
 
 impl Device {
-    /// The stable ID, if it is one that settings may be bound to.
     pub fn identity(&self) -> Option<&str> {
         let identity = self.unit.stable_id.as_deref();
         identity.filter(|identity| mx4_core::reporting::valid_identity(identity))
@@ -45,12 +40,10 @@ impl Device {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct Battery {
-    /// The text to show, for example `80%`.
     #[serde(default)]
     pub battery: Option<String>,
     #[serde(default)]
     pub battery_percent: Option<f64>,
-    /// Unix time.
     #[serde(default)]
     pub battery_observed_at: Option<f64>,
 }
@@ -68,7 +61,6 @@ pub struct EasySwitch {
 pub struct Computer {
     pub index: u8,
     pub name: String,
-    /// `None` if the mouse did not say.
     pub paired: Option<bool>,
 }
 
@@ -80,7 +72,6 @@ pub struct Scan {
 }
 
 impl Scan {
-    /// The awake mouse with this stable ID.
     pub fn online(&self, identity: &str) -> Option<&Device> {
         let mut devices = self.devices.iter();
         devices
@@ -97,17 +88,14 @@ pub struct Diagnostic {
     pub permission_denied: bool,
 }
 
-/// A confirmed change.
 #[derive(Clone, Debug)]
 pub struct Written {
     pub reply: WriteReply,
-    /// Why the remembered settings could not follow. The mouse did change, so it is a side note.
     pub remember_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct HostSwitch {
-    /// false if this computer was selected already.
     pub requested: bool,
     pub message: String,
 }
@@ -123,12 +111,10 @@ enum Mouse {
     Scripted(Script),
 }
 
-/// Clone it into every job. All functions block, so never call them on the main thread.
 #[derive(Clone)]
 pub struct Backend {
     mouse: Mouse,
     pub remembered: RememberedSettingsStore,
-    /// Where the ownership journals and their locks are.
     reporting: PathBuf,
 }
 
@@ -145,7 +131,6 @@ impl Backend {
         }
     }
 
-    /// The preview's simulated mouse. It never touches a device.
     pub fn demo(remembered: RememberedSettingsStore, reporting: PathBuf) -> Self {
         Self {
             mouse: Mouse::Demo(Arc::default()),
@@ -154,7 +139,6 @@ impl Backend {
         }
     }
 
-    /// Answer every request with a function of the test.
     #[cfg(test)]
     pub fn scripted(
         self,
@@ -166,7 +150,6 @@ impl Backend {
         }
     }
 
-    /// Send one request of the device protocol and wait for its reply.
     pub fn request(&self, request: Value) -> Result<Value> {
         match &self.mouse {
             Mouse::Process(process) => process.request(request),
@@ -183,7 +166,6 @@ impl Backend {
         reply(self.request(json!({"op": "scan"}))?)
     }
 
-    /// Change one setting of exactly this mouse, and let the remembered settings follow.
     pub fn write(
         &self,
         device: &profiles::Device,
@@ -210,7 +192,6 @@ impl Backend {
         reply(self.request(about("battery", device))?)
     }
 
-    /// Restore button reporting that an earlier run left diverted.
     pub fn recover(&self, device: &profiles::Device) -> Result<()> {
         self.request(about("recover", device)).map(drop)
     }
@@ -221,7 +202,6 @@ impl Backend {
         reply(self.request(request)?)
     }
 
-    /// Apply a saved profile and return the number of changes.
     pub fn apply_profile(
         &self,
         device: &profiles::Device,
@@ -239,7 +219,6 @@ impl Backend {
         )
     }
 
-    /// Reapply the remembered settings of this mouse, if there are any.
     pub fn replay_remembered(
         &self,
         device: &profiles::Device,
@@ -250,7 +229,6 @@ impl Backend {
     }
 }
 
-/// The access of profiles, which remember their changes themselves.
 impl profiles::Backend for Backend {
     fn scan(&mut self) -> Result<Vec<profiles::Device>> {
         let scan = Backend::scan(self)?;
@@ -274,7 +252,6 @@ impl profiles::Backend for Backend {
     }
 }
 
-/// A request that names the mouse by its connection and by its identity.
 fn about(op: &str, device: &profiles::Device) -> Value {
     let mut request = json!({"op": op, "device_id": device.id});
     if let Some(identity) = &device.stable_id {
@@ -287,7 +264,6 @@ fn reply<T: serde::de::DeserializeOwned>(reply: Value) -> Result<T> {
     serde_json::from_value(reply).context("Invalid device response.")
 }
 
-/// An explicitly selected preview, with no physical device access.
 struct DemoMouse {
     device: Value,
 }
@@ -444,7 +420,6 @@ impl Default for DemoMouse {
 }
 
 impl DemoMouse {
-    /// The same requests and replies as the device process.
     fn answer(&mut self, request: &Value) -> Result<Value> {
         let op = request["op"].as_str().unwrap_or_default();
         if op == "scan" {
@@ -509,11 +484,9 @@ mod tests {
     use mx4_device::hidraw::Connection::Bolt;
     use std::sync::mpsc;
 
-    /// A backend whose requests the real device engine answers, with a simulated mouse.
     fn simulated(directory: &std::path::Path, sim: &Sim) -> Backend {
         let (requests, received) = mpsc::channel::<(Value, mpsc::Sender<Value>)>();
         let (sim, journals) = (sim.clone(), directory.join("reporting"));
-        // It ends with the backend.
         std::thread::spawn(move || {
             let mut engine = Engine::new(sim.hardware(), journals, std::io::sink());
             for (request, reply) in received {
@@ -550,7 +523,6 @@ mod tests {
         let unit = &mouse.unit;
         backend.remembered.set_enabled(unit, true).unwrap();
 
-        // The mouse reports the related setting as well, and both are remembered.
         let written = backend
             .write(unit, "smart-shift", &json!(25), None)
             .unwrap();
@@ -572,7 +544,6 @@ mod tests {
         assert!(backend.switch_host(unit, 2).is_err());
         assert!(backend.switch_host(unit, 1).unwrap().requested);
 
-        // Another mouse on the same connection is never touched.
         let mut other = unit.clone();
         other.stable_id = Some("unit:00000000".to_owned());
         assert!(backend.write(&other, "dpi", &json!(1600), None).is_err());
@@ -630,7 +601,6 @@ mod tests {
         assert_eq!(device.unit.settings.len(), 11);
         assert_eq!(device.battery.battery_percent, Some(80.0));
         assert_eq!(device.easy_switch.hosts[2].paired, Some(false));
-        // SmartShift has the range of the real mouse.
         let Domain::Range {
             minimum, maximum, ..
         } = device.setting("smart-shift").unwrap().domain

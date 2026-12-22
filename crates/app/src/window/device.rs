@@ -1,13 +1,15 @@
-//! Reading and showing the mouse, and the jobs that belong to it.
-
 use std::collections::HashSet;
+use std::ffi::CStr;
+use std::fs::File;
+use std::io::{self, Read};
 use std::ops::ControlFlow;
+use std::os::fd::FromRawFd;
 use std::sync::Arc;
 use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::ensure;
-use gtk::{gio, glib};
+use gtk::glib;
 use mx4_core::config::{AssignmentTarget, ButtonAssignment, set_button_assignment};
 
 use crate::backend::{Computer, Device, Diagnostic, Scan};
@@ -17,24 +19,18 @@ use crate::timer;
 
 use super::{Job, Window};
 
-const READING: &str = "Reading connected devices… Wake the mouse if it is asleep.";
+pub(super) const READING: &str = "Reading connected devices… Wake the mouse if it is asleep.";
 
-/// The outcome of a recovery that worked.
 struct Recovery {
-    /// Remembered settings that were applied.
     changes: usize,
-    /// Why they were not. It must not hide the recovery.
     replay_error: Option<String>,
 }
 
 impl Window {
-    /// Read all mice and show them.
     pub fn reload(&self) {
         self.reload_with(None, READING, true);
     }
 
-    /// `notice` stays in the status line afterwards. `recover` allows the recovery and the replay
-    /// of remembered settings for a mouse that was not awake in the last scan.
     pub(super) fn reload_with(&self, notice: Option<String>, message: &str, recover: bool) {
         let backend = self.backend();
         self.job(
@@ -42,8 +38,6 @@ impl Window {
             move || backend.scan(),
             move |window, result| match result {
                 Ok(scan) => {
-                    // Only the readback of the target matters: messages about other receivers or
-                    // mice must not keep the listener off.
                     let target = window.controller.target_identity();
                     let target = target.and_then(|identity| scan.online(&identity));
                     let confirmed = target.is_some_and(|device| {
@@ -53,7 +47,6 @@ impl Window {
                     if window.controller.config().is_none() {
                         window.controller.reconcile_config();
                     }
-                    // Opening the ring or Recover may have loaded a repaired file first.
                     window.show_config();
                     window.show(scan);
                     window.recover_new_connection(recover);
@@ -73,7 +66,6 @@ impl Window {
         );
     }
 
-    /// Remember who is awake, and recover the shown mouse if it was not awake in the last scan.
     fn recover_new_connection(&self, recover: bool) {
         let online: HashSet<_> = self
             .devices()
@@ -92,7 +84,6 @@ impl Window {
             return;
         }
         let operation = self.operation.flag();
-        // After the resumption of a hardware job, which may start the listener.
         timer::after(
             Duration::ZERO,
             glib::clone!(
@@ -112,14 +103,11 @@ impl Window {
         );
     }
 
-    /// Whether a computer switch paused the replays for this mouse.
     pub(super) fn suppresses(&self, identity: &str) -> bool {
         self.replay_suppressed.borrow().as_deref() == Some(identity)
     }
 
-    /// Show a new scan.
     pub(super) fn show(&self, scan: Scan) {
-        // The index belongs to the old list.
         self.current.set(None);
         self.devices
             .replace(scan.devices.into_iter().map(Arc::new).collect());
@@ -127,8 +115,6 @@ impl Window {
         self.render();
     }
 
-    /// Select a device of the last scan and show it: the workspace of an awake mouse, or a page
-    /// about what to do.
     pub(super) fn render(&self) {
         self.current.set(None);
         self.clear_controls();
@@ -200,7 +186,6 @@ impl Window {
         text
     }
 
-    /// Rebuild the device page with the present values and assignments.
     pub fn render_workspace(&self) {
         self.clear_controls();
         self.shell.build_workspace();
@@ -210,27 +195,23 @@ impl Window {
         self.shell.update_route();
     }
 
-    /// Remove the device page and forget its widgets.
-    pub(super) fn clear_controls(&self) {
+    fn clear_controls(&self) {
         self.setting_widgets.take();
         self.shell.clear_workspace();
         crate::widgets::clear(&self.shell.controls);
     }
 
-    /// The values are unknown until the next scan.
     pub(super) fn forget_values(&self) {
         self.current.set(None);
         self.clear_controls();
         self.add_profiles();
     }
 
-    /// A timed-out reply or a partial profile can follow physical changes, so read everything.
     pub(super) fn refresh_after_write(&self, notice: String) {
         self.forget_values();
         self.reload_with(Some(notice), READING, true);
     }
 
-    /// Change the shown device in place; snapshots that others hold stay as they are.
     pub(super) fn update_current(&self, change: impl FnOnce(&mut Device)) {
         let mut devices = self.devices.borrow_mut();
         if let Some(device) = self.current.get().and_then(|index| devices.get_mut(index)) {
@@ -238,25 +219,17 @@ impl Window {
         }
     }
 
-    /// A device node appeared, went away or got other permissions, so look again soon.
-    pub(super) fn node_changed(&self, name: &str, event: gio::FileMonitorEvent) {
-        use gio::FileMonitorEvent as Event;
-        // Every other event is ordinary traffic of the mouse, above all our own requests.
-        let relevant = matches!(
-            event,
-            Event::Created
-                | Event::Deleted
-                | Event::AttributeChanged
-                | Event::MovedIn
-                | Event::MovedOut
-                | Event::Renamed
-        );
-        if relevant && name.starts_with("hidraw") && !self.closed.get() {
+    pub(super) fn nodes_changed(&self, events: &mut impl Read) {
+        let mut buffer = [0; 4096];
+        let mut relevant = false;
+        while let Ok(length @ 1..) = events.read(&mut buffer) {
+            relevant |= buffer[..length].windows(6).any(|name| name == b"hidraw");
+        }
+        if relevant {
             self.schedule_refresh();
         }
     }
 
-    /// Scan in a moment, or right after the job that runs then.
     fn schedule_refresh(&self) {
         if self.refresh_timer.is_set() {
             return;
@@ -273,7 +246,6 @@ impl Window {
                         if window.occupied() {
                             return ControlFlow::Continue(());
                         }
-                        // The reconnect scans and shows the devices itself.
                         if window.demo || !window.controller.reconnect_now() {
                             window.reload();
                         }
@@ -284,7 +256,6 @@ impl Window {
         );
     }
 
-    /// Show how to pair, and look again now or after the running job.
     pub fn add_device(&self) {
         const GUIDANCE: &str = "Pair in your desktop's Bluetooth settings or connect a Logi Bolt receiver, then wake the mouse. Checking connected devices…";
         self.navigate(Route::Home);
@@ -296,7 +267,6 @@ impl Window {
         }
     }
 
-    /// The user chose a mouse of the last scan.
     pub fn select_device(&self, index: usize) {
         if self.closed.get() || self.occupied() {
             return;
@@ -317,8 +287,6 @@ impl Window {
         self.render();
     }
 
-    /// Assign a button in the scope of this application (`None` for General). A running listener
-    /// follows through [`Controller::reconcile_config`](crate::controller::Controller).
     pub fn save_button_assignment(
         &self,
         cid: u16,
@@ -353,14 +321,13 @@ impl Window {
                 Err(error) => {
                     window.local_config_finished(&error.to_string());
                     if window.awake().is_some() {
-                        window.render_workspace(); // The menu still shows the refused choice.
+                        window.render_workspace();
                     }
                 }
             },
         );
     }
 
-    /// Add the rows about remembering, recovery and the computers.
     pub fn add_device_policies(&self, settings: &gtk::Box, computers: &gtk::Box) {
         let Some(device) = self.current() else { return };
         let verified = device.identity().is_some();
@@ -452,8 +419,6 @@ impl Window {
         row
     }
 
-    /// Restore the original buttons of the shown mouse and, with `replay`, its remembered
-    /// settings. `automatic` recoveries do nothing where only the user may decide.
     pub(super) fn recover_current(&self, replay: bool, automatic: bool) {
         let controller = &self.controller;
         if controller.starting() || controller.session.running() {
@@ -518,7 +483,6 @@ impl Window {
     fn recovered(&self, recovery: &Recovery) {
         self.controller.recovered();
         if self.integration_warning.is_revealed() {
-            // This drops the old error of the listener, but keeps one of the configuration.
             self.controller.reconcile_config();
             let error = self.controller.error();
             self.controller
@@ -559,7 +523,6 @@ impl Window {
                 } else {
                     "Remembered settings disabled."
                 }),
-                // The new page shows whether they are remembered.
                 Err(error) => window.reload_with(Some(error.to_string()), READING, true),
             },
         );
@@ -578,7 +541,6 @@ impl Window {
             move |window, result| match result {
                 Ok(switch) => {
                     if switch.requested {
-                        // Only a sent switch ends the integration and automatic replays.
                         window.replay_suppressed.replace(identity);
                         window.controller.stop(false);
                     }
@@ -591,7 +553,23 @@ impl Window {
     }
 }
 
-/// The verified mouse and how it is connected.
+// Not a `GFileMonitor`: it also wakes for every write to a node, and `/dev/null` alone gets many.
+pub(super) fn watch_nodes(directory: &CStr) -> io::Result<File> {
+    // SAFETY: it takes no pointers, and its result is checked.
+    let descriptor = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+    if descriptor < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the descriptor is new, so nothing else owns it.
+    let events = unsafe { File::from_raw_fd(descriptor) };
+    let changes = libc::IN_CREATE | libc::IN_DELETE | libc::IN_ATTRIB | libc::IN_MOVE;
+    // SAFETY: `directory` is NUL-terminated and outlives the call.
+    if unsafe { libc::inotify_add_watch(descriptor, directory.as_ptr(), changes) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(events)
+}
+
 pub(super) fn connection(device: &Device) -> Option<(String, String)> {
     Some((device.identity()?.to_owned(), device.unit.id.clone()))
 }
@@ -603,7 +581,6 @@ fn described(diagnostic: &Diagnostic) -> String {
     }
 }
 
-/// A row whose texts may contain anything.
 pub(super) fn text_row(title: &str, subtitle: &str) -> adw::ActionRow {
     adw::ActionRow::builder()
         .use_markup(false)

@@ -1,12 +1,3 @@
-//! A controller without a display or a mouse, for the tests of its modules.
-//!
-//! ```ignore
-//! fixture(|test| {
-//!     test.controller.open_ring(false, false);
-//!     test.settle(|| test.ring.visible());
-//! });
-//! ```
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
@@ -33,19 +24,14 @@ pub struct Fixture<'a> {
     pub controller: Rc<Controller>,
     pub host: Rc<FakeHost>,
     pub ring: Rc<FakeRing>,
-    /// Records what the session sends. Answer with [`Controller::receive`].
     pub process: Arc<DeviceProcess>,
-    /// Has the windows 7 "editor", which is focused, and 8 "browser".
     pub niri: FakeNiri,
-    /// The applications that steps launched; the harmless step for tests.
     pub launched: Arc<Mutex<Vec<String>>>,
-    /// Timers fire only when the test advances it.
     pub time: VirtualTime,
     context: &'a glib::MainContext,
 }
 
 impl Fixture<'_> {
-    /// Run the main loop until workers and messages have had their effect.
     #[track_caller]
     pub fn settle(&self, condition: impl Fn() -> bool) {
         let started = std::time::Instant::now();
@@ -58,7 +44,6 @@ impl Fixture<'_> {
     }
 }
 
-/// Run a test with a mouse that is awake and `desktop.json` not written yet.
 pub fn fixture(test: impl FnOnce(&Fixture)) {
     main_loop(|context| {
         let time = VirtualTime::new();
@@ -78,7 +63,6 @@ pub fn fixture(test: impl FnOnce(&Fixture)) {
         let process = Arc::new(DeviceProcess::recorder(move |message| {
             mailbox.push(Message::Device(message));
         }));
-        // A real identity, because the integration refuses the preview's.
         let mut device = setup.backend.scan().unwrap().devices.remove(0);
         device.unit.id = "mouse".to_owned();
         device.unit.stable_id = Some("unit:a1b2c3d4".to_owned());
@@ -126,19 +110,15 @@ pub struct FakeHost {
     pub busy: Cell<bool>,
     job: RefCell<Option<(Work, Done)>>,
     pub shown: RefCell<Option<Scan>>,
-    /// The names of the other functions that were called, in order.
     pub calls: RefCell<Vec<&'static str>>,
-    /// Called for every change of the status, to look at the controller at that moment.
     pub status: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl FakeHost {
-    /// Whether a reconnect job waits.
     pub fn has_job(&self) -> bool {
         self.job.borrow().is_some()
     }
 
-    /// Run the waiting reconnect job here, as the window's worker and main loop would.
     pub fn run_job(&self) {
         let (work, done) = self.job.take().expect("a waiting job");
         let result = work();
@@ -193,7 +173,6 @@ impl Host for FakeHost {
     }
 
     fn update_desktop_status(&self) {
-        // Too frequent to record; tests read `Controller::message`.
         if let Some(status) = &*self.status.borrow() {
             status();
         }
@@ -233,21 +212,17 @@ pub struct FakeRing {
     pub visible: Cell<bool>,
     pub preview: Cell<bool>,
     pub yielded: Cell<bool>,
-    /// The assignments of the last invocation.
     pub config: RefCell<Option<Config>>,
     callbacks: RefCell<Option<RingCallbacks>>,
 }
 
 impl FakeRing {
-    /// Choose an action like a click: the ring closes first.
     pub fn choose(&self, action_id: &str) {
         self.visible.set(false);
-        // The controller keeps the ring, so the callbacks stay in place meanwhile.
         let callbacks = self.callbacks.borrow();
         (callbacks.as_ref().expect("a created ring").selected)(action_id);
     }
 
-    /// Move to another face.
     pub fn hover(&self) {
         (self
             .callbacks
@@ -257,7 +232,6 @@ impl FakeRing {
             .hovered)();
     }
 
-    /// Turn the wheel by one step.
     pub fn adjust(&self, action_id: &str, direction: Direction) -> bool {
         let callbacks = self.callbacks.borrow();
         (callbacks.as_ref().expect("a created ring").adjusted)(action_id, direction)

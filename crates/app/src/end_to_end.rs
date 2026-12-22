@@ -1,9 +1,3 @@
-//! The whole application with a simulated mouse: the real window, controller, session and ring in
-//! this process, and the real loop of the device process in a child.
-//!
-//! The child is this test program again. It has the mouse of `mx4-device`'s tests, which the test
-//! uses over a socket: a line with a command, answered with a line with the state of the mouse.
-
 use std::cell::RefCell;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -36,19 +30,16 @@ use crate::window::Window;
 
 const PANEL: u16 = 416;
 const BACK: u16 = 83;
-/// Names the socket of the mouse and makes [`the_device_process`] more than an empty test.
 const SOCKET: &str = "MX4_LINUX_SIMULATED_MOUSE";
-/// The home of the child, for `child`, which cannot capture it.
 static HOME: OnceLock<PathBuf> = OnceLock::new();
 
 fn child() -> Command {
     let home = HOME.get().unwrap();
     let mut command = Command::new("sh");
-    // The test harness writes to the standard output as well, so the protocol gets another one.
+    // The test harness writes to stdout, and one test thread is the main thread, which blocks signals.
     command
         .args(["-c", r#"exec "$0" "$@" 3>&1 >/dev/null"#])
         .arg(std::env::current_exe().unwrap())
-        // With one thread the test runs on the main thread, where it can block the signals.
         .args(["--exact", "end_to_end::the_device_process", "--ignored"])
         .args(["--nocapture", "--test-threads=1"])
         .env_clear()
@@ -90,10 +81,8 @@ fn the_device_process() {
     engine.run(input, signals).unwrap();
 }
 
-/// The simulated mouse in real time.
 struct Live {
     sim: Sim,
-    /// Readable when the mouse did something by itself.
     noticed: Arc<UnixStream>,
 }
 
@@ -110,7 +99,6 @@ impl Transport for Live {
         self.sim.read(timeout)
     }
 
-    /// Waits that the simulation skipped count as well.
     fn now(&self) -> Instant {
         Instant::now() + self.sim.elapsed()
     }
@@ -126,13 +114,11 @@ fn obey(mut test: UnixStream, sim: &Sim, mut notice: UnixStream) {
         match command.as_str() {
             "press" => sim.lock().press(PANEL),
             "release" => sim.lock().release(PANEL),
-            // Switched off: it also forgets a setting.
             "sleep" => {
                 let mut mouse = sim.lock();
                 mouse.forget = |mouse| mouse.dpi = 1000;
                 mouse.sleep(Sleep::Refused(9));
                 drop(mouse);
-                // Until the listener looks after the mouse again.
                 while sim.clone().read(Duration::from_secs(5)).unwrap().is_some() {}
             }
             "wake" => sim.lock().wake(),
@@ -144,11 +130,9 @@ fn obey(mut test: UnixStream, sim: &Sim, mut notice: UnixStream) {
     }
 }
 
-/// The test's end of the socket.
 struct Mouse(RefCell<BufReader<UnixStream>>);
 
 impl Mouse {
-    /// Do something and return the state of the mouse after it.
     fn tell(&self, command: &str) -> Value {
         let mut socket = self.0.borrow_mut();
         writeln!(socket.get_mut(), "{command}").unwrap();
@@ -166,7 +150,6 @@ fn is_diverted(state: &Value) -> bool {
     state["reporting"][PANEL.to_string()][0] != 0
 }
 
-/// Click the face of the open ring with this text.
 #[track_caller]
 fn choose(text: &str) {
     fn find(widget: &gtk::Widget, text: &str) -> Option<gtk::Button> {
@@ -232,7 +215,6 @@ fn a_mouse_from_enable_to_quit() {
             executor: Arc::new(executor),
             directory: None,
         };
-        // Harmless actions only.
         let mut document = default_config();
         for (id, action) in &mut document.actions {
             action.steps = vec![Step::Application {
@@ -257,11 +239,9 @@ fn a_mouse_from_enable_to_quit() {
         assert_eq!(device.identity(), Some(IDENTITY));
         let remembered = &window.backend().remembered;
         remembered.set_enabled(&device.unit, true).unwrap();
-        // The first contact also looks for buttons that an earlier session left behind.
         pump(|| window.status.text() == "Previous button reporting restored.");
         assert!(!mouse.is_diverted());
 
-        // Until then, a press could still mean the assignments of another application.
         let listening =
             || controller.session.ready() && controller.assignments_current() && !window.busy();
         controller.start(false);
@@ -270,7 +250,6 @@ fn a_mouse_from_enable_to_quit() {
         assert_eq!(records(&journals), 1);
         assert!(controller.message().starts_with("Enabled"));
 
-        // The panel opens the ring for the focused window, and a click there runs an action.
         mouse.tell("press");
         pump(|| controller.ring_visible());
         mouse.tell("release");
@@ -281,21 +260,18 @@ fn a_mouse_from_enable_to_quit() {
         assert!(controller.message().starts_with("Completed"));
         assert_eq!(niri.niri.focused_window().unwrap().window_id, 7);
 
-        // A setting changes while the listener keeps the mouse...
         let setting = |name: &str| window.awake().unwrap().setting(name).unwrap().clone();
         window.change(&setting("dpi"), json!(1600), None);
         pump(|| !window.busy());
         assert_eq!(setting("dpi").value, 1600);
         assert_eq!(mouse.tell("state")["dpi"], 1600);
         assert!(controller.session.ready());
-        // ...and a mapping pauses it.
         let session = controller.session.id();
         window.change(&setting("reprogrammable-keys"), json!(86), Some(BACK));
         pump(|| controller.session.id() != session && listening());
         assert_eq!(mouse.tell("state")["reporting"][BACK.to_string()][1], 86);
         assert!(mouse.is_diverted());
 
-        // It sleeps, loses the diversion and its DPI, and gets both back.
         mouse.tell("sleep");
         pump(|| controller.message().starts_with("The mouse is asleep"));
         let awake = mouse.tell("wake");
@@ -313,7 +289,6 @@ fn a_mouse_from_enable_to_quit() {
         assert!(!mouse.is_diverted());
         assert_eq!(records(&journals), 0);
 
-        // Quit gives the buttons back as well, and the device process ends.
         controller.start(false);
         pump(listening);
         assert!(mouse.is_diverted());
