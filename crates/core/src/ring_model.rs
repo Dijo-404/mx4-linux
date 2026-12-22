@@ -54,6 +54,12 @@ pub struct RingGeometry {
     pub scale: f64,
 }
 
+impl Default for RingGeometry {
+    fn default() -> Self {
+        Self { scale: 1.0 }
+    }
+}
+
 impl RingGeometry {
     pub fn new(percent: u16) -> Result<Self> {
         ensure!(
@@ -148,6 +154,20 @@ pub struct RingState {
     y: f64,
 }
 
+impl Default for RingState {
+    fn default() -> Self {
+        Self {
+            motion_gain: 0.45,
+            deadzone: 24.0,
+            visible: false,
+            held: false,
+            selected: None,
+            x: 0.0,
+            y: 0.0,
+        }
+    }
+}
+
 impl RingState {
     pub fn new(motion_gain: f64, deadzone: f64) -> Result<Self> {
         ensure!(
@@ -161,11 +181,7 @@ impl RingState {
         Ok(Self {
             motion_gain,
             deadzone,
-            visible: false,
-            held: false,
-            selected: None,
-            x: 0.0,
-            y: 0.0,
+            ..Self::default()
         })
     }
 
@@ -571,6 +587,23 @@ mod tests {
             (100.0, f64::INFINITY),
         ] {
             assert_eq!(button_at(x, y), None);
+        }
+    }
+
+    #[test]
+    fn group_children_never_touch_another_face() {
+        for (slot, count) in (0..8).flat_map(|slot| (1..=6).map(move |count| (slot, count))) {
+            let children = child_layout(slot, count, None);
+            for (index, (x, y)) in children.iter().enumerate() {
+                assert!(close((x - CENTER_X).hypot(y - CENTER_Y), CHILD_ORBIT));
+                let apart = |(cx, cy): Point| (x - cx).hypot(y - cy);
+                assert!((0..8).all(|root| {
+                    let (dx, dy) = button_center(root);
+                    apart((CENTER_X + dx, CENTER_Y + dy)) > CHILD_RADIUS + BUTTON_RADIUS
+                }));
+                let mut siblings = children[..index].iter();
+                assert!(siblings.all(|&sibling| apart(sibling) > CHILD_RADIUS * 2.0));
+            }
         }
     }
 
