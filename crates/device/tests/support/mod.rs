@@ -397,6 +397,8 @@ pub enum Fault {
     Refuse(u8),
     /// These reply bytes instead of the real ones; the mouse does nothing.
     Answer(Vec<u8>),
+    /// Something else happens just before the mouse handles the request as usual.
+    Meanwhile(fn(&mut State)),
 }
 
 struct Planned {
@@ -579,6 +581,9 @@ impl State {
             on_write(report);
         }
         let fault = self.planned_fault(feature, function);
+        if let Some(Fault::Meanwhile(action)) = fault {
+            action(self);
+        }
         match self.asleep {
             Some(Sleep::Refused(code)) if self.connection == Connection::Bolt => {
                 return self.push(refuse(code));
@@ -591,7 +596,9 @@ impl State {
             Some(Fault::Refuse(code)) => return self.push(refuse(*code)),
             Some(Fault::Reject(code)) => Err(*code),
             Some(Fault::Answer(data)) => Ok(Some(data.clone())),
-            Some(Fault::LoseReply) | None => self.mouse.call(feature, function, &params),
+            Some(Fault::LoseReply | Fault::Meanwhile(_)) | None => {
+                self.mouse.call(feature, function, &params)
+            }
         };
         if (feature, function) == (0x1814, 0x10) {
             // It leaves for the other computer.
