@@ -79,7 +79,12 @@ sudo dnf install git gcc pkgconf-pkg-config cargo gtk4-devel libadwaita-devel gt
 sudo apt install git build-essential pkg-config cargo libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
 ```
 
-Rust 1.92 or later is required. On Ubuntu 24.04, whose Rust is older and which has no gtk4-layer-shell, run `sudo ./scripts/setup-ubuntu.sh` in the checkout and install Rust with [rustup](https://rustup.rs).
+Rust 1.92 or later is required. On Ubuntu 24.04, whose Rust is older and which has no gtk4-layer-shell, install Rust with [rustup](https://rustup.rs), then run this in the checkout. The last command builds a pinned gtk4-layer-shell and installs it to `/usr/local` with `sudo`:
+
+```bash
+sudo apt install git build-essential pkg-config curl libgtk-4-dev libadwaita-1-dev libwayland-dev meson ninja-build wayland-protocols
+cargo xtask layer-shell
+```
 
 ```bash
 git clone https://github.com/Dijo-404/mx4-linux.git
@@ -88,7 +93,7 @@ cd mx4-linux
 cargo run --release -- gui --demo     # or only try it
 ```
 
-`install.sh` in a checkout takes the same options, except `--ref`. It compiles with `scripts/package.sh` and installs the result to the same folder as a release; the checkout is not needed afterwards. A checkout build uses the system's gtk4-layer-shell.
+`install.sh` in a checkout takes the same options, except `--ref`. It compiles with `cargo xtask package` and installs the result to the same folder as a release; the checkout is not needed afterwards. A checkout build uses the system's gtk4-layer-shell.
 
 ## Interface font
 

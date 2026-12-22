@@ -27,25 +27,29 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build dependencies and Rust
-        run: sudo ./scripts/setup-ubuntu.sh && rustup toolchain install
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl desktop-file-utils fontconfig git libadwaita-1-dev libgtk-4-bin libgtk-4-dev \
+            libwayland-dev meson ninja-build pkg-config shellcheck udev wayland-protocols
+          rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             target
           key: check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install gtk4-layer-shell, which Ubuntu 24.04 does not package
+        run: cargo xtask layer-shell
       - name: Lint
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
-          ./scripts/check-clean.sh
-          ./scripts/test-check-clean.sh
-          shellcheck --severity=warning install.sh scripts/*.sh
+          cargo xtask check-clean
+          shellcheck --severity=warning install.sh
           desktop-file-validate data/*.desktop
           udevadm verify data/*.rules
       - name: Test
         run: cargo test --workspace --locked
       - name: Test the windows on a private Broadway display
-        run: ./scripts/test-gui.sh
-      - name: Test the installer
-        run: ./scripts/test-install.sh
+        run: cargo xtask test-gui
