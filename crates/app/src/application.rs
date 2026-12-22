@@ -1,6 +1,7 @@
 //! The GTK application: one instance per user, its command line, signals and its one window.
 
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::time::Duration;
@@ -67,7 +68,7 @@ impl Instance {
             Ok(window) => window,
             Err(error) => {
                 // Only the first instance builds a window, so this is the terminal of the user.
-                eprintln!("mx4-linux: {error}");
+                let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
                 return glib::ExitCode::FAILURE;
             }
         };
@@ -173,7 +174,9 @@ pub fn run(options: Options) -> glib::ExitCode {
         instance,
         move |application| match instance.ensure_window(application) {
             Ok((window, _)) => window.widget.present(),
-            Err(error) => eprintln!("mx4-linux: {error}"),
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
+            }
         }
     ));
     application.connect_shutdown(glib::clone!(
@@ -218,6 +221,7 @@ mod tests {
 
     /// Any strong reference cycle between window, shell, controller and handlers fails this.
     #[test]
+    #[ignore = "needs a display"]
     fn the_preview_opens_reads_its_mouse_and_leaves_nothing_behind() {
         gui(|| {
             let application = application();

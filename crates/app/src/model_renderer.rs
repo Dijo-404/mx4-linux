@@ -7,6 +7,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
+    io::Write as _,
     rc::Rc,
     sync::OnceLock,
 };
@@ -841,7 +842,11 @@ mod imp {
         }
 
         pub(crate) fn fail(&self, error: String) {
-            eprintln!("Native mouse rendering unavailable: {error}");
+            // This runs in a GLib callback, where the panic of eprintln! without a reader aborts.
+            let _ = writeln!(
+                std::io::stderr(),
+                "Native mouse rendering unavailable: {error}"
+            );
             self.failure.replace(Some(error));
             self.ready.set(false);
             let callback = self.on_failure.borrow().clone();
@@ -946,8 +951,10 @@ impl ModelRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mouse_view::tests::{gui, pump};
+    use crate::mouse_view::tests::{assert_no_opengl, gui, pump};
 
+    /// `None` on a display without OpenGL.
+    #[track_caller]
     fn shown(width: i32, height: i32) -> Option<(ModelRenderer, gtk::Window)> {
         let renderer = ModelRenderer::default();
         let window = gtk::Window::builder()
@@ -958,7 +965,7 @@ mod tests {
         window.present();
         pump(|| renderer.ready() || renderer.failure().is_some());
         if let Some(failure) = renderer.failure() {
-            eprintln!("Skipped: {failure}");
+            assert_no_opengl(&failure);
             window.destroy();
             return None;
         }
@@ -993,6 +1000,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_textured_frame_changes_with_rotation() {
         gui(|| {
             let Some((renderer, window)) = shown(500, 420) else {
@@ -1012,6 +1020,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn projection_follows_pose_and_zoom_without_a_display() {
         gui(|| {
             let renderer = ModelRenderer::default();
@@ -1030,6 +1039,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_new_context_reloads_the_resources() {
         gui(|| {
             let Some((renderer, window)) = shown(300, 300) else {
@@ -1051,6 +1061,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn renderers_share_textures_until_the_last_one_releases() {
         gui(|| {
             let Some((first, window)) = shown(500, 420) else {
@@ -1073,6 +1084,39 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
+    fn a_deferred_failure_reaches_the_host() {
+        gui(|| {
+            let renderer = ModelRenderer::default();
+            let failures = Rc::new(Cell::new(0));
+            let counter = failures.clone();
+            renderer.connect_failure(move || counter.set(counter.get() + 1));
+            renderer.imp().defer_failure("Simulated".to_owned());
+            assert_eq!(failures.get(), 0);
+            pump(|| failures.get() > 0);
+            assert_eq!(renderer.failure().unwrap(), "Simulated");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_failure_without_a_reader_of_stderr_does_not_abort() {
+        let (reader, stderr) = std::io::pipe().unwrap();
+        drop(reader);
+        // The test harness captures stderr, so the test above runs in a process of its own.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg("model_renderer::tests::a_deferred_failure_reaches_the_host")
+            .stderr(stderr)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{}: {report}", output.status);
+        assert!(report.contains("1 passed"), "{report}");
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_failure_reaches_the_host_after_the_frame() {
         gui(|| {
             let Some((renderer, window)) = shown(300, 300) else {
