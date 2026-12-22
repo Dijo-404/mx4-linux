@@ -1,16 +1,11 @@
-//! Thumb wheel (0x2150) fields and its temporary diversion.
-
 use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 
 use crate::{errors::HidppError, features::THUMB_WHEEL, hidpp::Device};
 
-/// Touch and proximity in the second status byte; they change by themselves and are not configuration.
-const LIVE_BITS: u8 = 0x06;
-/// Diversion in the first status byte.
+const TOUCH_AND_PROXIMITY: u8 = 0x06;
 const DIVERTED: u8 = 0x01;
 
-/// Reporting mode and direction, as the mouse has them now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Status(pub [u8; 2]);
 
@@ -70,9 +65,6 @@ pub fn read_info(dev: &mut Device) -> Result<Info> {
     Ok(info)
 }
 
-/// Turn diversion on or off for exactly this mouse and confirm it with a fresh read.
-///
-/// Every other bit keeps its current value, not the value from an earlier snapshot.
 pub fn write_owned(dev: &mut Device, diverted: bool, identity: &str) -> Result<Status> {
     let before = read_status(dev)?;
     dev.require_identity(Some(identity))?;
@@ -84,7 +76,8 @@ pub fn write_owned(dev: &mut Device, diverted: bool, identity: &str) -> Result<S
     let after = read_status(dev)?;
     dev.require_identity(Some(identity))?;
     ensure!(
-        after.0[0] == desired[0] && after.0[1] & !LIVE_BITS == desired[1] & !LIVE_BITS,
+        after.0[0] == desired[0]
+            && after.0[1] & !TOUCH_AND_PROXIMITY == desired[1] & !TOUCH_AND_PROXIMITY,
         "Thumb reporting mutation/restoration was not confirmed; recovery remains pending."
     );
     Ok(after)

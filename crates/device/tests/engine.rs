@@ -1,5 +1,3 @@
-//! The device process against the simulated mouse and the recordings of the Python workers.
-
 mod support;
 
 use std::{
@@ -27,12 +25,10 @@ fn golden(file: &str) -> Result<Scenarios> {
     Ok(serde_json::from_str(file)?)
 }
 
-/// An engine without a reader for its events.
 fn engine(sim: &Sim, journals: &Path) -> Engine {
     Engine::new(sim.hardware(), journals, std::io::sink())
 }
 
-/// Where the ownership record of the simulated mouse is.
 fn journal(directory: &Path) -> Result<Option<Json>> {
     for entry in fs::read_dir(directory)? {
         let path = entry?.path();
@@ -46,7 +42,6 @@ fn journal(directory: &Path) -> Result<Option<Json>> {
     Ok(None)
 }
 
-/// Leave the record that a crashed session left.
 fn write_journal(directory: &Path, record: &Json) -> Result<()> {
     let ownership = Ownership::acquire(IDENTITY, directory)?;
     let word = |value: &Json| {
@@ -76,7 +71,6 @@ fn without_time(response: &Json) -> Json {
         let time = entry
             .as_object_mut()
             .and_then(|entry| entry.shift_remove("battery_observed_at"));
-        // An exact charge has a time, and nothing else has.
         if let Some(time) = time {
             assert_eq!(time.is_null(), entry["battery_percent"].is_null());
         }
@@ -89,7 +83,6 @@ fn without_time(response: &Json) -> Json {
     response
 }
 
-/// Repeat a recorded request and compare the reply, the changes sent, the mouse and the journal.
 fn compare(
     name: &str,
     scenario: &Json,
@@ -130,7 +123,7 @@ fn compare(
         .filter(|item| item[1] == ">" && item[4] == "write")
         .filter_map(|item| {
             let mut report = item[2].as_str()?.to_owned();
-            report.replace_range(7..8, "9"); // Our software ID.
+            report.replace_range(7..8, &format!("{SOFTWARE_ID:x}"));
             Some(report)
         })
         .collect();
@@ -148,7 +141,6 @@ fn compare(
     Ok(())
 }
 
-/// The entry of a mouse that does not answer.
 fn offline(id: &str, path: &str, number: u8) -> Json {
     json!({
         "id": id, "name": "MX Master 4", "online": false, "path": path, "number": number, "battery": null,
@@ -166,7 +158,6 @@ fn scans_equal_the_recordings() -> Result<()> {
     for (name, scenario) in golden(include_str!("golden/scan.json"))? {
         let mut expected = scenario["response"].clone();
         let lost = |id, path, number| json!({"ok": true, "devices": [offline(id, path, number)], "diagnostics": []});
-        // Python lost these two mice; they are listed as offline now.
         match name.as_str() {
             "no_device" => continue,
             "asleep_error_8" => expected = lost(BOLT_ID, "/dev/hidraw7", 2),
@@ -232,7 +223,6 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
     const DPI: u16 = 0x2201;
     for (name, scenario) in golden(include_str!("golden/errors.json"))? {
         let mut expected = scenario["response"].clone();
-        // Python passed on the text of the raw exception, or hid the setting without a word.
         let readable = match name.as_str() {
             "error20_scan_dpi" => Some(
                 "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F29)",
@@ -262,7 +252,6 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
                      (HID++ error 0x05, request 0x1139)"
                         .into();
             }
-            // Python kept half of the settings and one diagnostic for each of the others.
             "receiver_unplugged" => {
                 expected["devices"] = json!([offline(BOLT_ID, "/dev/hidraw7", 2)]);
                 expected["diagnostics"] = diagnostic(
@@ -295,7 +284,6 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
                 "error10_scan_dpi" => state.fail(DPI, 0x20, 0, 1, Fault::Refuse(9)),
                 "lost_scan_dpi" => state.fail(DPI, 0x20, 0, 1, Fault::LoseRequest),
                 "lost_scan_smart_shift" => state.fail(0x2111, 0x10, 0, 1, Fault::LoseRequest),
-                // Lookups in order: name, battery, identity, both channels, then the settings.
                 "lost_scan_lookup" => state.fail(0, 0x00, 5, 1, Fault::LoseRequest),
                 "lost_scan_ping" => state.fail(0, 0x10, 0, 1, Fault::LoseRequest),
                 "lost_scan_identity" => state.fail(0x0003, 0x00, 0, 1, Fault::LoseRequest),
@@ -327,7 +315,6 @@ fn failures_equal_the_recordings_with_readable_texts() -> Result<()> {
     Ok(())
 }
 
-/// Everything the engine wrote, line by line.
 #[derive(Clone, Default)]
 struct Output(Rc<RefCell<Vec<u8>>>);
 
@@ -351,7 +338,6 @@ impl Output {
     }
 }
 
-/// A session under test. The directory of its journal disappears with it.
 struct Fixture {
     sim: Sim,
     engine: Engine,
@@ -423,7 +409,6 @@ fn settings_work_while_the_buttons_report_on_the_same_handle() -> Result<()> {
         scan["devices"][0]["settings"].as_array().map(Vec::len),
         Some(11)
     );
-    // Reported during the scan, not after it.
     assert_eq!(fixture.output.take()?, [button(416, true)]);
 
     fixture.sim.lock().release(416);
@@ -435,7 +420,6 @@ fn settings_work_while_the_buttons_report_on_the_same_handle() -> Result<()> {
         json!({"id": 1, "op": "battery", "device_id": BOLT_ID, "expected_stable_id": IDENTITY});
     assert_eq!(fixture.engine.handle(&battery)["battery_percent"], 85);
 
-    // These would change what the session has to restore.
     let mut remap = write("reprogrammable-keys", json!(86));
     remap["key"] = 83.into();
     let mut switch = battery.clone();
@@ -464,7 +448,6 @@ fn settings_work_while_the_buttons_report_on_the_same_handle() -> Result<()> {
         [json!({"type": "stopped", "restored": true, "session": 7})]
     );
     fixture.assert_restored()?;
-    // The handle was closed with the session, and the process goes on.
     assert_eq!(
         fixture.engine.handle(&write("dpi", json!(800)))["value"],
         800
@@ -559,7 +542,6 @@ fn an_unplugged_receiver_ends_the_session_but_not_the_process() -> Result<()> {
     let scan = fixture.engine.handle(&json!({"id": 1, "op": "scan"}));
     assert_eq!(scan["devices"], json!([]));
 
-    // Plugged in again, still diverted: the next session restores first and then diverts again.
     fixture.sim.lock().unplugged = false;
     assert!(journal(fixture.journals.path())?.is_some());
     fixture.listen()?;
@@ -573,7 +555,6 @@ fn a_mouse_that_falls_asleep_during_a_scan_costs_one_timeout() -> Result<()> {
     let journals = tempfile::tempdir()?;
     let mut engine = engine(&sim, journals.path());
     let scan = json!({"id": 1, "op": "scan"});
-    // Every request after the first setting is lost.
     for (feature, function) in [(0x2111, 0x10), (0x0000, 0x10)] {
         let skip = usize::from(feature == 0);
         sim.lock()
@@ -589,6 +570,22 @@ fn a_mouse_that_falls_asleep_during_a_scan_costs_one_timeout() -> Result<()> {
         diagnostic("smart-shift: smart-shift: no live value received")
     );
     assert_eq!(sim.elapsed(), Duration::from_secs(8));
+    Ok(())
+}
+
+#[test]
+fn one_unreadable_setting_hides_nothing_else() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    let journals = tempfile::tempdir()?;
+    let other_control = Fault::Answer(vec![0, 80, 0, 0, 0]);
+    sim.lock().fail(0x1B04, 0x20, 1, 1, other_control);
+    let reply = engine(&sim, journals.path()).handle(&json!({"id": 1, "op": "scan"}));
+    assert_eq!(
+        reply["diagnostics"],
+        diagnostic("reprogrammable-keys: Reporting reply identifies another control: 80")
+    );
+    let settings = reply["devices"][0]["settings"].as_array();
+    assert_eq!(settings.map(Vec::len), Some(10));
     Ok(())
 }
 
@@ -661,7 +658,6 @@ fn invalid_requests_change_nothing() -> Result<()> {
         assert_eq!(engine.handle(&request)["ok"], false, "{index}");
     }
     assert_eq!(sim.writes(), Vec::<Vec<u8>>::new());
-    // A write without an expected identity belongs to the mouse that answers now.
     assert_eq!(engine.handle(&without("expected_stable_id"))["ok"], true);
     Ok(())
 }
@@ -671,7 +667,6 @@ fn a_related_setting_that_cannot_be_discovered_needs_a_refresh() -> Result<()> {
     let sim = Sim::new(Bolt);
     let journals = tempfile::tempdir()?;
     let mut engine = engine(&sim, journals.path());
-    // Lookups: name, identity, the torque's wheel feature, then the older one for the wheel mode.
     sim.lock().fail(0, 0x00, 3, 1, Fault::LoseRequest);
     let reply = engine.handle(&write("scroll-ratchet-torque", json!(60)));
     assert_eq!(
@@ -681,7 +676,6 @@ fn a_related_setting_that_cannot_be_discovered_needs_a_refresh() -> Result<()> {
     Ok(())
 }
 
-/// Runs something when a message passes, and may refuse the message.
 struct Watch<F>(F);
 
 impl<F: FnMut(&str) -> io::Result<()>> Write for Watch<F> {
@@ -695,7 +689,6 @@ impl<F: FnMut(&str) -> io::Result<()>> Write for Watch<F> {
     }
 }
 
-/// The ends of the input and signal pipes that the parent process holds.
 fn pipes() -> Result<((PipeReader, PipeWriter), (PipeReader, PipeWriter))> {
     Ok((io::pipe()?, io::pipe()?))
 }
@@ -761,7 +754,6 @@ fn a_signal_or_a_vanished_window_restores_the_buttons() -> Result<()> {
         });
         fixture.engine = Engine::new(fixture.sim.hardware(), fixture.journals.path(), output);
         writeln!(parent, "{LISTEN}")?;
-        // Returns although the input stays open.
         fixture.engine.run(input, signals)?;
         assert!(*seen.borrow());
         fixture.assert_restored()?;

@@ -1,5 +1,3 @@
-//! Raw HID reports through /dev/hidraw*, found through /sys/class/hidraw.
-
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -14,26 +12,21 @@ use std::{
 
 use crate::hidpp::{Channel, SOFTWARE_ID};
 
-/// Where the kernel lists HID devices.
 pub const SYSTEM_CLASS: &str = "/sys/class/hidraw";
 const LOGITECH: u32 = 0x046D;
 const BOLT_RECEIVER: u32 = 0xC548;
-/// MX Master 4 and its Business/Mac variants, over Bluetooth and in the records of a receiver.
-pub(crate) const PRODUCTS: [u32; 2] = [0xB042, 0xB048];
+pub(crate) const MX_MASTER_4_PRODUCTS: [u32; 2] = [0xB042, 0xB048];
 const USB: u32 = 3;
 const BLUETOOTH: u32 = 5;
+const LONG_ITEM: u8 = 0xFE;
 const RETRY_DELAY: Duration = Duration::from_millis(100);
 
-/// One open HID device. Tests plug in a simulated mouse here.
 pub trait Transport {
     fn write(&mut self, report: &[u8]) -> io::Result<()>;
-    /// The next input report, or `None` only once `timeout` has passed completely.
     fn read(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>>;
-    /// The clock all deadlines use, so that a simulation can run without waiting.
     fn now(&self) -> Instant {
         Instant::now()
     }
-    /// For polling the device together with other descriptors.
     fn fd(&self) -> Option<RawFd> {
         None
     }
@@ -45,16 +38,14 @@ pub enum Connection {
     Bluetooth,
 }
 
-/// A hidraw interface that speaks HID++.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Node {
+pub(crate) struct Node {
     pub path: PathBuf,
     pub connection: Connection,
 }
 
 type Opener = Box<dyn Fn(&Path) -> io::Result<Box<dyn Transport>>>;
 
-/// Where HID devices are listed and how a listed one is opened.
 pub struct Hardware {
     class: PathBuf,
     open: Opener,
@@ -63,7 +54,6 @@ pub struct Hardware {
 }
 
 impl Hardware {
-    /// The devices of this computer.
     pub fn system() -> Self {
         Self::new(SYSTEM_CLASS, |path| Ok(Box::new(Hidraw::open(path)?)))
     }
@@ -80,7 +70,6 @@ impl Hardware {
         }
     }
 
-    /// Mark requests with another software ID than the device process.
     pub fn with_software_id(self, software_id: u8) -> Self {
         Self {
             software_id,
@@ -88,8 +77,7 @@ impl Hardware {
         }
     }
 
-    /// Bolt receivers and directly connected mice, in device order. Opens nothing.
-    pub fn nodes(&self) -> Vec<Node> {
+    pub(crate) fn nodes(&self) -> Vec<Node> {
         let mut numbers: Vec<u32> = fs::read_dir(&self.class)
             .into_iter()
             .flatten()
@@ -114,17 +102,13 @@ impl Hardware {
         let name = format!("hidraw{number}");
         let device = self.class.join(&name).join("device");
         let connection = connection(&fs::read_to_string(device.join("uevent")).ok()?)?;
-        // A receiver has one hidraw node per USB interface; only one of them carries HID++.
         speaks_hidpp(&fs::read(device.join("report_descriptor")).ok()?).then(|| Node {
             path: Path::new("/dev").join(name),
             connection,
         })
     }
 
-    /// Open a node, or share it with the devices that already use it.
-    ///
-    /// A second descriptor would get a copy of every reply and event: the listener's own queue holds
-    /// only 64 reports, so a scan next to it could push button releases out.
+    // The kernel queues 64 reports per descriptor, so a scan on a second one could push out button releases.
     pub(crate) fn channel(&self, node: &Node) -> io::Result<Rc<RefCell<Channel>>> {
         let mut channels = self.channels.borrow_mut();
         if let Some(channel) = channels.get(&node.path).and_then(Weak::upgrade) {
@@ -139,7 +123,7 @@ impl Hardware {
     }
 }
 
-/// Match the bus as well: a mouse behind a receiver can appear as a USB child with the same product ID.
+// A mouse behind a receiver can appear as a USB child with the same product ID, so the bus counts too.
 fn connection(uevent: &str) -> Option<Connection> {
     let id = uevent
         .lines()
@@ -150,21 +134,19 @@ fn connection(uevent: &str) -> Option<Connection> {
         .map(|field| u32::from_str_radix(field, 16).ok());
     match (fields.next()??, fields.next()??, fields.next()??) {
         (USB, LOGITECH, BOLT_RECEIVER) => Some(Connection::Bolt),
-        (BLUETOOTH, LOGITECH, product) if PRODUCTS.contains(&product) => {
+        (BLUETOOTH, LOGITECH, product) if MX_MASTER_4_PRODUCTS.contains(&product) => {
             Some(Connection::Bluetooth)
         }
         _ => None,
     }
 }
 
-/// Whether a report descriptor declares the short (0x10) or long (0x11) HID++ input report.
 fn speaks_hidpp(mut descriptor: &[u8]) -> bool {
     let (mut size, mut count, mut id) = (0u32, 0u32, 0u32);
     let mut saved = Vec::new();
     let (mut short_bits, mut long_bits) = (0u32, 0u32);
     while let [prefix, rest @ ..] = descriptor {
-        if *prefix == 0xFE {
-            // Long item: length, tag, data.
+        if *prefix == LONG_ITEM {
             let length = rest.first().map_or(0, |length| usize::from(*length) + 2);
             descriptor = rest.get(length..).unwrap_or_default();
             continue;
@@ -198,7 +180,11 @@ fn speaks_hidpp(mut descriptor: &[u8]) -> bool {
     short_bits == 6 * 8 || long_bits == 19 * 8
 }
 
-/// A real device node.
+// Rounded up, or the last fraction of a millisecond would be a busy loop.
+pub(crate) fn poll_timeout(timeout: Duration) -> i32 {
+    timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
+}
+
 pub struct Hidraw(File);
 
 impl Hidraw {
@@ -256,10 +242,8 @@ impl Transport for Hidraw {
                 events: libc::POLLIN,
                 revents: 0,
             };
-            // Round up, or the last fraction of a millisecond would be a busy loop.
-            let wait = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
             // SAFETY: `poll` is one valid pollfd for the whole call and its descriptor is owned by `self`.
-            match unsafe { libc::poll(&mut poll, 1, wait) } {
+            match unsafe { libc::poll(&mut poll, 1, poll_timeout(left)) } {
                 0 if left.is_zero() => return Ok(None),
                 0 => continue,
                 -1 => {
@@ -273,7 +257,6 @@ impl Transport for Hidraw {
             }
             let mut report = vec![0; 64];
             match self.0.read(&mut report) {
-                // Readable without data means end of file: the device was removed.
                 Ok(0) => return Err(io::Error::from_raw_os_error(libc::ENODEV)),
                 Ok(length) => {
                     report.truncate(length);
@@ -333,7 +316,6 @@ mod tests {
         assert!(speaks_hidpp(&short));
         assert!(speaks_hidpp(&long));
         assert!(speaks_hidpp(&[&short[..], &long[..]].concat()));
-        // Report size and count restored by Pop, after an unrelated long item.
         let pushed = [
             0x85, 0x11, 0x75, 0x08, 0x95, 0x13, 0xA4, 0x75, 0x01, 0x95, 0x01, 0xB4, 0xFE, 0x02,
             0xF0, 0x81, 0x81, 0x81, 0x00,

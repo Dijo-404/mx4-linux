@@ -1,5 +1,3 @@
-//! Private files: bounded reads, atomic durable writes and advisory locks.
-
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Read, Write};
@@ -10,17 +8,14 @@ use anyhow::{Result, bail, ensure};
 use serde::Serialize;
 use serde_json::Value;
 
-/// `$XDG_CONFIG_HOME/mx4-linux`, by default `~/.config/mx4-linux`.
 pub fn config_dir() -> PathBuf {
     base_dir(std::env::var_os("XDG_CONFIG_HOME"), ".config")
 }
 
-/// `$XDG_STATE_HOME/mx4-linux`, by default `~/.local/state/mx4-linux`.
 pub fn state_dir() -> PathBuf {
     base_dir(std::env::var_os("XDG_STATE_HOME"), ".local/state")
 }
 
-/// An empty variable counts as unset (XDG); it must not mean the current directory.
 fn base_dir(variable: Option<OsString>, fallback: &str) -> PathBuf {
     variable
         .filter(|value| !value.is_empty())
@@ -33,12 +28,10 @@ fn base_dir(variable: Option<OsString>, fallback: &str) -> PathBuf {
         .join("mx4-linux")
 }
 
-/// Create a directory with its parents, for this user only. An existing one keeps its mode.
-pub fn create_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn create_dir(path: &Path) -> io::Result<()> {
     DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
-/// Create a state directory, or make an existing one private.
 pub fn private_dir(path: &Path) -> Result<()> {
     create_dir(path)?;
     ensure!(
@@ -49,7 +42,6 @@ pub fn private_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Bounded regular-file read, refusing links and unusual file types. `None` if there is no file.
 pub fn read_json(path: &Path, limit: u64) -> Result<Option<Value>> {
     let file = match OpenOptions::new()
         .read(true)
@@ -70,21 +62,17 @@ pub fn read_json(path: &Path, limit: u64) -> Result<Option<Value>> {
     Ok(Some(serde_json::from_slice(&raw)?))
 }
 
-/// The whole file, or `None` if it is longer than `limit` bytes.
-pub fn read_bounded(file: File, limit: u64) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_bounded(file: File, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let mut raw = Vec::new();
     file.take(limit + 1).read_to_end(&mut raw)?;
     Ok((raw.len() as u64 <= limit).then_some(raw))
 }
 
-/// Replace a file with compact JSON; see [`atomic_write`].
 pub fn atomic_json(path: &Path, document: &impl Serialize) -> Result<()> {
     Ok(atomic_write(path, &serde_json::to_string(document)?)?)
 }
 
-/// Replace a file (mode 0600) with `text` and a newline, so that a crash leaves the old or the new
-/// content. A symbolic link is itself replaced; see [`link_target`].
-pub fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
     let directory = match path.parent() {
         Some(parent) if parent != Path::new("") => parent,
         _ => Path::new("."),
@@ -99,9 +87,8 @@ pub fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
     fsync_dir(directory)
 }
 
-/// The file to replace or lock, so that a symlinked (dotfiles) document stays linked. This follows
-/// links by hand, because the target of a dangling link must work as well.
-pub fn link_target(path: &Path) -> PathBuf {
+// `fs::canonicalize` fails for a dangling link, whose target must work as well.
+pub(crate) fn link_target(path: &Path) -> PathBuf {
     let mut target = path.to_path_buf();
     for _ in 0..40 {
         let Ok(next) = fs::read_link(&target) else {
@@ -115,17 +102,15 @@ pub fn link_target(path: &Path) -> PathBuf {
     target
 }
 
-pub fn fsync_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn fsync_dir(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
-/// An exclusive `flock`, held until this value is dropped.
 #[derive(Debug)]
 pub struct FileLock {
     _file: File,
 }
 
-/// Lock `path`, creating it if needed. Without `blocking`, a lock held elsewhere is an error.
 pub fn file_lock(path: &Path, blocking: bool) -> Result<FileLock> {
     let file = OpenOptions::new()
         .read(true)

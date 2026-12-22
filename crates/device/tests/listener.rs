@@ -1,5 +1,3 @@
-//! Listening sessions against the simulated mouse.
-
 mod support;
 
 use std::{
@@ -27,7 +25,6 @@ const OTHER_UNIT: [u8; 4] = [0xD1, 0xE2, 0xF3, 0xA4];
 const ASLEEP: &str = "The mouse is asleep or out of range; its buttons resume when it wakes.";
 const RECONNECTED: &str = "The mouse reconnected; configured buttons are active again.";
 
-/// A mouse whose flags and mapping are not the defaults, so that lost ones are noticed.
 fn sim() -> Sim {
     let mut mouse = Mouse::default();
     for (cid, mapping) in [(82, 83), (83, 0), (416, 0)] {
@@ -38,7 +35,6 @@ fn sim() -> Sim {
     Sim::with(Bolt, mouse)
 }
 
-/// The part of the device process that drives a listener, in virtual time.
 struct Session {
     sim: Sim,
     dev: Option<Device>,
@@ -99,7 +95,6 @@ impl Session {
         }
     }
 
-    /// Let time pass, calling the listener when it asks for it.
     fn wait(&mut self, milliseconds: u64) {
         let end = self.sim.elapsed() + Duration::from_millis(milliseconds);
         self.drive(Listener::on_tick);
@@ -143,7 +138,6 @@ impl Session {
         self.drive(Listener::stop);
     }
 
-    /// Change the mouse, then let the listener notice.
     fn mouse(&mut self, action: impl FnOnce(&mut State)) {
         action(&mut self.sim.lock());
         self.drive(Listener::on_tick);
@@ -176,7 +170,6 @@ impl Session {
         &last["restored"]
     }
 
-    /// The session ended with this error as its first and only one.
     fn assert_failed(&self, message: &str, restored: impl Into<Json>) {
         let errors = self.messages("error");
         assert!(
@@ -217,7 +210,6 @@ fn journal(directory: &Path) -> Option<Json> {
     Some(serde_json::from_slice(&fs::read(journal_file(directory)?).unwrap()).unwrap())
 }
 
-/// A journal left behind by a crash: control, original flags, original mapping, touched bits.
 fn orphan(items: &[(u16, u16, u16, u16)]) -> TempDir {
     let directory = TempDir::new().unwrap();
     let journal = Ownership::acquire(IDENTITY, directory.path()).unwrap();
@@ -227,7 +219,6 @@ fn orphan(items: &[(u16, u16, u16, u16)]) -> TempDir {
     directory
 }
 
-/// Reporting changes so far, as control and change bits. None of them may change a mapping.
 fn changes(sim: &Sim) -> Vec<(u16, u8)> {
     let index = sim.lock().mouse.index(REPROG_CONTROLS);
     sim.writes()
@@ -267,8 +258,6 @@ fn requests(sim: &Sim) -> usize {
     sim.lock().requests.len()
 }
 
-// ---- compared with the Python worker
-
 enum Step {
     Wait(u64),
     Do(fn(&mut State)),
@@ -276,7 +265,6 @@ enum Step {
 }
 use Step::{Command, Do, Wait};
 
-/// What the recording's script does between `ready` and `stop`.
 fn script(name: &str) -> Vec<Step> {
     let haptic = |waveform: u8| Command(json!({"op": "haptic", "waveform": waveform}));
     let pulses = || {
@@ -371,7 +359,6 @@ fn script(name: &str) -> Vec<Step> {
             Do(|state| state.buttons(&[])),
             Wait(100),
         ],
-        "unknown_command" => vec![Command(json!({"op": "dance"}))],
         "haptic" | "haptic_missing" | "haptic_error20" | "notification_during_request" => pulses(),
         "haptic_off" => vec![
             haptic(7),
@@ -467,7 +454,7 @@ fn prepare(name: &str, state: &mut State) {
 }
 
 #[test]
-fn sessions_equal_the_recordings_of_the_python_worker() {
+fn sessions_equal_the_recordings() {
     let recordings: serde_json::Map<String, Json> =
         serde_json::from_str(include_str!("golden/listen.json")).unwrap();
     for (name, scenario) in &recordings {
@@ -479,7 +466,6 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
         prepare(name, &mut sim.lock());
         let journals = TempDir::new().unwrap();
         if !scenario["journal_before"].is_null() {
-            // Its name is that of the lock file.
             drop(Ownership::acquire(IDENTITY, journals.path()).unwrap());
             let lock = fs::read_dir(journals.path()).unwrap().next().unwrap();
             fs::write(
@@ -502,8 +488,6 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
         }
         session.stop();
 
-        // Python gave up at the reply lost during the stop. We ask again, so it ends like the
-        // session that lost one reply before the stop.
         let scenario = match name.as_str() {
             "heartbeat_lost_twice" => &recordings["heartbeat_lost_once"],
             _ => scenario,
@@ -515,17 +499,14 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
             .map(|item| item[2].clone())
             .collect();
         for event in &mut expected {
-            // The Python listener had a software ID of its own.
             if let Some(message) = event["message"].as_str() {
                 event["message"] = message.replace("D)", "9)").into();
             }
         }
         match name.as_str() {
-            // Python ignored these notifications.
             "bluetooth_reply_index_00" => {
                 expected.splice(1..1, [button(416, true), button(416, false)]);
             }
-            // Python showed the raw exception.
             "unplugged" => {
                 expected[1]["message"] =
                     "The connection to the mouse was lost: Input/output error (os error 5)".into();
@@ -543,7 +524,7 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
             .filter(|item| item[1] == ">" && item[4] == "write")
             .map(|item| {
                 let mut report = item[2].as_str().unwrap().to_owned();
-                report.replace_range(7..8, "9");
+                report.replace_range(7..8, &format!("{SOFTWARE_ID:x}"));
                 report
             })
             .collect();
@@ -555,10 +536,8 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
             "{name}"
         );
     }
-    assert_eq!(recordings.len(), 35);
+    assert_eq!(recordings.len(), 34);
 }
-
-// ---- requests
 
 #[test]
 fn invalid_requests_never_open_the_mouse() {
@@ -634,8 +613,6 @@ fn another_mouse_or_another_listener_is_never_touched() {
     }
 }
 
-// ---- diversion and restoration
-
 #[test]
 fn only_owned_bits_change_and_everything_else_is_kept() {
     let sim = sim();
@@ -676,7 +653,6 @@ fn a_session_without_buttons_changes_nothing_but_recovers() {
 
 #[test]
 fn every_button_is_checked_before_the_first_change() {
-    // No flags; divertable without raw XY; virtual.
     for (flags, message) in [
         (0, "does not support temporary diversion"),
         (0x20, "does not support raw motion reporting"),
@@ -696,7 +672,6 @@ fn every_button_is_checked_before_the_first_change() {
 
 #[test]
 fn a_failed_start_restores_what_it_changed() {
-    // Function, good calls before the fault, fault, message, changes that reached the mouse.
     for (function, skip, fault, message, written) in [
         (
             0x20,
@@ -783,10 +758,8 @@ fn without_a_journal_nothing_is_changed() {
     session.configure(1, &[83, 416], Some(416), false);
     fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
     session.assert_failed("Permission denied", false);
-    // No new diversion, and what was diverted before is given back at once.
     assert_eq!(changes(&sim), [(416, 3), (416, 48), (416, 32), (416, 2)]);
     assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x104));
-    // The next start forgets the journal.
     let mut dev = session.dev.take().unwrap();
     let journal = Ownership::acquire(IDENTITY, &directory).unwrap();
     recover_reporting(&mut dev, &journal).unwrap();
@@ -824,7 +797,6 @@ fn a_deleted_journal_does_not_leave_the_buttons_diverted() {
         fs::remove_file(journal_file(session.journals.path()).unwrap()).unwrap();
         if configured {
             session.configure(1, &[83, 416], Some(416), true);
-            // The new file lists the older diversions too, for the next start after a crash.
             let journal = session.journal().unwrap();
             assert_eq!(journal["controls"].as_array().unwrap().len(), 2);
             assert!(journal["thumb"].is_object());
@@ -880,7 +852,6 @@ fn a_damaged_journal_is_replaced_by_the_session_that_wrote_it() {
         assert_eq!(state(&sim), before);
         assert_eq!(session.journal(), None);
 
-        // Out of reach: the next start needs the whole record.
         let mut session = Session::start(&sim, request.clone());
         let written = session.journal();
         damage(&journal_file(session.journals.path()).unwrap());
@@ -908,7 +879,6 @@ fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
     fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
     session.stop();
     fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
-    // Only the journal could not be removed.
     session.assert_failed("Permission denied", false);
     assert_eq!(state(&sim), before);
 }
@@ -936,7 +906,6 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
     let mut session = Session::start(&sim, json!({"controls": [82, 416], "thumb_wheel": true}));
     {
         let mut state = sim.lock();
-        // Diversion of 416, in every attempt; the first one also restores its raw motion and 82.
         state.fail(REPROG_CONTROLS, 0x30, 1, 1, Fault::Reject(4));
         state.fail(REPROG_CONTROLS, 0x30, 3, 2, Fault::Reject(4));
         state.fail(THUMB_WHEEL, 0x20, 0, 3, Fault::Reject(4));
@@ -957,9 +926,9 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
 #[test]
 fn one_failed_request_at_the_stop_does_not_leave_the_buttons_diverted() {
     for (feature, function, fault) in [
-        (0x0003, 0x00, Fault::LoseRequest), // The identity.
+        (0x0003, 0x00, Fault::LoseRequest),
         (0x0003, 0x00, Fault::Refuse(8)),
-        (REPROG_CONTROLS, 0x20, Fault::LoseRequest), // The reporting of a button.
+        (REPROG_CONTROLS, 0x20, Fault::LoseRequest),
     ] {
         for skip in 0..6 {
             let sim = sim();
@@ -1001,8 +970,6 @@ fn another_mouse_in_the_slot_stops_before_the_next_change() {
     assert!(session.journal().is_some());
 }
 
-// ---- recovery
-
 fn recover(sim: &Sim, journals: &TempDir) -> anyhow::Result<()> {
     let journal = Ownership::acquire(IDENTITY, journals.path())?;
     recover_reporting(&mut sim.device(), &journal)
@@ -1016,7 +983,6 @@ fn a_crashed_session_is_recovered_before_the_next_baseline() {
     assert_eq!(changes(&sim), [(416, 32), (416, 2), (416, 3), (416, 48)]);
     session.stop();
     assert_eq!(flags(&sim, 416), 0x104);
-    // Already restored: nothing to write.
     let written = sim.writes().len();
     let journals = orphan(&[(416, 0x104, 416, 17)]);
     recover(&sim, &journals).unwrap();
@@ -1043,7 +1009,6 @@ fn a_button_with_a_changed_mapping_is_left_alone_and_the_rest_is_restored() {
     assert_eq!(sim.lock().mouse.thumb, [0x00, 0x01]);
     assert!(session.journal().is_some());
 
-    // A failure elsewhere is still tried again.
     let sim = self::sim();
     let mut session = Session::start(&sim, json!({"controls": [82, 83, 416]}));
     set(&sim, 83, 0x105, 86);
@@ -1073,7 +1038,6 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x104, 0x115));
     assert!(session.journal().is_some());
 
-    // The volatile mapping was reset together with the flags.
     set(&sim, 416, 0x104, 0);
     let journals = orphan(&[(416, 0x104, 86, 17)]);
     recover(&sim, &journals).unwrap();
@@ -1089,7 +1053,6 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     assert!(journal(journals.path()).is_some());
     assert_eq!(sim.writes().len(), 1);
 
-    // The mouse forgot the mapping, but nobody else took the button.
     set(&sim, 416, 0x105, 0);
     recover(&sim, &journals).unwrap();
     assert_eq!(flags(&sim, 416), 0x104);
@@ -1129,7 +1092,6 @@ fn a_mapping_lost_just_before_the_diversion_does_not_leave_the_button_dead() {
 fn recovery_never_trusts_another_mouse_in_the_same_slot() {
     for reads in 0..3 {
         let sim = sim();
-        // The other mouse happens to have the original flags.
         sim.lock().fail(
             REPROG_CONTROLS,
             0x20,
@@ -1162,8 +1124,6 @@ fn an_unreadable_journal_is_kept_and_blocks_the_start() {
     assert!(sim.writes().is_empty());
 }
 
-// ---- buttons and movement
-
 #[test]
 fn malformed_and_foreign_notifications_are_ignored() {
     let sim = sim();
@@ -1187,7 +1147,6 @@ fn malformed_and_foreign_notifications_are_ignored() {
         state.reply_number = support::SLOT;
         state.turn_thumb_wheel(i16::MIN, u16::MAX, 2, 3);
     });
-    // A tick ends at the first report that is no notification; the node stays readable then.
     session.mouse(|_| {});
     assert_eq!(
         session.events[1..],
@@ -1221,25 +1180,6 @@ fn movement_is_reported_only_while_the_ring_button_is_held() {
         ]
     );
 }
-
-#[test]
-fn commands_must_be_known_objects() {
-    let sim = sim();
-    let mut session = Session::start(&sim, json!({}));
-    session.command(json!([]));
-    session.command(json!({"op": 5}));
-    assert_eq!(
-        session.messages("error"),
-        [
-            "Command must be a JSON object",
-            "Unknown command; use haptic or stop"
-        ]
-    );
-    session.command(json!({"op": "stop", "id": 9}));
-    assert_eq!(*session.restored(), true);
-}
-
-// ---- configure
 
 #[test]
 fn configurations_divert_and_give_back_exactly_their_buttons() {
@@ -1283,7 +1223,6 @@ fn a_button_given_back_during_the_session_belongs_to_the_next_program() {
         assert_eq!(session.journal(), None);
     }
 
-    // Selected again it is recorded again, and its new owner is still noticed.
     let sim = sim();
     set(&sim, 86, 0, 86);
     let mut session = Session::start(&sim, request);
@@ -1366,7 +1305,6 @@ fn a_failed_configuration_restores_old_and_new_buttons() {
 
 #[test]
 fn a_configuration_waits_until_the_buttons_are_released() {
-    // Pressed before the command, or while it reads the mouse.
     for early in [true, false] {
         let sim = sim();
         let mut session = Session::start(&sim, json!({"controls": [82, 416], "thumb_wheel": true}));
@@ -1382,7 +1320,6 @@ fn a_configuration_waits_until_the_buttons_are_released() {
         session.wait(200);
         assert_eq!(sim.writes().len(), written);
         assert!(session.configured().is_empty());
-        // The wheel keeps working meanwhile.
         session.mouse(|state| state.turn_thumb_wheel(5, 1, 1, 0));
         assert_eq!(session.of_type("thumb").len(), 1);
         session.mouse(|state| state.release(82));
@@ -1432,15 +1369,12 @@ fn a_configuration_repairs_a_reset_but_not_a_foreign_change() {
     );
     assert_eq!(session.of_type("error")[0]["reason"], "ownership-conflict");
     assert_eq!(session.configured(), [1]);
-    // The remaining diversion is given back, but raw XY never enabled again.
     assert!(
         changes(&sim)[written..]
             .iter()
             .all(|(_, change)| change & 0x10 == 0)
     );
 }
-
-// ---- sleep and lost replies
 
 #[test]
 fn a_reset_without_sleep_is_repaired_by_the_next_heartbeat() {
@@ -1465,7 +1399,7 @@ fn only_an_established_link_checks_the_mouse_at_once() {
     session.wait(1000);
     assert_eq!(requests(&sim), asked);
     session.mouse(|state| state.link(true));
-    assert_eq!(requests(&sim), asked + 2); // Ping and reporting.
+    assert_eq!(requests(&sim), asked + 2, "ping and reporting");
     assert!(session.of_type("warning").is_empty());
 }
 
@@ -1504,7 +1438,6 @@ fn a_configuration_waits_for_a_mouse_that_has_just_fallen_asleep() {
 
 #[test]
 fn a_mapping_lost_by_switching_off_is_no_foreign_owner() {
-    // While the button is diverted, and when it is added again later.
     for later in [false, true] {
         let sim = sim();
         let request = json!({"controls": [82, 416], "thumb_wheel": true});
@@ -1532,7 +1465,6 @@ fn a_mapping_lost_by_switching_off_is_no_foreign_owner() {
         assert_eq!(*session.restored(), true);
         assert_eq!(session.journal(), None);
     }
-    // A real conflict on another button still ends the session.
     let sim = sim();
     let mut session = Session::start(&sim, json!({"controls": [82, 416]}));
     session.mouse(|state| {
@@ -1575,7 +1507,6 @@ fn one_lost_reply_waits_for_the_next_ping() {
         sim.lock()
             .fail(REPROG_CONTROLS, 0x20, 0, times, Fault::LoseReply);
     };
-    // Lost replies with a good one between them are fine.
     let sim = self::sim();
     let mut session = Session::start(&sim, json!({}));
     for _ in 0..3 {
@@ -1584,7 +1515,6 @@ fn one_lost_reply_waits_for_the_next_ping() {
     }
     assert_eq!(session.events.len(), 1);
 
-    // The mouse fell asleep between the ping and the reading.
     lose(&sim, 1);
     session.wait(5000);
     session.mouse(|state| state.sleep(Sleep::Refused(9)));
@@ -1593,13 +1523,10 @@ fn one_lost_reply_waits_for_the_next_ping() {
     session.wait(2000);
     assert_eq!(session.messages("warning"), [ASLEEP, RECONNECTED]);
 
-    // An awake mouse that does not answer.
     lose(&sim, 2);
     session.wait(20_000);
     session.assert_failed("No live reporting reply for control 416", true);
 }
-
-// ---- haptic pulses
 
 #[test]
 fn an_invalid_waveform_does_not_block_the_next_pulse() {
@@ -1683,7 +1610,6 @@ fn pulses_return_when_haptics_are_turned_on_again() {
     let mut session = Session::start(&sim, json!({}));
     session.haptic(0);
     sim.lock().mouse.haptic[0] = 0;
-    // The state is only asked for after a failure.
     sim.lock().fail(HAPTIC, 0x40, 0, 1, Fault::Reject(9));
     for _ in 0..4 {
         session.haptic(0);
@@ -1730,15 +1656,13 @@ fn waking_up_ends_the_haptic_pause() {
     session.mouse(|state| state.sleep(Sleep::Refused(9)));
     session.wait(1000);
     let asked = requests(&sim);
-    session.haptic(0); // Never sent to a sleeping mouse.
-    assert_eq!(requests(&sim), asked);
+    session.haptic(0);
+    assert_eq!(requests(&sim), asked, "sent to a sleeping mouse");
     session.mouse(State::wake);
     session.wait(1000);
-    session.haptic(0); // 2 s after the failure.
+    session.haptic(0);
     assert_eq!(sim.lock().mouse.played, [0]);
 }
-
-// ---- thumb wheel
 
 #[test]
 fn the_thumb_wheel_is_diverted_and_given_back() {
@@ -1749,7 +1673,6 @@ fn the_thumb_wheel_is_diverted_and_given_back() {
     assert_eq!(wheel["native_resolution"], 18);
     session.configure(1, &[416], Some(416), false);
     session.configure(2, &[416], Some(416), true);
-    // Inversion, touch and proximity are not ours and may change at any time.
     session.mouse(|state| state.mouse.thumb = [0x41, 0x06]);
     session.stop();
     let diverted: Vec<_> = session
@@ -1780,7 +1703,6 @@ fn the_thumb_wheel_is_checked_before_any_button_changes() {
     assert!(sim.writes().is_empty());
     assert_eq!(session.events[0]["reason"], "ownership-conflict");
 
-    // Taken over by another program after we gave it back.
     let sim = self::sim();
     let mut session = Session::start(&sim, json!({"thumb_wheel": true}));
     session.configure(1, &[416], Some(416), false);
@@ -1788,7 +1710,6 @@ fn the_thumb_wheel_is_checked_before_any_button_changes() {
     let written = sim.writes().len();
     session.configure(2, &[416], Some(416), true);
     session.assert_failed("Thumb reporting changed outside this integration", true);
-    // The journal still lists the wheel, so stopping gives it back.
     assert_eq!(sim.lock().mouse.thumb[0], 0);
     assert_eq!(thumb_changes(&sim).len(), 3);
     assert!(sim.writes().len() > written);

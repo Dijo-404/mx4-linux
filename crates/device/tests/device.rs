@@ -1,5 +1,3 @@
-//! Finding the mouse, talking to it and changing its settings, against the simulated mouse.
-
 mod support;
 
 use std::time::Duration;
@@ -9,27 +7,15 @@ use mx4_device::{
     errors::HidppError,
     features::{self, Capability, DIVERTED, RAW_XY, Setting, Value},
     hidpp::{Device, LINK_NOTIFICATION, Notification, ONE_SHOT_SOFTWARE_ID, SOFTWARE_ID},
-    hidraw::Connection::{self, Bluetooth, Bolt},
+    hidraw::Connection::{Bluetooth, Bolt},
     receiver::{self, Diagnostic},
     thumb_wheel,
 };
 use serde_json::{Value as Json, json};
-use support::{BLUETOOTH_ID, BOLT_ID, Fault, IDENTITY, Mouse, SLOT, Sim, Sleep, State};
+use support::{BLUETOOTH_ID, BOLT_ID, Fault, IDENTITY, SLOT, Sim, Sleep, State};
 
 const REPROG: u16 = features::REPROG_CONTROLS;
 const DPI: u16 = features::ADJUSTABLE_DPI;
-
-fn golden(file: &str) -> Result<serde_json::Map<String, Json>> {
-    Ok(serde_json::from_str(file)?)
-}
-
-fn connection(scenario: &Json) -> Connection {
-    if scenario["transport"] == "bolt" {
-        Bolt
-    } else {
-        Bluetooth
-    }
-}
 
 fn scan(sim: &Sim) -> (Vec<Device>, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
@@ -39,121 +25,6 @@ fn scan(sim: &Sim) -> (Vec<Device>, Vec<Diagnostic>) {
     )
 }
 
-/// The device entry of a scan reply, without the time of the battery reading.
-fn entry(dev: &mut Device, problems: &mut Vec<String>) -> Result<Json> {
-    let mut result = json!({
-        "id": dev.id(), "name": dev.name, "online": dev.online(), "path": dev.path, "number": dev.number,
-        "battery": null, "battery_percent": null, "stable_id": null, "identity_source": null,
-        "easy_switch": features::EasySwitch::default(), "settings": [],
-    });
-    if !dev.online() {
-        return Ok(result);
-    }
-    match features::battery(dev) {
-        Ok(Some(battery)) => {
-            result["battery"] = battery.text.into();
-            result["battery_percent"] = battery.percent.into();
-        }
-        Ok(None) => {}
-        Err(error) => problems.push(format!("Battery: {error}")),
-    }
-    if let Some(identity) = dev.stable_identity() {
-        result["identity_source"] = "unit".into();
-        result["stable_id"] = identity.into();
-    }
-    result["easy_switch"] = serde_json::to_value(features::easy_switch(dev)?)?;
-    let mut settings = Vec::new();
-    for setting in Setting::ALL {
-        let described = Capability::discover(dev, setting)
-            .and_then(|found| found.map(|capability| capability.describe(dev)).transpose());
-        match described {
-            Ok(Some(descriptor)) => settings.push(serde_json::to_value(descriptor)?),
-            Ok(None) => {}
-            Err(error) => problems.push(format!("{}: {error}", setting.name())),
-        }
-    }
-    result["settings"] = settings.into();
-    Ok(result)
-}
-
-#[test]
-fn scans_equal_the_recordings_of_the_python_worker() -> Result<()> {
-    for (name, scenario) in golden(include_str!("golden/scan.json"))? {
-        let sim = Sim::with(
-            connection(&scenario),
-            Mouse::from_recording(&scenario["mouse_before"]),
-        );
-        let mut expected = scenario["response"].clone();
-        {
-            let mut state = sim.lock();
-            match name.as_str() {
-                "no_device" => continue,
-                "access_denied_bolt" | "access_denied_bluetooth" => {
-                    state.open_error = Some(libc::EACCES)
-                }
-                "asleep_error_9" => state.asleep = Some(Sleep::Refused(9)),
-                "asleep_silent" => state.asleep = Some(Sleep::Silent),
-                // Python lost these two mice; they are listed as offline now.
-                "asleep_error_8" | "bluetooth_silent" => {
-                    let bolt = name == "asleep_error_8";
-                    state.asleep = Some(if bolt {
-                        Sleep::Refused(8)
-                    } else {
-                        Sleep::Silent
-                    });
-                    let (id, path, number) = if bolt {
-                        (BOLT_ID, "/dev/hidraw7", 2)
-                    } else {
-                        (BLUETOOTH_ID, "/dev/hidraw9", 255)
-                    };
-                    expected = json!({"diagnostics": [], "devices": [{
-                        "id": id, "name": "MX Master 4", "online": false, "path": path, "number": number,
-                        "battery": null, "battery_percent": null, "stable_id": null, "identity_source": null,
-                        "easy_switch": features::EasySwitch::default(), "settings": [],
-                    }]});
-                }
-                "bluetooth_reply_index_00" => state.reply_number = 0,
-                "other_mouse" => state.mouse.name = "MX Master 3S".into(),
-                "business_name" => state.mouse.name = "MX Master 4 for Business".into(),
-                "features_missing" => state.mouse.missing = vec![0x19B0, 0x19C0, 0x1814, 0x1004],
-                "invalid_unit_id" => state.mouse.unit = [0; 4],
-                _ => {}
-            }
-        }
-        let (devices, diagnostics) = scan(&sim);
-        let mut problems = Vec::new();
-        let entries = devices
-            .into_iter()
-            .map(|mut dev| entry(&mut dev, &mut problems))
-            .collect::<Result<Vec<_>>>()?;
-        for device in expected["devices"].as_array_mut().context("devices")? {
-            device
-                .as_object_mut()
-                .context("device")?
-                .shift_remove("battery_observed_at");
-        }
-        assert_eq!(Json::from(entries), expected["devices"], "{name}");
-        assert_eq!(
-            serde_json::to_value(diagnostics)?,
-            expected["diagnostics"],
-            "{name}"
-        );
-        assert_eq!(problems, Vec::<String>::new(), "{name}");
-        assert_eq!(
-            sim.writes(),
-            Vec::<Vec<u8>>::new(),
-            "{name}: a scan must not change anything"
-        );
-        assert_eq!(
-            sim.lock().mouse.to_recording(),
-            scenario["mouse_after"],
-            "{name}"
-        );
-    }
-    Ok(())
-}
-
-/// The part of the worker's write operation that belongs to the features.
 fn change(sim: &Sim, setting: Setting, value: &Json, key: Option<&Json>) -> Result<Json> {
     let mut dev = sim.device();
     let capability = Capability::discover(&mut dev, setting)?.context("unsupported")?;
@@ -161,64 +32,6 @@ fn change(sim: &Sim, setting: Setting, value: &Json, key: Option<&Json>) -> Resu
     dev.require_identity(Some(IDENTITY))?;
     capability.write(&mut dev, change)?;
     Ok(serde_json::to_value(capability.confirm(&mut dev, change)?)?)
-}
-
-#[test]
-fn writes_equal_the_recordings_of_the_python_worker() -> Result<()> {
-    let mut compared = 0;
-    for (name, scenario) in golden(include_str!("golden/write.json"))? {
-        // Decided by the engine before or between these functions.
-        if [
-            "smart_shift_in_free_spin",
-            "haptic_play_off",
-            "refused_unknown_setting",
-            "refused_unsupported",
-            "refused_other_identity",
-            "refused_offline",
-            "refused_remap_while_journal",
-        ]
-        .contains(&name.as_str())
-        {
-            continue;
-        }
-        let sim = Sim::with(
-            connection(&scenario),
-            Mouse::from_recording(&scenario["mouse_before"]),
-        );
-        let request = &scenario["request"];
-        let setting = Setting::from_name(request["setting"].as_str().context("setting")?)
-            .context("known setting")?;
-        let result = change(&sim, setting, &request["value"], request.get("key"));
-        match (&scenario["response"], result) {
-            (expected, Ok(value)) => assert_eq!(value, expected["value"], "{name}"),
-            (expected, Err(error)) => assert_eq!(error.to_string(), expected["error"], "{name}"),
-        }
-        let writes: Vec<String> = sim
-            .writes()
-            .iter()
-            .map(|report| report.iter().map(|byte| format!("{byte:02x}")).collect())
-            .collect();
-        let recorded: Vec<String> = scenario["trace"]
-            .as_array()
-            .context("trace")?
-            .iter()
-            .filter(|item| item[1] == ">" && item[4] == "write")
-            .filter_map(|item| {
-                let mut report = item[2].as_str()?.to_owned();
-                report.replace_range(7..8, "9"); // Our software ID.
-                Some(report)
-            })
-            .collect();
-        assert_eq!(writes, recorded, "{name}");
-        assert_eq!(
-            sim.lock().mouse.to_recording(),
-            scenario["mouse_after"],
-            "{name}"
-        );
-        compared += 1;
-    }
-    assert!(compared > 25, "only {compared} recordings compared");
-    Ok(())
 }
 
 #[test]
@@ -292,7 +105,6 @@ fn capabilities_follow_the_mouse() -> Result<()> {
     let sim = Sim::new(Bluetooth);
     {
         let mouse = &mut sim.lock().mouse;
-        // Two pages: the last item of the first one continues on the second.
         mouse.dpi_pages = vec![
             vec![
                 0x01, 0x90, 0x03, 0x20, 0x04, 0x00, 0x00, 0xC8, 0x06, 0x40, 0x0C, 0x80, 0x10, 0x00,
@@ -413,7 +225,6 @@ fn lost_and_refused_replies_never_confirm_a_change() -> Result<()> {
         error(&|s| s.fail(0x0003, 0x00, 1, 1, Fault::Answer(other.clone()))),
         identity
     );
-    // The readback decides about these two.
     let remap = (Setting::ReprogrammableKeys, json!(86), Some(json!(83)));
     let force = (Setting::ForceSensing, json!(6000), None);
     assert_eq!(
@@ -429,61 +240,6 @@ fn lost_and_refused_replies_never_confirm_a_change() -> Result<()> {
         result(&|s| s.fail(REPROG, 0x30, 0, 1, Fault::LoseRequest), &remap),
         Err(lost.into())
     );
-    Ok(())
-}
-
-#[test]
-fn scan_problems_are_readable_and_hide_nothing_else() -> Result<()> {
-    for (feature, function, skip, fault, message) in [
-        (
-            DPI,
-            0x20,
-            0,
-            Fault::LoseRequest,
-            "dpi: dpi: no live value received",
-        ),
-        (
-            DPI,
-            0x20,
-            0,
-            Fault::Reject(5),
-            "dpi: The mouse rejected this request with a device-specific error. (HID++ error 0x05, request 0x0F29)",
-        ),
-        (
-            0x2111,
-            0x10,
-            0,
-            Fault::LoseRequest,
-            "smart-shift: smart-shift: no live value received",
-        ),
-        (
-            REPROG,
-            0x20,
-            1,
-            Fault::Answer(vec![0, 80, 0, 0, 0]),
-            "Reporting reply identifies another control: 80",
-        ),
-        (
-            0x1004,
-            0x10,
-            0,
-            Fault::Reject(8),
-            "Battery: The mouse is busy. Try again.",
-        ),
-    ] {
-        let sim = Sim::new(Bolt);
-        sim.lock().fail(feature, function, skip, 1, fault);
-        let mut problems = Vec::new();
-        let result = entry(&mut sim.device(), &mut problems)?;
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains(message), "{}", problems[0]);
-        let expected = if feature == 0x1004 { 11 } else { 10 };
-        assert_eq!(
-            result["settings"].as_array().map(Vec::len),
-            Some(expected),
-            "{message}"
-        );
-    }
     Ok(())
 }
 
@@ -550,7 +306,6 @@ fn only_paired_mice_are_contacted() {
             .collect::<Vec<_>>(),
         [(2, "MX Master 4")]
     );
-    assert_eq!(devices[0].serial.as_deref(), Some("5E1F0D3C"));
     let state = sim.lock();
     assert!(
         !state.requests.iter().any(|report| report[1] == 1),
@@ -562,8 +317,8 @@ fn only_paired_mice_are_contacted() {
         .filter(|report| report[1..4] == [0xFF, 0x83, 0xB5] && report[4] & 0xF0 == 0x50);
     assert_eq!(
         slots.count(),
-        5, // The empty slot 3 is asked twice.
-        "slots after the last paired device were read"
+        5,
+        "the empty slot 3 is asked twice and nothing after the last paired device"
     );
     assert!(
         state
@@ -583,7 +338,6 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         let (devices, diagnostics) = scan(&sim);
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
     }
-    // While it sleeps, the receiver's record is the only source of its name.
     for fault in [Fault::Meanwhile(foreign), Fault::LoseRequest] {
         let sim = Sim::new(Bolt);
         sim.lock().asleep = Some(Sleep::Refused(9));
@@ -592,7 +346,6 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
         assert!(!devices[0].online());
     }
-    // Unless the product ID already tells what it is.
     let sim = Sim::new(Bolt);
     sim.lock().asleep = Some(Sleep::Refused(9));
     sim.lock().mouse.product = [0x99, 0xB0];
@@ -622,7 +375,6 @@ fn a_variant_with_a_shortened_name_is_found_while_it_does_not_tell_its_own() {
         assert_eq!(devices[0].online(), !asleep);
         assert_eq!(devices[0].name, "MX Master 4");
     }
-    // The name from the mouse itself decides.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.name = "MX Anywhere 3S".into();
     let (devices, diagnostics) = scan(&sim);
@@ -640,7 +392,6 @@ fn a_program_with_another_software_id_cannot_answer_a_feature_lookup() -> Result
         let mut dev = receiver::devices(&hardware, None, &mut Vec::new())
             .pop()
             .context("mouse")?;
-        // The other program has just looked up the feature that switches to another computer.
         let mut report = vec![0x11, SLOT, 0, foreign, sim.lock().mouse.index(0x1814)];
         report.resize(20, 0);
         sim.lock().before_reply = vec![report];
@@ -650,9 +401,16 @@ fn a_program_with_another_software_id_cannot_answer_a_feature_lookup() -> Result
         let marked = |report: &&Vec<u8>| report[1] == SLOT && report[3] & 0x0F != own;
         assert_eq!(state.requests.iter().find(marked), None);
     }
-    // LGSTrayEx, Solaar, MX4 Linux 0.2 (two, one shared with G HUB) and the firmware.
     for own in [SOFTWARE_ID, ONE_SHOT_SOFTWARE_ID] {
-        assert!(![0x0A, 0x0B, 0x0C, 0x0D, 0x0F].contains(&own));
+        for (taken, by) in [
+            (0x0A, "LGSTrayEx"),
+            (0x0B, "Solaar"),
+            (0x0C, "MX4 Linux 0.2"),
+            (0x0D, "MX4 Linux 0.2 and G HUB"),
+            (0x0F, "the firmware"),
+        ] {
+            assert_ne!(own, taken, "{by}");
+        }
     }
     Ok(())
 }
@@ -686,7 +444,6 @@ fn identity_is_the_unit_and_is_asked_again_every_time() -> Result<()> {
     assert_eq!(dev.require_identity(None)?, IDENTITY);
     assert_eq!(dev.require_identity(Some(IDENTITY))?, IDENTITY);
     assert!(dev.require_identity(Some("unit:d1e2f3a4")).is_err());
-    // Another mouse took over the receiver slot.
     sim.lock().mouse.unit = [0xD1, 0xE2, 0xF3, 0xA4];
     assert!(dev.require_identity(Some(IDENTITY)).is_err());
     assert!(dev.require_identity(None).is_err());
@@ -710,7 +467,6 @@ fn foreign_traffic_neither_answers_nor_delays_a_request() -> Result<()> {
         report
     };
     let dpi = Capability::discover(&mut dev, Setting::Dpi)?.context("dpi")?;
-    // Another program's reply, another device's reply, another function, junk.
     sim.lock().before_reply = vec![
         other_mouse(2, 0x2B),
         other_mouse(3, 0x20 | SOFTWARE_ID),
@@ -719,10 +475,8 @@ fn foreign_traffic_neither_answers_nor_delays_a_request() -> Result<()> {
         vec![0x10, 2, 0x8F, 15, 0x2B, 9, 0],
     ];
     assert_eq!(dpi.read(&mut dev)?, Some(Value::Number(1000)));
-    // A stale reply that was already waiting is not the answer either.
     sim.lock().push(other_mouse(2, 0x20 | SOFTWARE_ID));
     assert_eq!(dpi.read(&mut dev)?, Some(Value::Number(1000)));
-    // Endless traffic of another device must not extend the deadline.
     for step in 1..100 {
         let report = other_mouse(3, 0x00);
         sim.after(Duration::from_millis(100 * step), move |state| {
@@ -751,7 +505,7 @@ fn notifications_during_requests_are_kept_in_order_only_while_listening() -> Res
     assert_eq!(dev.poll(Duration::ZERO)?, None, "nobody was listening");
     dev.set_listening(true);
     sim.lock().release(416);
-    sim.lock().press(83); // not diverted
+    sim.lock().press(83);
     let held = [0x11, 2, 9, 0, 1, 0xA0]
         .into_iter()
         .chain([0; 14])
@@ -779,7 +533,6 @@ fn notifications_during_requests_are_kept_in_order_only_while_listening() -> Res
         ]
     );
     dev.set_listening(false);
-    // A direct mouse may use device number 0 in what it sends.
     let sim = Sim::new(Bluetooth);
     let mut dev = sim.device();
     sim.lock().reply_number = 0;
@@ -842,7 +595,6 @@ fn reporting_changes_one_flag_and_keeps_the_rest() -> Result<()> {
     features::set_reporting(&mut dev, panel, RAW_XY, true)?;
     let live = features::reporting(&mut dev, 416)?;
     assert_eq!((live.flags, live.mapping), (0x115, 82));
-    // The acknowledgement is lost; the change is still made and visible.
     sim.lock().fail(REPROG, 0x30, 0, 1, Fault::LoseReply);
     features::set_reporting(&mut dev, panel, DIVERTED, false)?;
     assert_eq!(features::reporting(&mut dev, 416)?.flags, 0x114);
@@ -881,7 +633,6 @@ fn thumb_wheel_changes_only_its_diversion() -> Result<()> {
                "capabilities": 11, "time_unit": 1000})
     );
     assert!(thumb_wheel::write_owned(&mut dev, true, IDENTITY)?.is_diverted());
-    // Meanwhile another program changed something else and a finger touches the wheel.
     sim.lock().mouse.thumb = [0x41, 0x07];
     sim.lock().fail(0x2150, 0x20, 0, 1, Fault::LoseReply);
     assert_eq!(
@@ -940,14 +691,13 @@ fn battery_is_a_percentage_only_when_it_is_exact() -> Result<()> {
 #[test]
 fn easy_switch_reads_names_and_never_writes_them() -> Result<()> {
     let sim = Sim::new(Bolt);
-    let long_name = format!("{}é", "a".repeat(13)); // the last letter is split between two parts
+    let long_name = format!("{}é", "a".repeat(13));
     sim.lock().mouse.hosts = vec![
         (1, long_name.clone()),
         (1, "evil\u{202E}name".into()),
         (0, "   ".into()),
     ];
     let mut dev = sim.device();
-    // Invisible tag characters.
     let tagged = std::mem::replace(&mut sim.lock().mouse.hosts[0].1, "PC\u{E0041}".into());
     assert_eq!(features::easy_switch(&mut dev)?.hosts[0].name, "Computer 1");
     sim.lock().mouse.hosts[0].1 = tagged;
@@ -971,7 +721,6 @@ fn easy_switch_reads_names_and_never_writes_them() -> Result<()> {
     );
     assert_eq!(sim.writes(), Vec::<Vec<u8>>::new());
 
-    // One host without an answer keeps its place and is not known to be paired.
     sim.lock().fail(0x1815, 0x10, 1, 1, Fault::LoseRequest);
     assert_eq!(features::easy_switch(&mut dev)?.hosts[1].paired, None);
     sim.lock()

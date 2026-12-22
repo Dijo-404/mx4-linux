@@ -1,9 +1,3 @@
-//! Private, durable ownership of the listener's two temporary reporting bits.
-//!
-//! The listener diverts buttons in the mouse itself. The original state is written to a journal
-//! before each change, so that after a crash or a lost connection it can be restored on the same
-//! unit, by this version or by 0.2.
-
 use std::cell::RefCell;
 use std::fs;
 use std::io;
@@ -15,11 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::config::BUTTON_IDS;
 use crate::storage::{self, FileLock};
 
-/// Diversion (1) and raw movement (16): the only bits the listener changes.
 pub const OWNED_BITS: u16 = 0x11;
 const MAX_BYTES: u64 = 16384;
 
-/// Another program changed the reporting; only the user can decide what to do.
 #[derive(Debug)]
 pub struct OwnershipConflict(pub String);
 
@@ -31,7 +23,6 @@ impl std::fmt::Display for OwnershipConflict {
 
 impl std::error::Error for OwnershipConflict {}
 
-/// `unit:`, `serial:` or `demo:` and an ID that is not a placeholder of only zeros or only `f`.
 pub fn valid_identity(value: &str) -> bool {
     let Some((kind, id)) = value.split_once(':') else {
         return false;
@@ -47,19 +38,16 @@ pub fn valid_identity(value: &str) -> bool {
         && !id.bytes().all(|byte| byte == b'f')
 }
 
-/// `$XDG_STATE_HOME/mx4-linux/reporting`.
 pub fn reporting_dir() -> PathBuf {
     storage::state_dir().join("reporting")
 }
 
-/// Exclude listener and host changes while a settings profile is applied.
 pub fn configuration_lock(stable_id: &str, directory: &Path) -> Result<FileLock> {
     let name = file_name(stable_id)?;
     storage::private_dir(directory)?;
     storage::file_lock(&directory.join(format!("{name}.configuration.lock")), false)
 }
 
-/// File names do not show the identity of the mouse.
 fn file_name(stable_id: &str) -> Result<String> {
     ensure!(
         valid_identity(stable_id) && !stable_id.starts_with("demo:"),
@@ -68,7 +56,6 @@ fn file_name(stable_id: &str) -> Result<String> {
     Ok(sha256_hex(stable_id.as_bytes()))
 }
 
-/// The original state of everything the listener touched on one mouse.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     version: u8,
@@ -81,10 +68,8 @@ pub struct Record {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Control {
     pub cid: u16,
-    /// The original flags and mapping.
     pub flags: u16,
     pub mapping: u16,
-    /// The owned bits that may have been changed.
     pub touched: u16,
 }
 
@@ -117,12 +102,10 @@ impl Control {
     }
 }
 
-/// The journal of one mouse, locked against every other process until this value is dropped.
 #[derive(Debug)]
 pub struct Ownership {
     stable_id: String,
     path: PathBuf,
-    /// The last record, in case the file is deleted or damaged while the buttons are diverted.
     written: RefCell<Option<Record>>,
     _lock: FileLock,
 }
@@ -143,8 +126,6 @@ impl Ownership {
         &self.stable_id
     }
 
-    /// The unfinished record, if there is one. A damaged record is an error and stays as it is,
-    /// unless this value wrote it and so still knows its content.
     pub fn read(&self) -> Result<Option<Record>> {
         match &*self.written.borrow() {
             Some(record) => Ok(Some(record.clone())),
@@ -170,7 +151,6 @@ impl Ownership {
         )
     }
 
-    /// Record the original state of a control. Call this before each change of `bit`.
     pub fn touch(&self, cid: u16, flags: u16, mapping: u16, bit: u16) -> Result<()> {
         let mut control = Control {
             cid,
@@ -194,7 +174,6 @@ impl Ownership {
         self.write(record)
     }
 
-    /// Record the original state of the thumb wheel. Call this before each change of it.
     pub fn touch_thumb(&self, original: [u8; 2]) -> Result<()> {
         let mut record = self.read_or_new()?;
         ensure!(
@@ -209,7 +188,6 @@ impl Ownership {
         self.write(record)
     }
 
-    /// Drop a control once the mouse confirmed that it is given back.
     pub fn forget(&self, cid: u16) -> Result<()> {
         let Some(mut record) = self.read()? else {
             return Ok(());
@@ -218,11 +196,8 @@ impl Ownership {
         self.write(record)
     }
 
-    /// A record that is already stored needs no space on a full disk.
     fn write(&self, record: Record) -> Result<()> {
-        // Every caller has just read the record, so only a known one can be unreadable here.
         if self.stored().ok().flatten().as_ref() != Some(&record) {
-            // The whole directory may have been deleted.
             storage::create_dir(self.path.parent().unwrap_or(Path::new(".")))?;
             storage::atomic_json(&self.path, &record)?;
         }
@@ -230,7 +205,6 @@ impl Ownership {
         Ok(())
     }
 
-    /// Store the record again if its file was deleted or damaged, because it outlives this value.
     pub fn keep(&self) -> Result<()> {
         self.read()?.map_or(Ok(()), |record| self.write(record))
     }
@@ -244,7 +218,6 @@ impl Ownership {
         }))
     }
 
-    /// Forget the record, once the mouse confirmed that everything is restored.
     pub fn clear(&self) -> Result<()> {
         match fs::remove_file(&self.path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -256,7 +229,6 @@ impl Ownership {
     }
 }
 
-/// SHA-256 (FIPS 180-4), needed only for the file names that 0.2 chose.
 fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
