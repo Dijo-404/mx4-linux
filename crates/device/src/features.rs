@@ -1,4 +1,5 @@
 // Layouts, labels and descriptions follow Solaar 1.1.20 (GPL-2.0-or-later), logitech_receiver.
+// Copyright (C) 2012-2013 Daniel Pavel, 2014-2024 Solaar Contributors.
 
 use std::{iter, rc::Rc};
 

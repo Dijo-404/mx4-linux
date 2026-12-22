@@ -1,4 +1,5 @@
 // Written from the protocol behaviour of Solaar 1.1.20 (GPL-2.0-or-later), logitech_receiver/base.py.
+// Copyright (C) 2012-2013 Daniel Pavel, 2014-2024 Solaar Contributors.
 
 use std::{
     cell::RefCell,
