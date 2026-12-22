@@ -21,6 +21,7 @@ use super::{Controller, Message, Request, RingView, assignments};
 pub(super) const SURFACE_DELAY: Duration = Duration::from_millis(80);
 const HOVER_AFTER_PULSE: Duration = Duration::from_millis(150);
 const COMPLETE_AFTER_SELECT: Duration = Duration::from_millis(400);
+const HAPTIC_PANEL: u16 = 416;
 
 #[derive(Default)]
 pub(super) struct Ring {
@@ -191,7 +192,10 @@ impl Controller {
         })));
         self.watch_ring_context();
         view.show(&config, opening.preview)?;
-        self.feedback(HapticSource::Open, None, &config, opening.preview);
+        let panel_clicked = opening.from_button && config.ring_button == Some(HAPTIC_PANEL);
+        if !panel_clicked {
+            self.feedback(HapticSource::Open, None, &config, opening.preview);
+        }
         Ok(())
     }
 

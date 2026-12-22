@@ -354,6 +354,9 @@ impl Shell {
         ] {
             let read = move |config: &Config| config.haptic_event(source);
             let row = row(title, config.is_some_and(read));
+            if source == HapticSource::Open {
+                row.set_subtitle("Not when the haptic panel opens it: the panel clicks by itself.");
+            }
             follow(&row);
             let change = move |active| Preference::HapticEvent(source, active);
             preferences.push(PreferenceRow::switch(&self.window, &row, read, change));

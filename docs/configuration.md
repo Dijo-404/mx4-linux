@@ -25,7 +25,7 @@ The required top-level fields are `version`, `ring`, `actions`, `button_bindings
 | `button_bindings` | Object mapping supported decimal button IDs to existing action IDs | `{}` |
 | `ring_button` | One of `82`, `83`, `86`, `195`, `196`, `416`, or `null` for manual opening only | `416` (haptic panel) |
 | `haptic_feedback` | Boolean; turns all ring pulses on or off | `true` |
-| `haptic_events` | Optional object with any of `open`, `hover`, `select`, `complete` set to a boolean: which ring events pulse. A `hover` pulse is dropped within 150 ms after any pulse, and a `complete` pulse within 400 ms after the `select` pulse of the same action | Only `hover` is `true` |
+| `haptic_events` | Optional object with any of `open`, `hover`, `select`, `complete` set to a boolean: which ring events pulse. There is no `open` pulse when the haptic panel opens the ring, because the panel clicks by itself. A `hover` pulse is dropped within 150 ms after any pulse, and a `complete` pulse within 400 ms after the `select` pulse of the same action | Only `hover` is `true` |
 | `haptic_waveforms` | Optional object with the same keys set to a waveform number from 0 to 255 that the mouse supports | `0` for each event |
 | `haptic_power_save` | Optional boolean: no ring pulses at 10% battery or lower | `false` when omitted |
 | `ring_scale` | Optional integer from 75 to 150: ring size in percent | `100` when omitted |

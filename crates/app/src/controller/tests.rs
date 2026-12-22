@@ -17,6 +17,7 @@ use crate::device_process::{Event, Reason};
 const MOUSE: &str = "unit:a1b2c3d4";
 const PANEL: u16 = 416;
 const BACK: u16 = 83;
+const FORWARD: u16 = 86;
 const MIDDLE: u16 = 82;
 const SECOND: Duration = Duration::from_secs(1);
 const UNMAP: Duration = Duration::from_millis(80);
@@ -994,23 +995,36 @@ fn pulses_never_stack() {
 #[test]
 fn the_ring_is_felt_when_it_opens_moves_and_is_left() {
     use HapticSource::{Open, Select};
-    listening(|test| {
-        test.edit(|config| {
-            config.haptic_events = Some([(Open, true), (Select, true)].into_iter().collect());
-        });
-        for preview in [false, true] {
-            test.controller.open_ring(preview, false);
+    for (preview, button, [opened, hovered, left]) in [
+        (false, None, [1, 0, 2]),
+        (false, Some(FORWARD), [1, 0, 2]),
+        (false, Some(PANEL), [0, 1, 2]),
+        (true, None, [0, 0, 0]),
+    ] {
+        configured(|test| {
+            test.edit(|config| {
+                config.haptic_events = Some([(Open, true), (Select, true)].into_iter().collect());
+                config.ring_button = button.or(config.ring_button);
+            });
+            test.controller.reload_config();
+            test.listen();
+            match button {
+                Some(control) => test.event(press(control)),
+                None => test.controller.open_ring(preview, false),
+            }
             test.settle(|| test.ring.visible());
+            assert_eq!(test.sent(), vec!["haptic"; opened], "{button:?}");
+            test.ring.hover();
+            assert_eq!(test.sent(), vec!["haptic"; hovered], "{button:?}");
             test.time.advance(Duration::from_millis(150));
             test.ring.hover();
             test.ring.choose("copy");
-            let pulses = if preview { 0 } else { 3 };
-            assert_eq!(test.sent(), vec!["haptic"; pulses]);
+            assert_eq!(test.sent(), vec!["haptic"; left], "{button:?}");
             test.time.advance(UNMAP);
             test.settle(|| !test.controller.ring_in_use());
             assert_eq!(test.launched().len(), usize::from(!preview));
-        }
-    });
+        });
+    }
 }
 
 #[test]
