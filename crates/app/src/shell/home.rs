@@ -24,15 +24,15 @@ pub(super) struct Home {
     pub picture: ModelPicture,
     grid: gtk::Box,
     /// The one dark surface: a product "terminal" with a status line and key hints.
-    card: gtk::Box,
-    name: gtk::Label,
-    battery: gtk::Label,
+    pub card: gtk::Box,
+    pub name: gtk::Label,
+    pub battery: gtk::Label,
     connection: gtk::Label,
-    integration: gtk::Label,
-    empty: gtk::Label,
+    pub integration: gtk::Label,
+    pub empty: gtk::Label,
 
     /// Choosing between several mice.
-    chooser: gtk::Box,
+    pub chooser: gtk::Box,
     pub selector: gtk::DropDown,
     /// The program, not the user, changes the selection.
     selecting: Cell<bool>,

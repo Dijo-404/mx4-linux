@@ -1048,10 +1048,7 @@ mod hardware {
         for (reply, stays) in [
             (Err("Mouse is busy"), true),
             (Ok((false, "Already selected.")), true),
-            (
-                Ok((true, "Switch requested; mouse may disconnect.")),
-                false,
-            ),
+            (Ok((true, "Switch requested; mouse may disconnect.")), false),
         ] {
             real(move |test| {
                 let (window, controller) = (&test.window, &test.window.controller);
@@ -1179,10 +1176,7 @@ mod recovery {
             let status = test.status();
             assert!(status.starts_with("Previous button reporting restored."));
             assert!(status.contains("not fully applied") && status.contains("dpi failed"));
-            assert_eq!(
-                test.window.controller.restoration_confirmed(),
-                Some(true)
-            );
+            assert_eq!(test.window.controller.restoration_confirmed(), Some(true));
             assert_eq!(test.mouse.count("scan"), 2); // Of the replay, and of the page.
         });
     }
@@ -1213,8 +1207,10 @@ mod quiet_reads {
             assert_eq!(test.setting("dpi").value, 1600);
 
             test.mouse.script(|_| {
-                Some(Ok(json!({"ok": true, "battery": "75%", "battery_percent": 75,
-                    "battery_observed_at": 12345})))
+                Some(Ok(
+                    json!({"ok": true, "battery": "75%", "battery_percent": 75,
+                    "battery_observed_at": 12345}),
+                ))
             });
             window.set_status("Profile saved.");
             test.time.advance(30 * SECOND);
@@ -1562,7 +1558,11 @@ mod files {
             collect(window.widget.upcast_ref(), &mut choosers);
             let chooser: gtk::DropDown = choosers
                 .into_iter()
-                .find(|menu| dropdown_strings(menu).first().is_some_and(|name| name == "General"))
+                .find(|menu| {
+                    dropdown_strings(menu)
+                        .first()
+                        .is_some_and(|name| name == "General")
+                })
                 .unwrap();
             chooser.set_selected(1);
             window.navigate(Route::Buttons);
@@ -1621,7 +1621,14 @@ mod files {
             test.change(MAPPINGS, 83, Some(416));
             test.settle();
             assert_eq!(test.setting(MAPPINGS).value["416"], 83);
-            pump(|| test.window.controller.config().unwrap().ring_button.is_none());
+            pump(|| {
+                test.window
+                    .controller
+                    .config()
+                    .unwrap()
+                    .ring_button
+                    .is_none()
+            });
 
             // The mouse has this mapping already, but the local action hides it.
             test.window
@@ -1654,10 +1661,7 @@ mod files {
             test.change(MAPPINGS, 83, Some(416));
             test.settle();
             assert_eq!(test.document().ring_button, None);
-            assert_eq!(
-                test.window.controller.config().unwrap().ring_button,
-                None
-            );
+            assert_eq!(test.window.controller.config().unwrap().ring_button, None);
             assert_eq!(
                 test.status(),
                 "Local assignment cleared; mouse mapping was not confirmed: readback missing"
@@ -1671,8 +1675,11 @@ mod files {
         let mut profile = app_profile(&document, "editor");
         profile.button_bindings.insert(83, "copy".to_owned());
         document.assignment_profiles = Some([("app".to_owned(), profile)].into_iter().collect());
-        document.active_profiles =
-            Some([("editor".to_owned(), "app".to_owned())].into_iter().collect());
+        document.active_profiles = Some(
+            [("editor".to_owned(), "app".to_owned())]
+                .into_iter()
+                .collect(),
+        );
         let general = AssignmentTarget::App(None);
         set_button_assignment(&mut document, 83, copy(), general).unwrap();
         let clear = super::super::settings::clear_assignment;

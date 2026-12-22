@@ -494,7 +494,11 @@ fn choice_dropdown(setting: &Setting, choices: &[Choice], name: &str) -> gtk::Dr
 
 /// Remove what a button does for this application (`None` for General), and return whether there
 /// was anything to remove.
-pub(super) fn clear_assignment(document: &mut Config, app_id: Option<&str>, cid: u16) -> Result<bool> {
+pub(super) fn clear_assignment(
+    document: &mut Config,
+    app_id: Option<&str>,
+    cid: u16,
+) -> Result<bool> {
     let (trigger, bindings) = match assignment_scope(document, app_id) {
         Some((_, profile)) => (
             profile.ring_button.unwrap_or(document.ring_button),
