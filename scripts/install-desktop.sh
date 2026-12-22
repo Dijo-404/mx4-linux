@@ -43,7 +43,7 @@ if (( autostart )) || [[ -f "$unit" ]]; then
     fi
     mkdir -p -- "$(dirname -- "$unit")"
     fill "$project_dir/data/mx4-linux.service" ExecStart "\"${program//%/%%}\" gui --background" >"$unit"
-    systemctl --user daemon-reload || (( ! autostart ))
+    systemctl --user daemon-reload || true
 fi
 
 data_home="${XDG_DATA_HOME:-$HOME/.local/share}"

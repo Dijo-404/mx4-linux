@@ -20,7 +20,7 @@ cat >"$fakes/systemctl" <<'FAKE'
 #!/bin/sh
 case "$2" in
     is-enabled|is-active) [ -e "$STATE/$2" ] ;;
-    daemon-reload) echo "systemctl $*" >>"$LOG"; [ ! -e "$STATE/no-session" ] ;;
+    daemon-reload|enable) echo "systemctl $*" >>"$LOG"; [ ! -e "$STATE/no-session" ] ;;
     *) echo "systemctl $*" >>"$LOG" ;;
 esac
 FAKE
@@ -203,13 +203,29 @@ ln -s -- "$HOME" "$work/linked home"
 HOME="$work/linked home" "$work/linked home/.local/share/mx4-linux/app/install.sh" --no-access-rule >"$work/out" 2>&1
 contains "$work/out" 'Downloading MX4 Linux v9.9.9'
 
+begin 'the installed installer updates its own folder'
+install --dir "$HOME/custom"
+pack 'echo "mx4-linux 9.9.10"'
+"$HOME/custom/install.sh" --no-access-rule >"$work/out" 2>&1
+equal "$("$link" --version)" 'mx4-linux 9.9.10'
+equal "$(readlink "$link")" "$HOME/custom/bin/mx4-linux"
+absent "$app"
+
 begin 'the access rule is installed through sudo when it differs'
 printf '#!/bin/sh\nexit 1\n' >"$fakes/cmp"
 chmod +x "$fakes/cmp"
 bash "$root/install.sh" --help >/dev/null
 "$work/$release/install.sh" >"$work/out" 2>&1
-rm "$fakes/cmp"
 equal "$(cat "$LOG")" "sudo -- $app/scripts/install-udev-rule.sh"
+
+begin 'autostart without a user session still adds the access rule and launcher'
+touch "$STATE/no-session"
+code=0
+"$work/$release/install.sh" --autostart >"$work/out" 2>&1 || code=$?
+rm "$fakes/cmp"
+equal "$code" 1
+contains "$LOG" "sudo -- $app/scripts/install-udev-rule.sh"
+[[ -f "$desktop" ]] || failed 'no launcher'
 
 begin 'wrong options'
 code=0

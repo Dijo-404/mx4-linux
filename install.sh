@@ -125,10 +125,11 @@ main() {
     (( EUID != 0 )) || die 'Run this as your normal desktop user, not as root. It asks for sudo only when needed.'
     [[ "$(uname -s)" == Linux ]] || die 'MX4 Linux runs on Linux only.'
 
-    app="$(realpath -m -- "${dir:-${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/app}")"
-    check_app_dir
     local here=''
     if [[ -f "$script_path" ]]; then here="$(cd -- "$(dirname -- "$script_path")" && pwd -P)"; fi
+    if [[ -z "$dir" && -n "$here" && "$HOME/.local/bin/mx4-linux" -ef "$here/bin/mx4-linux" ]]; then dir="$here"; fi
+    app="$(realpath -m -- "${dir:-${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/app}")"
+    check_app_dir
     trap finish EXIT
     mkdir -p -- "$(dirname -- "$app")"
     work="$(mktemp -d -- "$(dirname -- "$app")/.mx4-linux-install.XXXXXX")"
@@ -176,17 +177,17 @@ main() {
         printf 'Note: %s already exists and was left alone. Run %s directly.\n' "$link" "$target" >&2
     fi
 
+    if (( access_rule )) && ! cmp -s -- "$app/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules; then
+        say 'Installing the mouse access rule (asks for your sudo password)'
+        "$app/scripts/install-udev-rule.sh" \
+            || printf 'The access rule is not installed. Run %s later.\n' "$app/scripts/install-udev-rule.sh" >&2
+    fi
+
     say 'Adding the app launcher'
     if (( autostart )); then
         "$app/scripts/install-desktop.sh" --autostart
     else
         "$app/scripts/install-desktop.sh"
-    fi
-
-    if (( access_rule )) && ! cmp -s -- "$app/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules; then
-        say 'Installing the mouse access rule (asks for your sudo password)'
-        "$app/scripts/install-udev-rule.sh" \
-            || printf 'The access rule is not installed. Run %s later.\n' "$app/scripts/install-udev-rule.sh" >&2
     fi
 
     printf '\n'

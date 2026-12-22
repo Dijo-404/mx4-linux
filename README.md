@@ -156,7 +156,7 @@ git pull --ff-only
 ./install.sh
 ```
 
-If an update fails, the installed version stays in place.
+If the new version cannot be downloaded or started, the installed version stays in place.
 
 </details>
 
