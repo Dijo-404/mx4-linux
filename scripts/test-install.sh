@@ -197,6 +197,12 @@ begin 'an unpacked release'
 equal "$("$link")" 'mx4-linux 9.9.9'
 [[ -x "$work/$release/bin/mx4-linux" ]] || failed 'the unpacked release was moved away'
 
+begin 'the installed installer updates through a symlinked home'
+install
+ln -s -- "$HOME" "$work/linked home"
+HOME="$work/linked home" "$work/linked home/.local/share/mx4-linux/app/install.sh" --no-access-rule >"$work/out" 2>&1
+contains "$work/out" 'Downloading MX4 Linux v9.9.9'
+
 begin 'the access rule is installed through sudo when it differs'
 printf '#!/bin/sh\nexit 1\n' >"$fakes/cmp"
 chmod +x "$fakes/cmp"

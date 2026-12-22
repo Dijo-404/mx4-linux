@@ -26,7 +26,7 @@ button/motion packets. The process exited successfully within the cleanup
 deadline. No routine, synthetic input, haptic or host-switch request ran.
 
 The sanitized result is [session-transition-proof.json](session-transition-proof.json).
-The byte-exact reviewed harness is [session-transition-proof.py](session-transition-proof.py),
+The byte-exact reviewed harness is [session-transition-proof.py](https://github.com/Dijo-404/mx4-linux/tree/v0.2.1/evidence/reference-rebuild/session-transition-proof.py),
 SHA256 `1017909edfc7ab185398d0c08306c4edaac60d2df7fcaf88b3c9465dbde5e60c`.
 Its default and `--self-check` modes do not access hardware. Live mode requires
 the full reviewed commit to equal HEAD, unchanged relevant source, ordinary

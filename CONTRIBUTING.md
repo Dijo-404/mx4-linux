@@ -13,6 +13,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ./scripts/check-clean.sh
+./scripts/test-check-clean.sh
 ./scripts/test-gui.sh
 ./scripts/test-install.sh
 shellcheck --severity=warning install.sh scripts/*.sh
@@ -45,7 +46,7 @@ Do not bundle vendor installers, downloaded proprietary binaries, build caches o
 
 - Rust 2024, formatted with `cargo fmt`, without clippy warnings. Each crate takes the lints of the workspace with `[lints] workspace = true`; they reject `unsafe` blocks without a `SAFETY` comment and unused dependencies. Match the touched module's style; keep unrelated formatting out of the diff.
 - Comments minimal to zero, no dead code, nothing unneeded running in the background. Allowed are `// SAFETY:` on unsafe code, a licence note where code is adapted, and rarely one line for a reason the code cannot show, mostly odd mouse firmware or compositor behaviour. Prefer a better name over a comment.
-- `scripts/check-clean.sh` fails on doc comments, on two or more comment lines in a row, on commented-out code, and when more than 1 percent of the lines of a crate are comments. `SAFETY` and licence notes may be longer; a licence note names the licence in its first line, as in `// Follows Solaar (GPL-2.0-or-later)`.
+- `scripts/check-clean.sh` fails on doc comments, on two or more comment lines without code between them, on commented-out code, and when more than 1 percent of the lines of a crate are comments. `SAFETY` and licence notes may be longer; a licence note names the licence in its first line, as in `// Follows Solaar (GPL-2.0-or-later)`. It reads only Rust and shell files; check CSS, data and workflow files by hand.
 - Keep the crate boundaries: no GTK in `crates/core` and `crates/device`, and no hidraw access outside the device process and the hardware commands.
 - No `unwrap`, `expect` or indexing on input, I/O or device data. `unsafe` only for libc and GL calls, each with its reason. A panic in a GTK handler ends the window.
 - Keep GTK construction and widget updates on the main thread. Run device I/O and potentially blocking desktop work on the workers in `background.rs`. Do not rescan hardware when a confirmed write response is sufficient.
@@ -63,10 +64,18 @@ Before a release:
 
 1. Set `version` in `Cargo.toml` and run `cargo check`, which updates `Cargo.lock`.
 2. Move the reviewed changelog entries into a dated version.
-3. Run the **Build release archive** workflow manually and check its artifact.
-4. Publish a GitHub release with the tag `vVERSION`. The workflow then runs CI, verifies the tag, builds the archive and attaches `mx4-linux-VERSION-x86_64-linux.tar.gz` and `SHA256SUMS`.
+3. Run the **Build release archive** workflow on the release branch. It runs CI, builds the archive and keeps it as the artifact `mx4-linux-release`. Download the artifact, run `sha256sum --check SHA256SUMS` and try the archive.
+4. Write the release notes into a file, then merge the branch into `main` without further changes.
+5. Publish the release at once, from the folder with the two downloaded files:
 
-The installer of `main` downloads the latest release. Until the workflow has attached the archive, new installations stop with a message and change nothing.
+   ```bash
+   gh release create vVERSION --repo Dijo-404/mx4-linux --target main --title "MX4 Linux VERSION" --notes-file NOTES.md \
+     mx4-linux-VERSION-x86_64-linux.tar.gz SHA256SUMS
+   ```
+
+   This creates the tag, and publishes the release only after both files are uploaded.
+
+Do not push the tag before the merge: the installer of 0.2 on `main` picks the newest tag and cannot install 0.3. The new installer downloads the latest release, so between the merge of 0.3.0 and its release new installations stop with a message and change nothing.
 
 To build the same layout locally, run `scripts/package.sh DIRECTORY`; with `--bundle` it includes gtk4-layer-shell and the licences, and `scripts/check-package.sh DIRECTORY` checks the result. An archive for other systems must be built on Ubuntu 24.04: a build on a newer system can require a newer glibc.
 

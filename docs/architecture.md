@@ -104,7 +104,7 @@ Every file the program needs, including the 3D model, pictures and style sheets,
 
 The systemd unit runs `mx4-linux gui --background`; the device process belongs to the same service. `KillMode=process` leaves applications alone that Smart Actions opened, and the device process ends because its input closes.
 
-CI lints and tests on Ubuntu 24.04, the oldest supported system, including the window tests on a private Broadway display and the installer tests in a throwaway home. The release workflow builds the archive there after CI passes, checks the tag, the libraries and an installation in an empty home, and attaches the archive with its checksum to a published release.
+CI lints and tests on Ubuntu 24.04, the oldest supported system, including the window tests on a private Broadway display and the installer tests in a throwaway home. The release workflow builds the archive there after CI passes, checks the libraries and an installation in an empty home, and keeps the archive with its checksum as an artifact. The release is published from that artifact.
 
 ## Verification boundaries
 

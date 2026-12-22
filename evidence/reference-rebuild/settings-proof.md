@@ -6,7 +6,7 @@ read back and every original restored before the next case. Final raw wheel
 mode/threshold/torque and all six reporting/mapping snapshots matched; application
 configuration and remembered settings remained unchanged. Sanitized results are
 in [settings-proof.json](settings-proof.json); the reviewed harness is
-[settings-proof.py](settings-proof.py). Private recovery values remain outside
+[settings-proof.py](https://github.com/Dijo-404/mx4-linux/tree/v0.2.1/evidence/reference-rebuild/settings-proof.py). Private recovery values remain outside
 the repository.
 
 Preparation itself performed no hardware I/O. The original temporary commands

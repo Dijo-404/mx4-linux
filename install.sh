@@ -128,7 +128,7 @@ main() {
     app="$(realpath -m -- "${dir:-${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/app}")"
     check_app_dir
     local here=''
-    if [[ -f "$script_path" ]]; then here="$(cd -- "$(dirname -- "$script_path")" && pwd)"; fi
+    if [[ -f "$script_path" ]]; then here="$(cd -- "$(dirname -- "$script_path")" && pwd -P)"; fi
     trap finish EXIT
     mkdir -p -- "$(dirname -- "$app")"
     work="$(mktemp -d -- "$(dirname -- "$app")/.mx4-linux-install.XXXXXX")"
