@@ -232,8 +232,10 @@ impl Editor {
             .modal(true)
             .default_width(840)
             .default_height(760)
-            .css_classes(["mx4-shell", "mx4-editor"])
             .build();
+        // Not `css_classes`, which would replace the classes of GTK.
+        widget.add_css_class("mx4-shell");
+        widget.add_css_class("mx4-editor");
         let lists = Lists::default();
         let editor = Rc::new_cyclic(|this| Self {
             this: this.clone(),
@@ -262,7 +264,6 @@ impl Editor {
                 .label("Save changes")
                 .sensitive(false)
                 .tooltip_text("Save changes · Ctrl+S")
-                .css_classes(["suggested-action"])
                 .build(),
             stack: gtk::Stack::builder()
                 .vexpand(true)
@@ -283,6 +284,7 @@ impl Editor {
 
     /// Put the parts together.
     fn build(&self) {
+        self.save_button.add_css_class("suggested-action");
         self.save_button
             .update_property(&[Property::Label("Save changes")]);
         self.save_button.connect_clicked(glib::clone!(

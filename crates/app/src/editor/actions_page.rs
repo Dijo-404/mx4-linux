@@ -62,8 +62,9 @@ impl ActionsPage {
         let delete = gtk::Button::builder()
             .icon_name("user-trash-symbolic")
             .tooltip_text("Delete selected routine")
-            .css_classes(["mx4-delete"])
             .build();
+        // Not `css_classes`, which would replace `image-button` of GTK.
+        delete.add_css_class("mx4-delete");
         delete.update_property(&[Property::Label("Delete selected routine")]);
         let chooser_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         chooser_row.append(&chooser);

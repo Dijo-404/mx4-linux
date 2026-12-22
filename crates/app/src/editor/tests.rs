@@ -376,7 +376,10 @@ fn groups_keep_their_order_without_gaps_or_repeats() {
                 .collect()
         };
         let groups = || json!(editor.config.borrow().ring_groups);
-        assert!(!editor.dirty() && !editor.ring_page.groups_row.is_expanded());
+        let nested = editor.ring_page.groups[0].0.parent().unwrap();
+        let all = nested.ancestor(adw::ExpanderRow::static_type()).unwrap();
+        assert!(!all.downcast::<adw::ExpanderRow>().unwrap().is_expanded());
+        assert!(!editor.dirty());
         assert_eq!(shown(7), [paste, copy, None, None, None, None]);
 
         editor.choose(editor.group(2, 0), 1, "copy");
@@ -453,7 +456,11 @@ fn a_general_profile_is_mentioned_where_it_matters() {
                 false,
             ),
         ] {
-            let description = open(fields).ring_page.general.description().unwrap();
+            let editor = open(fields);
+            let row = &editor.ring_page.trigger;
+            let group = row.ancestor(adw::PreferencesGroup::static_type());
+            let group = group.and_downcast::<adw::PreferencesGroup>().unwrap();
+            let description = group.description().unwrap();
             assert!(description.starts_with(start), "{description}");
             assert_eq!(description.contains("switch from General"), switching);
         }
@@ -580,7 +587,7 @@ fn unsaved_changes_are_only_discarded_after_a_question() {
 #[test]
 fn applications_are_found_by_name_id_and_description() {
     gui(|| {
-        let editor = open(json!({}));
+        let editor = open(json!({"ring_groups": {"2": ["copy"], "5": ["paste"]}}));
         let ring = &editor.ring_page;
         let row = ring
             .application_box
@@ -619,6 +626,9 @@ fn applications_are_found_by_name_id_and_description() {
 
         activate(&list, 1);
         assert_eq!(editor.config.borrow().ring[2], "application-1");
+        // The position runs the application, not the group that it had.
+        let groups = json!(editor.config.borrow().ring_groups);
+        assert_eq!(groups, json!({"5": ["paste"]}));
         assert_eq!(
             ring.application_notice.text(),
             "Editor assigned to right. Save changes to use it."
@@ -745,6 +755,43 @@ fn it_opens_at_the_button_or_at_the_routine_that_it_runs() {
         assert!(editor.ring_page.shortcuts.is_expanded() && !editor.dirty());
         let focus = gtk::prelude::GtkWindowExt::focus(&editor.widget).unwrap();
         assert!(focus.is_ancestor(editor.button(83)));
+    });
+}
+
+/// GTK draws an icon button square and a window with its background only by their own classes.
+#[test]
+fn styled_widgets_keep_the_classes_of_gtk() {
+    gui(|| {
+        let editor = open(json!({}));
+        let widgets: [(&gtk::Widget, &str, &str); 3] = [
+            (editor.widget.upcast_ref(), "background", "mx4-editor"),
+            (
+                editor.save_button.upcast_ref(),
+                "text-button",
+                "suggested-action",
+            ),
+            (
+                editor.actions_page.delete.upcast_ref(),
+                "image-button",
+                "mx4-delete",
+            ),
+        ];
+        for (widget, native, own) in widgets {
+            assert!(widget.has_css_class(native), "{native}");
+            assert!(widget.has_css_class(own), "{own}");
+        }
+    });
+}
+
+#[test]
+fn the_details_of_a_routine_have_a_maximum_length() {
+    gui(|| {
+        let editor = open(json!({}));
+        let page = &editor.actions_page;
+        for (entry, length) in [(&page.name, 80), (&page.id, 64), (&page.app, 256)] {
+            entry.set_text(&"x".repeat(300));
+            assert_eq!(entry.text().len(), length);
+        }
     });
 }
 
