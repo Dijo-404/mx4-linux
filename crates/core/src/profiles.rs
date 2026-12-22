@@ -256,6 +256,10 @@ impl ProfileStore {
         let mut profiles = self.read_entries()?;
         profiles.insert(name.to_owned(), entry);
         let text = serde_json::to_string_pretty(&json!({"version": 1, "profiles": profiles}))?;
+        // `read` limits the file with its final newline.
+        if text.len() as u64 >= MAX_PROFILE_BYTES {
+            return Err(cannot_save(anyhow!("Profile file is too large.")));
+        }
         storage::atomic_write(&self.path, &text).map_err(|error| cannot_save(error.into()))
     }
 

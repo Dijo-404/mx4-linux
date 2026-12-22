@@ -279,6 +279,27 @@ fn a_failed_save_or_change_keeps_the_file() {
     );
 }
 
+/// Indentation makes this valid document larger than the limit of `read`.
+#[test]
+fn a_large_document_can_be_read_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = DesktopConfigStore::new(directory.path().join("desktop.json"));
+    let mut config = default_config();
+    let mut action = config.actions["copy"].clone();
+    let argv = vec!["a".to_owned(); 64];
+    action.steps = vec![Step::Command { argv }; MAX_STEPS];
+    for index in 0..40 {
+        config
+            .actions
+            .insert(format!("large-{index}"), action.clone());
+    }
+    assert!(serde_json::to_string_pretty(&config).unwrap().len() as u64 > MAX_CONFIG_BYTES);
+    store.save(&config).unwrap();
+    assert_eq!(store.read().unwrap(), config);
+    assert_eq!(store.update(|_| Ok(())).unwrap(), config);
+    assert_eq!(store.read().unwrap(), config);
+}
+
 #[test]
 fn an_unreadable_document_is_reported_and_never_replaced() {
     let directory = tempfile::tempdir().unwrap();
