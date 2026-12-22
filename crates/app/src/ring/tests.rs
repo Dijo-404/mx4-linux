@@ -863,6 +863,27 @@ fn a_new_scale_applies_to_a_label_before_the_first_frame() {
 
 #[gtk::test]
 #[ignore = "needs a display"]
+fn the_label_holds_26_characters_at_every_scale() {
+    let ring = Fixture::new();
+    for scale in [75, 100, 105, 125, 150] {
+        for (name, cut) in [
+            ("Workspace Down Momentarily", false),
+            ("Workspace Down Momentarily Again", true),
+        ] {
+            let mut config = scaled(scale);
+            let id = config.ring[3].clone();
+            config.actions.get_mut(&id).unwrap().label = name.to_owned();
+            ring.show(config);
+            ring.focus_action(3);
+            ring.allocate();
+            let ellipsized = ring.callout_label.layout().is_ellipsized();
+            assert_eq!(ellipsized, cut, "{name} at {scale}%");
+        }
+    }
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
 fn the_wheel_adjusts_the_face_under_the_pointer_and_keeps_the_ring_open() {
     let ring = Fixture::new();
     ring.show_live(adjustable());
