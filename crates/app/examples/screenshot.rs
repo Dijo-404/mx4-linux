@@ -61,12 +61,15 @@ fn main() -> Result<()> {
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     application.register(gio::Cancellable::NONE)?;
-    let window = Window::new(&application, Setup::demo()?)?;
-    window.shell.apply_appearance(if light {
-        Appearance::Light
-    } else {
-        Appearance::Dark
-    });
+    let setup = Setup::demo()?;
+    if light {
+        // In the document, because every scan applies the saved theme.
+        setup.desktop.update(|document| {
+            document.appearance = Some(Appearance::Light);
+            Ok(())
+        })?;
+    }
+    let window = Window::new(&application, setup)?;
     if narrow {
         window.widget.set_default_size(400, 740);
     }
