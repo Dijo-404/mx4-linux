@@ -24,7 +24,7 @@ use mx4_core::reporting::{self, OWNED_BITS, Ownership};
 use mx4_device::{
     engine::{self, Engine},
     features::{self, Capability, Setting},
-    hidpp::{DIRECT, Device},
+    hidpp::{DIRECT, Device, ONE_SHOT_SOFTWARE_ID},
     hidraw::{Hardware, Hidraw, SYSTEM_CLASS, Transport},
     receiver, thumb_wheel,
 };
@@ -39,6 +39,12 @@ const BUTTONS: [(u16, &str); 6] = [
     (416, "haptic panel (press the thumb rest)"),
 ];
 const PANEL: u16 = 416;
+/// These settings do not show everything the mouse stores: a threshold above 50 reads as 50, and
+/// haptics that are off hide their level.
+const STORED: [(Setting, u16); 2] = [
+    (Setting::SmartShift, features::SMART_SHIFT_ENHANCED),
+    (Setting::HapticLevel, features::HAPTIC),
+];
 /// For something the user has to do.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -77,7 +83,8 @@ fn prepare() -> Result<Guide> {
             log: log.clone(),
             started,
         }))
-    });
+    })
+    .with_software_id(ONE_SHOT_SOFTWARE_ID);
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut guide = Guide::new(
         hardware,
@@ -207,6 +214,8 @@ pub struct Guide {
     was_off: bool,
     /// The mouse before the first change; null until it was found.
     before: Json,
+    /// What the mouse stored before the first change, for each of `STORED` that could be read.
+    stored: Vec<(Setting, u16, [u8; 2])>,
     /// Could not be put back yet.
     unrestored: Vec<Original>,
     device_id: String,
@@ -238,6 +247,7 @@ impl Guide {
             stopped: None,
             was_off: false,
             before: Json::Null,
+            stored: Vec::new(),
             unrestored: Vec::new(),
             device_id: String::new(),
             identity: String::new(),
@@ -260,6 +270,7 @@ impl Guide {
         // An older journal is no reason to change anything in a run that only reads.
         if !read_only {
             self.restore_rest(result.is_ok());
+            self.restore_stored();
         }
         let before = self.before.clone();
         let result = result.and_then(|()| {
@@ -267,13 +278,25 @@ impl Guide {
                 self.step("All settings are as before", |guide| {
                     ensure!(guide.unrestored.is_empty(), "see NOT PUT BACK");
                     let after = guide.scan()?;
-                    let changed: Vec<_> = settings(&before)
-                        .filter(|(name, value)| {
-                            settings(&after).all(|other| other != (*name, *value))
-                        })
-                        .map(|(name, _)| name)
-                        .collect();
+                    let (mut changed, mut unread) = (Vec::new(), Vec::new());
+                    for setting in Setting::ALL {
+                        let old = &descriptor(&before, setting)["value"];
+                        if old.is_null() || *old == descriptor(&after, setting)["value"] {
+                            continue;
+                        }
+                        // One lost reply hides a setting from the scan.
+                        match guide.read(setting, None) {
+                            Ok(now) if now == *old => {}
+                            Ok(_) => changed.push(setting.name()),
+                            Err(_) => unread.push(setting.name()),
+                        }
+                    }
                     ensure!(changed.is_empty(), "different now: {}", changed.join(", "));
+                    ensure!(
+                        unread.is_empty(),
+                        "could not be read again: {}",
+                        unread.join(", ")
+                    );
                     Ok(String::new())
                 })?;
             }
@@ -295,6 +318,15 @@ impl Guide {
             return Ok(());
         }
         self.before = mouse.clone();
+        for (setting, feature) in STORED {
+            match self.read_stored(feature) {
+                Ok(stored) => self.stored.push((setting, feature, stored)),
+                Err(error) => self.summary.push(format!(
+                    "NOTE  {}: what the mouse stores is unknown, so only the value shown above is put back ({error})",
+                    setting.name()
+                )),
+            }
+        }
         self.ask(
             "Next: every setting is changed and put back. You may feel the wheel change or the panel vibrate. Press [Enter] to start.",
         )?;
@@ -350,13 +382,18 @@ impl Guide {
         }
     }
 
-    /// Ask something and wait for a line. The session goes on meanwhile.
-    fn ask(&mut self, question: &str) -> Result<String> {
-        // An Enter from before the question is no answer to it.
+    /// Say what to do next. An Enter from before that is no answer to it.
+    fn instruct(&mut self, text: &str) -> Result<()> {
         while let [true, false] = self.wait(Duration::ZERO)? {
             self.read_line()?;
         }
-        self.say(&format!("\n{question}"));
+        self.say(&format!("\n{text}"));
+        Ok(())
+    }
+
+    /// Ask something and wait for a line. The session goes on meanwhile.
+    fn ask(&mut self, question: &str) -> Result<String> {
+        self.instruct(question)?;
         loop {
             self.engine.tick();
             if self.wait(Duration::from_secs(1))?[0] {
@@ -494,6 +531,45 @@ impl Guide {
         };
         self.device_id = text(&mouse["id"]);
         Ok(mouse.clone())
+    }
+
+    fn read_stored(&self, feature: u16) -> Result<[u8; 2]> {
+        let mut dev = self.device()?;
+        let mut read = || dev.call(feature, 0x10, &[]);
+        // One lost reply is no reason to give up.
+        let [first, second] = read().or_else(|_| read())?;
+        // The wheel mode is a setting of its own; 0 leaves it as it is.
+        let mode = feature == features::SMART_SHIFT_ENHANCED;
+        Ok([if mode { 0 } else { first }, second])
+    }
+
+    /// Put back what the settings do not show. Comes after the settings, which may change it.
+    fn restore_stored(&mut self) {
+        for (setting, feature, old) in std::mem::take(&mut self.stored) {
+            if let Err(error) = self.write_stored(feature, old) {
+                self.failed += 1;
+                self.summary.push(format!(
+                    "NOT EXACTLY AS BEFORE  {}: the mouse stored {old:?}: {error}",
+                    setting.name()
+                ));
+            }
+        }
+    }
+
+    fn write_stored(&self, feature: u16, old: [u8; 2]) -> Result<()> {
+        let mut now = self.read_stored(feature)?;
+        for _ in 0..2 {
+            if now == old {
+                break;
+            }
+            let mut dev = self.device()?;
+            dev.require_identity(Some(&self.identity))?;
+            // Whether it worked is read from the mouse, also when only the reply was lost.
+            let _ = dev.call::<0>(feature, 0x20, &old);
+            now = self.read_stored(feature)?;
+        }
+        ensure!(now == old, "now it stores {now:?}");
+        Ok(())
     }
 
     fn put_back(&mut self, original: &Original) -> Result<()> {
@@ -887,6 +963,10 @@ impl Guide {
             .cloned();
         self.step("haptic-level off, then on with a pulse", |guide| {
             let waveform = waveform.context("the mouse offers no waveform")?;
+            ensure!(
+                !original.value.is_null(),
+                "your level is unknown, so it is not changed"
+            );
             guide.restoring(original, |guide| {
                 guide.write(Setting::HapticLevel, None, &json!(0))?;
                 let now = guide.read(Setting::HapticLevel, None)?;
@@ -994,7 +1074,9 @@ impl Guide {
     }
 
     fn press_everything(&mut self) -> Result<()> {
-        self.say("\nPress and release each of these once, in any order ([Enter] skips the rest):");
+        self.instruct(
+            "Press and release each of these once, in any order ([Enter] skips the rest):",
+        )?;
         for (_, name) in BUTTONS {
             self.say(&format!("    - {name}"));
         }
@@ -1030,9 +1112,9 @@ impl Guide {
     }
 
     fn panel_motion(&mut self) -> Result<()> {
-        self.say(
-            "\nHold the haptic panel down, move the mouse a little, then let go ([Enter] skips).",
-        );
+        self.instruct(
+            "Hold the haptic panel down, move the mouse a little, then let go ([Enter] skips).",
+        )?;
         let (mut held, mut steps) = (false, 0);
         let result = self.wait_for(|_, event| {
             match event["type"].as_str() {
@@ -1050,7 +1132,7 @@ impl Guide {
     }
 
     fn thumb_wheel(&mut self) -> Result<()> {
-        self.say("\nTurn the thumb wheel a little forward, then backward ([Enter] skips).");
+        self.instruct("Turn the thumb wheel a little forward, then backward ([Enter] skips).")?;
         let (mut up, mut down) = (false, false);
         let result = self.wait_for(|_, event| {
             if event["type"] == "thumb" {
@@ -1071,9 +1153,7 @@ impl Guide {
     }
 
     fn off_and_on(&mut self) -> Result<()> {
-        self.say(
-            "\nSwitch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds ([Enter] skips).",
-        );
+        self.instruct("Switch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds ([Enter] skips).")?;
         let mut disconnected = false;
         let result = self.wait_for(|_, event| {
             // Over Bluetooth the whole device disappears, which ends the session.
@@ -1096,11 +1176,11 @@ impl Guide {
                 guide.scan()?;
                 guide.listen()?;
             } else {
-                guide.say("\nSwitch the mouse ON again and move it ([Enter] skips).");
+                guide.instruct("Switch the mouse ON again and move it ([Enter] skips).")?;
                 let back = guide.wait_for(|_, event| event["reconnected"] == true)?;
                 ensure!(back == Waited::Done, "the mouse did not come back");
             }
-            guide.say("\nPress and release the back button once more ([Enter] skips).");
+            guide.instruct("Press and release the back button once more ([Enter] skips).")?;
             let pressed = guide.wait_for(|_, event| {
                 event["type"] == "button" && event["control"] == 83 && event["pressed"] == false
             })?;

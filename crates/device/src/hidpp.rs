@@ -13,9 +13,13 @@ use std::{
 
 use crate::{errors::HidppError, features::Control, hidraw::Transport};
 
-/// Marks our requests, so replies to Solaar or other HID++ programs are never taken for ours.
-/// The high bit keeps replies distinct from notifications, which carry software ID 0.
+/// Marks the requests of the device process, so replies to Solaar (0x0B) or other HID++ programs are
+/// never taken for ours. The high bit keeps replies distinct from notifications, which carry software
+/// ID 0.
 pub const SOFTWARE_ID: u8 = 0x0C;
+/// For programs that run next to the device process: every program gets a copy of every reply, and
+/// the reply to a feature lookup does not name the feature. MX4 Linux 0.2 also used 0x0D.
+pub const ONE_SHOT_SOFTWARE_ID: u8 = 0x0E;
 /// Device number of the receiver itself, and of a directly connected mouse.
 pub const DIRECT: u8 = 0xFF;
 /// HID++ 1.0 receiver notification: a paired device connected or disconnected.
@@ -92,12 +96,14 @@ pub(crate) struct Channel {
     /// Notifications in arrival order while somebody listens; dropped otherwise.
     queue: Option<VecDeque<Notification>>,
     mark: u8,
+    software_id: u8,
 }
 
 impl Channel {
-    pub(crate) fn new(transport: Box<dyn Transport>) -> Self {
+    pub(crate) fn new(transport: Box<dyn Transport>, software_id: u8) -> Self {
         Self {
             transport,
+            software_id,
             queue: None,
             mark: 0,
         }
@@ -274,7 +280,7 @@ impl Device {
         let channel = &mut *self.channel.borrow_mut();
         channel.mark = channel.mark.wrapping_add(1);
         let mark = channel.mark;
-        let request = u16::from(0x10 | SOFTWARE_ID);
+        let request = u16::from(0x10 | channel.software_id);
         let answer = channel.exchange(
             self.number,
             request,
@@ -321,10 +327,9 @@ impl Device {
     /// Call a function that is never answered, such as switching to another computer.
     pub fn call_without_reply(&mut self, feature: u16, function: u8, params: &[u8]) -> Result<()> {
         let index = self.feature(feature)?.index;
-        let request = u16::from_be_bytes([index, function | SOFTWARE_ID]);
-        self.channel
-            .borrow_mut()
-            .send(self.number, request, params, self.long)
+        let mut channel = self.channel.borrow_mut();
+        let request = u16::from_be_bytes([index, function | channel.software_id]);
+        channel.send(self.number, request, params, self.long)
     }
 
     fn request<const N: usize>(
@@ -333,8 +338,8 @@ impl Device {
         function: u8,
         params: &[u8],
     ) -> Result<[u8; N]> {
-        let request = u16::from_be_bytes([index, function | SOFTWARE_ID]);
         let mut channel = self.channel.borrow_mut();
+        let request = u16::from_be_bytes([index, function | channel.software_id]);
         match channel.exchange(
             self.number,
             request,

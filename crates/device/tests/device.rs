@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use mx4_device::{
     errors::HidppError,
     features::{self, Capability, DIVERTED, RAW_XY, Setting, Value},
-    hidpp::{Device, LINK_NOTIFICATION, Notification},
+    hidpp::{Device, LINK_NOTIFICATION, Notification, ONE_SHOT_SOFTWARE_ID, SOFTWARE_ID},
     hidraw::Connection::{self, Bluetooth, Bolt},
     receiver::{self, Diagnostic},
     thumb_wheel,
@@ -579,6 +579,50 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         let (devices, diagnostics) = scan(&sim);
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
     }
+    // While it sleeps, the receiver's record is the only source of its name.
+    for fault in [Fault::Meanwhile(foreign), Fault::LoseRequest] {
+        let sim = Sim::new(Bolt);
+        sim.lock().asleep = Some(Sleep::Refused(9));
+        sim.lock().fail(0x83B5, 0x60 + SLOT, 0, 1, fault);
+        let (devices, diagnostics) = scan(&sim);
+        assert_eq!((devices.len(), diagnostics), (1, vec![]));
+        assert!(!devices[0].online());
+    }
+    let sim = Sim::new(Bolt);
+    sim.lock().asleep = Some(Sleep::Refused(9));
+    sim.lock()
+        .fail(0x83B5, 0x60 + SLOT, 0, 2, Fault::LoseRequest);
+    let (devices, diagnostics) = scan(&sim);
+    assert!(devices.is_empty());
+    assert_eq!(
+        diagnostics[0].message,
+        "The mouse in slot 2 did not report its name; wake it and scan again"
+    );
+}
+
+#[test]
+fn a_program_with_another_software_id_cannot_answer_a_feature_lookup() -> Result<()> {
+    for (own, foreign) in [
+        (SOFTWARE_ID, ONE_SHOT_SOFTWARE_ID),
+        (ONE_SHOT_SOFTWARE_ID, SOFTWARE_ID),
+    ] {
+        let sim = Sim::new(Bolt);
+        let hardware = sim.hardware().with_software_id(own);
+        let mut dev = receiver::devices(&hardware, None, &mut Vec::new())
+            .pop()
+            .context("mouse")?;
+        // The other program has just looked up the feature that switches to another computer.
+        let mut report = vec![0x11, SLOT, 0, foreign, sim.lock().mouse.index(0x1814)];
+        report.resize(20, 0);
+        sim.lock().before_reply = vec![report];
+        assert_eq!(dev.feature(DPI)?.index, sim.lock().mouse.index(DPI));
+        features::switch_host(&mut dev, 1)?;
+        let state = sim.lock();
+        let marked = |report: &&Vec<u8>| report[1] == SLOT && report[3] & 0x0F != own;
+        assert_eq!(state.requests.iter().find(marked), None);
+    }
+    assert!(![0x0B, 0x0D].contains(&ONE_SHOT_SOFTWARE_ID));
+    Ok(())
 }
 
 #[test]
@@ -871,6 +915,10 @@ fn easy_switch_reads_names_and_never_writes_them() -> Result<()> {
         (0, "   ".into()),
     ];
     let mut dev = sim.device();
+    // Invisible tag characters.
+    let tagged = std::mem::replace(&mut sim.lock().mouse.hosts[0].1, "PC\u{E0041}".into());
+    assert_eq!(features::easy_switch(&mut dev)?.hosts[0].name, "Computer 1");
+    sim.lock().mouse.hosts[0].1 = tagged;
     let channels = features::easy_switch(&mut dev)?;
     assert_eq!(
         (channels.supported, channels.count, channels.current),

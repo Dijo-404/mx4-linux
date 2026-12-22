@@ -925,14 +925,7 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
         controls.push((item, read_control(dev, item.cid, false)?));
     }
     dev.require_identity(identity)?;
-    for (item, (control, now)) in &controls {
-        // Without a bit to restore, a changed mapping is no conflict: it was volatile and got reset.
-        if now.mapping != item.mapping && (now.flags ^ item.flags) & item.touched != 0 {
-            bail!(OwnershipConflict(
-                "Previous reporting mapping conflicts with the current mouse; recovery remains pending."
-                    .to_owned()
-            ));
-        }
+    for (item, (control, _)) in &controls {
         if item.touched & RAW_XY != 0 && !control.has_raw_xy() {
             bail!(OwnershipConflict(
                 "Previous raw reporting capability is unavailable; recovery remains pending."
@@ -947,21 +940,24 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
     }
 
     let mut failures = Vec::new();
+    let mut conflict = false;
     for (item, (control, _)) in controls.iter().rev() {
         let cid = item.cid;
         dev.require_identity(identity)?;
         let now = features::reporting(dev, cid)?;
         dev.require_identity(identity)?;
         let needed = (now.flags ^ item.flags) & item.touched;
+        // Another program may have diverted this button itself, so leave it alone and give back the
+        // rest. Without a bit to restore it is no conflict: the mapping was volatile and got reset.
         if needed != 0 && now.mapping != item.mapping {
-            bail!(OwnershipConflict(
-                "Mapping changed during reporting restoration".to_owned()
-            ));
+            conflict = true;
+            continue;
         }
         let mut rejected = Vec::new();
         for bit in [RAW_XY, DIVERTED] {
             if needed & bit != 0 {
-                journal.touch(cid, item.flags, item.mapping, bit)?;
+                // The journal already holds this bit. Writing it again would keep the buttons diverted
+                // when the disk is full.
                 dev.require_identity(identity)?;
                 // The other bit and the other controls still have to be restored.
                 if let Err(error) =
@@ -1002,5 +998,11 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
     );
     // The last reads may have come from another mouse in the same receiver slot.
     dev.require_identity(identity)?;
+    if conflict {
+        bail!(OwnershipConflict(
+            "Previous reporting mapping conflicts with the current mouse; recovery remains pending."
+                .to_owned()
+        ));
+    }
     journal.clear()
 }
