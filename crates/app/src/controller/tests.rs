@@ -1859,11 +1859,18 @@ fn changes_of_actions_and_jobs_are_passed_on() {
 
 #[test]
 fn the_preview_shows_the_real_ring_and_never_the_mouse() {
-    use crate::testing::{application, gui, pump};
+    use crate::testing::{gui, pump};
+    use gtk::{gio, prelude::*};
     gui(|| {
-        let window =
-            crate::window::Window::new(&application(), crate::setup::Setup::demo().unwrap())
-                .unwrap();
+        // GTK keeps an application that never ran, so it must not share the anonymous name with
+        // those of other tests.
+        let application = adw::Application::builder()
+            .application_id("io.github.mx4linux.ControllerTest")
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        application.register(gio::Cancellable::NONE).unwrap();
+        let setup = crate::setup::Setup::demo().unwrap();
+        let window = crate::window::Window::new(&application, setup).unwrap();
         pump(|| !window.busy());
         let controller = Rc::downgrade(&window.controller);
         window.controller.start(false);
