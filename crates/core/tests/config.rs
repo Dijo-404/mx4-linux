@@ -331,13 +331,16 @@ fn a_symlinked_document_stays_linked_even_before_its_target_exists() {
     fs::create_dir(&dotfiles).unwrap();
     let store = DesktopConfigStore::new(directory.path().join("desktop.json"));
     symlink("dotfiles/desktop.json", &store.path).unwrap();
+    let lock = directory.path().join("desktop.json.lock");
+    symlink("dotfiles/desktop.json.lock", &lock).unwrap();
     for scale in [120, 130] {
         let change = |config: &mut Config| {
             config.ring_scale = Some(scale);
             Ok(())
         };
         store.update(change).unwrap();
-        assert!(store.path.is_symlink());
+        assert!(store.path.is_symlink() && lock.is_symlink());
+        assert!(dotfiles.join("desktop.json.lock").is_file());
         let target = DesktopConfigStore::new(dotfiles.join("desktop.json"));
         assert_eq!(target.read().unwrap().ring_scale, Some(scale));
     }

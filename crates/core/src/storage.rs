@@ -83,10 +83,9 @@ pub fn atomic_json(path: &Path, document: &impl Serialize) -> Result<()> {
 }
 
 /// Replace a file (mode 0600) with `text` and a newline, so that a crash leaves the old or the new
-/// content. A symlinked (dotfiles) document stays linked: its target is replaced.
+/// content. A symbolic link is itself replaced; see [`link_target`].
 pub fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
-    let target = link_target(path);
-    let directory = match target.parent() {
+    let directory = match path.parent() {
         Some(parent) if parent != Path::new("") => parent,
         _ => Path::new("."),
     };
@@ -96,12 +95,13 @@ pub fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())?;
     file.write_all(b"\n")?;
     file.as_file().sync_all()?;
-    file.persist(&target)?;
+    file.persist(path)?;
     fsync_dir(directory)
 }
 
-/// Follow links by hand, because the target of a dangling link must work as well.
-fn link_target(path: &Path) -> PathBuf {
+/// The file to replace or lock, so that a symlinked (dotfiles) document stays linked. This follows
+/// links by hand, because the target of a dangling link must work as well.
+pub fn link_target(path: &Path) -> PathBuf {
     let mut target = path.to_path_buf();
     for _ in 0..40 {
         let Ok(next) = fs::read_link(&target) else {
