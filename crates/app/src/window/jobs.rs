@@ -11,6 +11,9 @@
 use anyhow::Result;
 use gtk::prelude::*;
 
+use crate::backend::Device;
+use crate::background::Flag;
+
 use super::Window;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,14 +73,14 @@ impl Window {
         work: impl FnOnce() -> Result<T> + Send + 'static,
         done: impl FnOnce(&Self, Result<T>) + 'static,
     ) -> bool {
-        if self.busy.get() || self.pending_hardware.get().is_some() || self.quitting.get() {
+        if self.occupied() || self.quitting.get() {
             return false;
         }
         self.busy.set(true);
         self.show_busy(true);
         self.cancel_device.set_visible(job.kind != Kind::Files);
         self.set_status(&job.message);
-        crate::controller::Host::update_desktop_status(self);
+        self.update_desktop_status();
         let (this, operation) = (self.this.clone(), self.operation.flag());
         self.worker.run(work, move |result| {
             let Some(window) = this.upgrade().filter(|window| !window.closed.get()) else {
@@ -91,7 +94,7 @@ impl Window {
                 window.forget_values();
                 window.selected_target.set(None);
             }
-            crate::controller::Host::update_desktop_status(&*window);
+            window.update_desktop_status();
             if stale && job.kind != Kind::Files {
                 window.report_stale(&job, result);
             } else {
@@ -143,11 +146,20 @@ impl Window {
     }
 
     fn show_busy(&self, busy: bool) {
-        self.shell.controls.set_sensitive(!busy);
-        self.shell.profile_controls.set_sensitive(!busy);
-        self.refresh.set_sensitive(!busy);
+        self.enable_controls(!busy);
         self.spinner.set_visible(busy);
         self.spinner.set_spinning(busy);
+    }
+
+    fn enable_controls(&self, enabled: bool) {
+        self.shell.controls.set_sensitive(enabled);
+        self.shell.profile_controls.set_sensitive(enabled);
+        self.refresh.set_sensitive(enabled);
+    }
+
+    /// A job runs, or waits for the listener to stop.
+    pub(super) fn occupied(&self) -> bool {
+        self.busy.get() || self.pending_hardware.get().is_some()
     }
 
     /// Stop the listener with a confirmed restoration, run a device job, and resume the listener.
@@ -162,11 +174,131 @@ impl Window {
         done: impl FnOnce(&Self, Result<T>) + 'static,
         aborted: impl FnOnce(&Self) + 'static,
     ) {
-        todo!("agent window: hardware_job")
+        if self.occupied() || self.closed.get() || self.quitting.get() {
+            return;
+        }
+        let token = self.hardware_token.renew();
+        self.set_hardware_wait(Some(token));
+        let resumption = Resumption {
+            operation: self.operation.flag(),
+            intent: self.controller.intent(),
+            wanted: self.controller.requested(),
+            identity: self
+                .current()
+                .and_then(|device| device.unit.stable_id.clone()),
+        };
+        self.controller.set_paused(true);
+        let this = self.this.clone();
+        let stopped = move |restored| {
+            let Some(window) = this.upgrade() else { return };
+            if window.pending_hardware.get() == Some(token) {
+                window.set_hardware_wait(None);
+            }
+            if window.closed.get() {
+                return;
+            }
+            if resumption.stale() {
+                aborted(&window);
+                return;
+            }
+            if restored != Some(true) {
+                aborted(&window);
+                window.controller.set_paused(false);
+                if resumption.wanted {
+                    // The reconnect recovers this unit before it listens again.
+                    window.controller.schedule_reconnect(true);
+                }
+                window.set_status(
+                    "Button restoration was not confirmed. Recover this mouse before changing its mappings or computer.",
+                );
+                return;
+            }
+            window.job(job, work, move |window, result| {
+                // `done` may ask for a fresh scan, as after a whole profile. Keep the pause until
+                // that readback resolves it. A failure resumes like a success: a reconnect job
+                // here would replace its error text.
+                let this = window.this.clone();
+                window
+                    .hardware_resume
+                    .replace(Some(Box::new(move |confirmed| {
+                        if let Some(window) = this.upgrade() {
+                            window.resume(&resumption, confirmed);
+                        }
+                    })));
+                done(window, result);
+                if !window.busy.get() {
+                    window.resume_hardware(true);
+                }
+            });
+        };
+        self.controller.wait_stopped(true, Box::new(stopped));
+    }
+
+    /// End the pause of the last hardware job, if it is still there.
+    pub(super) fn resume_hardware(&self, confirmed: bool) {
+        let resume = self.hardware_resume.take();
+        if let Some(resume) = resume {
+            resume(confirmed);
+        }
+    }
+
+    fn resume(&self, resumption: &Resumption, confirmed: bool) {
+        if resumption.stale() {
+            return; // Whoever changed that has ended the pause.
+        }
+        self.controller.set_paused(false);
+        if !resumption.wanted || self.closed.get() || !self.controller.requested() {
+            return;
+        }
+        let same = |device: &Device| device.unit.stable_id == resumption.identity;
+        if confirmed && !self.busy.get() && self.awake().is_some_and(|device| same(&device)) {
+            self.controller.start(true);
+        } else {
+            // The reconnect scans, recovers and verifies this unit before it listens again.
+            self.controller.schedule_reconnect(true);
+        }
+    }
+
+    fn set_hardware_wait(&self, token: Option<u64>) {
+        self.pending_hardware.set(token);
+        let active = self.occupied();
+        self.cancel_device.set_visible(active);
+        self.enable_controls(!active);
+        self.update_desktop_status();
     }
 
     /// The user's Cancel. The running request to the mouse ends by itself; its result is stale.
     pub(super) fn cancel_hardware(&self) {
-        todo!("agent window: cancel_hardware")
+        self.hardware_resume.take();
+        self.set_hardware_wait(None);
+        self.operation.renew();
+        if self.controller.reconnect_busy() {
+            // This ends the retries too, also for the next login.
+            self.controller.disable();
+        } else {
+            // Cancelling a device operation must not revoke the requested integration, but its
+            // reconnect must not repeat a replay that was just cancelled.
+            self.controller.set_paused(false);
+            self.controller
+                .schedule_reconnect(!self.wake_replaying.get());
+        }
+        self.wake_replaying.set(false);
+        self.controller.reconnect_cancelled();
+        self.set_status("Cancelling device operation after the current request…");
+    }
+}
+
+/// What has to be unchanged for the listener to resume after a hardware job.
+struct Resumption {
+    operation: Flag,
+    intent: Flag,
+    wanted: bool,
+    identity: Option<String>,
+}
+
+impl Resumption {
+    /// The operation was cancelled, or the user enabled or disabled the integration.
+    fn stale(&self) -> bool {
+        self.operation.is_set() || self.intent.is_set()
     }
 }
