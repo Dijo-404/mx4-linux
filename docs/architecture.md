@@ -56,9 +56,9 @@ Opening the action editor dismisses any current ring selection while retaining e
 
 Closing the main window hides it while integration is enabled or starting, unless `background` is explicitly false. The registered GTK window keeps the application and controller alive; launcher activation reuses that window without restarting integration. Explicit Quit uses the editor's existing unsaved-changes guard, cancels pending work, waits asynchronously for the listener's stopped/restoration callback, and then releases UI resources and exits. This does not add login autostart or automatically enable integration.
 
-Only nonprimary controls are allowed. The prior reporting flags and mapping are restored and confirmed on every way out. A disconnected mouse or a killed device process can prevent immediate restoration; the journal then restores them at the next connection or start.
+Only nonprimary controls are allowed. The prior reporting flags and mapping are restored and confirmed on every way out. A disconnected mouse or a killed device process can prevent immediate restoration; the journal then restores them at the next connection or start. A button that another program has remapped in the meantime is left alone and reported as an ownership conflict; the other buttons are still given back.
 
-All requests carry the HID++ software ID `0xC`, and replies with another one are ignored; Solaar uses `0xB`. The IDs separate concurrent replies, but do not prevent other tools from writing conflicting settings.
+Requests of the device process carry the HID++ software ID `0xC`, those of the one-shot commands and of the hardware check `0xE`, and each ignores replies with another one; Solaar uses `0xB`. The IDs separate concurrent replies, but do not prevent other tools from writing conflicting settings.
 
 Each listening session has an identity, and events of an earlier one are ignored. Cleanup releases are explicitly cancelled, so disconnecting or disabling while holding the panel cannot commit a ring selection. Readiness is cleared before restoration finishes, and shutdown waits off the GTK thread. If the device process does not confirm a stop within 20 seconds it receives SIGTERM, and SIGKILL 10 seconds later.
 

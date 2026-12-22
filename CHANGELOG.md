@@ -24,6 +24,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 ### Fixed
 
 - The app launcher works when the install path contains quotes, backslashes or dollar signs.
+- A button that another program has remapped no longer keeps the other buttons and the thumb wheel from being given back, and neither does a state folder that cannot be written.
 
 ## [0.2.1] — 2026-12-22
 
