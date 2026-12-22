@@ -35,13 +35,13 @@ package_command() {
         esac
     elif command -v apt-get >/dev/null 2>&1; then
         case "$1" in
-            run) echo 'sudo apt-get install -y libgtk-4-1 libadwaita-1-0 fontconfig wtype' ;;
-            build) echo 'sudo apt-get install -y git build-essential pkg-config cargo libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev fontconfig wtype' ;;
+            run) echo 'sudo apt-get install libgtk-4-1 libadwaita-1-0 fontconfig wtype' ;;
+            build) echo 'sudo apt-get install git build-essential pkg-config cargo libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev fontconfig wtype' ;;
         esac
     elif command -v dnf >/dev/null 2>&1; then
         case "$1" in
-            run) echo 'sudo dnf install -y gtk4 libadwaita fontconfig wtype' ;;
-            build) echo 'sudo dnf install -y git gcc pkgconf-pkg-config cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel fontconfig wtype' ;;
+            run) echo 'sudo dnf install gtk4 libadwaita fontconfig wtype' ;;
+            build) echo 'sudo dnf install git gcc pkgconf-pkg-config cargo gtk4-devel libadwaita-devel gtk4-layer-shell-devel fontconfig wtype' ;;
         esac
     fi
 }
@@ -156,8 +156,15 @@ main() {
         say 'Stopping the running MX4 Linux'
         systemctl --user stop mx4-linux.service 2>/dev/null || true
     fi
-    if busctl --user status io.github.mx4linux.Control >/dev/null 2>&1; then
+    if busctl --user status io.github.mx4linux.Control >/dev/null 2>&1 \
+        || { ! command -v busctl >/dev/null 2>&1 && pgrep -u "$EUID" -x mx4-linux >/dev/null; }; then
         die 'MX4 Linux is running. Choose Quit MX4 Linux from its menu, then run this again.'
+    fi
+
+    if (( access_rule )) && ! cmp -s -- "$tree/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules; then
+        say 'Installing the mouse access rule (asks for your sudo password)'
+        "$tree/scripts/install-udev-rule.sh" \
+            || printf 'The access rule is not installed. Run %s later.\n' "$app/scripts/install-udev-rule.sh" >&2
     fi
 
     say "Installing to $app"
@@ -175,12 +182,6 @@ main() {
         ln -sfn -- "$target" "$link"
     else
         printf 'Note: %s already exists and was left alone. Run %s directly.\n' "$link" "$target" >&2
-    fi
-
-    if (( access_rule )) && ! cmp -s -- "$app/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules; then
-        say 'Installing the mouse access rule (asks for your sudo password)'
-        "$app/scripts/install-udev-rule.sh" \
-            || printf 'The access rule is not installed. Run %s later.\n' "$app/scripts/install-udev-rule.sh" >&2
     fi
 
     say 'Adding the app launcher'

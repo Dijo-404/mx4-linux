@@ -8,7 +8,7 @@ Each GitHub release carries one archive, `mx4-linux-VERSION-x86_64-linux.tar.gz`
 curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
 ```
 
-`install.sh` downloads the archive of the latest release (never a pre-release), compares it with `SHA256SUMS`, and starts the program once to see that it runs on this computer. Only then it changes anything: it stops the login service, replaces `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app`, links `~/.local/bin/mx4-linux`, installs the launcher, icon and missing font, and installs the device access rule if it differs from the installed one. The login service starts again at the end, also after an error.
+`install.sh` downloads the archive of the latest release (never a pre-release), compares it with `SHA256SUMS`, and starts the program once to see that it runs on this computer. Only then it changes anything: it stops the login service, installs the device access rule if it differs from the installed one, replaces `${XDG_DATA_HOME:-~/.local/share}/mx4-linux/app`, links `~/.local/bin/mx4-linux`, and installs the launcher, icon and missing font. The login service starts again at the end, also after an error.
 
 | Option | Effect |
 | :--- | :--- |

@@ -12,12 +12,12 @@ FNR == 1 {
     crate = path[1] == "crates" ? path[2] : ""
     run = 0
 }
-{ text = $0; sub(/^[ \t]+/, "", text); if (rust) gsub(/"([^"\\]|\\.)*"/, "\"\"", text) }
+{ text = $0; sub(/^[ \t]+/, "", text); if (rust) { gsub(/\047\\?"\047/, "", text); gsub(/"([^"\\]|\\.)*"/, "\"\"", text) } }
 crate && rust { lines[crate]++ }
 rust && text ~ /^(\/\/\/|\/\/!|\/\*|#!?\[(.*[ (,])?doc *=)|[ ;,(){}]\/\*/ { fail("doc or block comment") }
 text !~ (rust ? "^//" : "^#([^!]|$)") || text ~ /^# shellcheck / {
     if (text != "") run = 0
-    if (rust && match(text, /[ ;,(){}]\/\/ /)) {
+    if (rust && match(text, /[ ;,(){}]\/\//)) {
         if (crate) comments[crate]++
         if (is_code(substr(text, RSTART + 1))) fail("commented-out code")
     }
