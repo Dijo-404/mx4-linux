@@ -1292,7 +1292,8 @@ impl MouseView {
         if imp.picture.turning() {
             return Ok(());
         }
-        let circle = |x, y, radius| cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+        // Slightly more than a full turn makes Cairo split small circles into rounder curves.
+        let circle = |x, y, radius| cr.arc(x, y, radius, 0.0, 6.284);
         let (foreground, accent) = if adw::StyleManager::default().is_dark() {
             ((0.74, 0.80, 0.84, 0.66), (0.47, 0.67, 0.87, 0.96))
         } else {
