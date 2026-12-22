@@ -548,9 +548,9 @@ mod tests {
     fn every_template_and_example_is_a_valid_routine() {
         let mut config = default_config();
         let mut drafts = Drafts::of(&config).unwrap();
-        for index in 0..TEMPLATES.len() {
+        for (index, name) in TEMPLATES.into_iter().enumerate() {
             let template = template(index);
-            assert_eq!(template.is_none(), TEMPLATES[index] == "Open application");
+            assert_eq!(template.is_none(), name == "Open application");
             if let Some((prefix, label, steps)) = template {
                 drafts.add(&mut config, prefix, label, steps).unwrap();
             }
