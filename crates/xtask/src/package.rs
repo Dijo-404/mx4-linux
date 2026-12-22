@@ -17,7 +17,7 @@ pub fn package(directory: &Path, bundle: bool) -> Result<()> {
         .args(["rustc", "--release", "--locked"])
         .args(["--package", "mx4-linux", "--bin", "mx4-linux"])
         .args(["--", "-C", "link-arg=-Wl,-rpath,$ORIGIN/../lib"])
-        .current_dir(root()))?;
+        .current_dir(root()?))?;
     let xtask = env::current_exe()?;
     let target = xtask.ancestors().nth(2).context("No target directory")?;
 
@@ -54,7 +54,7 @@ pub fn package(directory: &Path, bundle: bool) -> Result<()> {
                 "gtk4-layer-shell.txt",
             ),
             (
-                root().join("crates/app/assets/fonts/OFL.txt"),
+                root()?.join("crates/app/assets/fonts/OFL.txt"),
                 "JetBrainsMono.txt",
             ),
         ] {
@@ -78,7 +78,7 @@ fn install<F: AsRef<OsStr>>(
         .arg("-t")
         .arg(directory)
         .args(files)
-        .current_dir(root()))
+        .current_dir(root()?))
 }
 
 fn files(directory: &Path) -> Result<Vec<PathBuf>> {
@@ -106,7 +106,7 @@ fn crate_licences() -> Result<Vec<u8>> {
             .args(["tree", "--locked", "--package", "mx4-linux"])
             .args(["--edges", "normal", "--prefix", "none"])
             .args(["--format", "{p}|{l}"])
-            .current_dir(root()),
+            .current_dir(root()?),
     )?;
     let crates: BTreeSet<&str> = crates
         .lines()
@@ -124,7 +124,7 @@ fn crate_licences() -> Result<Vec<u8>> {
         let folder = format!("{name}-{}", version.trim_start_matches('v'));
         let mut texts = Vec::new();
         if name == "gtk4-layer-shell" || name == "gtk4-layer-shell-sys" {
-            texts.push(root().join("licenses/gtk4-layer-shell-gir.txt"));
+            texts.push(root()?.join("licenses/gtk4-layer-shell-gir.txt"));
         } else {
             for registry in &registries {
                 let folder = registry.join(&folder);

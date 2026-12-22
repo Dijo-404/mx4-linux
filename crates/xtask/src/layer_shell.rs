@@ -1,5 +1,5 @@
-use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
@@ -23,7 +23,9 @@ pub fn install(prefix: Option<&Path>) -> Result<()> {
         command
     };
 
-    let work = tempfile::tempdir()?;
+    let work = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?;
     let archive = work.path().join("source.tar.gz");
     let source = work.path().join(format!("gtk4-layer-shell-{COMMIT}"));
     let build = work.path().join("build");

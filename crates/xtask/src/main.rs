@@ -3,7 +3,8 @@ mod gui;
 mod layer_shell;
 mod package;
 
-use std::path::{Path, PathBuf};
+use std::env;
+use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
 use anyhow::{Context, Result, ensure};
@@ -52,7 +53,7 @@ fn main() -> Result<ExitCode> {
         Task::Package { bundle, directory } => package::package(&directory, bundle)?,
         Task::CheckPackage { directory } => package::check(&directory)?,
         Task::CheckClean => {
-            let problems = clean::check(root())?;
+            let problems = clean::check(&root()?)?;
             for problem in &problems {
                 println!("{problem}");
             }
@@ -73,8 +74,10 @@ fn usage(problem: &str) -> ! {
         .exit()
 }
 
-fn root() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+fn root() -> Result<PathBuf> {
+    // Not env!(): Cargo does not build this again after the checkout moved.
+    let package = env::var_os("CARGO_MANIFEST_DIR").context("Run this as cargo xtask")?;
+    Ok(PathBuf::from(package).join("../.."))
 }
 
 fn run(command: &mut Command) -> Result<()> {

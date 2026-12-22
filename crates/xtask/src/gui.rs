@@ -27,7 +27,7 @@ pub fn test(filters: &[String]) -> Result<ExitCode> {
         .args(["test", "--package", "mx4-linux", "--lib", "--"])
         .arg("--include-ignored")
         .args(filters)
-        .current_dir(root())
+        .current_dir(root()?)
         .env_remove("NIRI_SOCKET")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
