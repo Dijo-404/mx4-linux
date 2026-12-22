@@ -76,9 +76,9 @@ impl Worker {
         let job = self.pool.push_future(work);
         glib::spawn_future_local(async move {
             done(match job {
-                Ok(job) => job
-                    .await
-                    .unwrap_or_else(|_| Err(anyhow!("The background operation stopped unexpectedly."))),
+                Ok(job) => job.await.unwrap_or_else(|_| {
+                    Err(anyhow!("The background operation stopped unexpectedly."))
+                }),
                 Err(error) => Err(error.into()),
             });
         });

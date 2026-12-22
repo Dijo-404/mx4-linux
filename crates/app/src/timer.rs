@@ -86,7 +86,10 @@ impl Slot {
     ) {
         let slot = Rc::downgrade(slot);
         after(interval, move || {
-            let current = || slot.upgrade().filter(|slot| slot.generation.get() == generation);
+            let current = || {
+                slot.upgrade()
+                    .filter(|slot| slot.generation.get() == generation)
+            };
             if current().is_none() {
                 return;
             }
@@ -107,11 +110,14 @@ pub mod virtual_time {
     use super::*;
     use std::cell::RefCell;
 
+    /// When it is due, its number and what to call.
+    type Scheduled = (Duration, u64, Box<dyn FnOnce()>);
+
     struct Clock {
         base: Instant,
         elapsed: Duration,
         scheduled: u64,
-        pending: Vec<(Duration, u64, Box<dyn FnOnce()>)>,
+        pending: Vec<Scheduled>,
     }
 
     thread_local! {
@@ -137,7 +143,11 @@ pub mod virtual_time {
         pub fn pending(&self) -> Vec<Duration> {
             CLOCK.with_borrow(|clock| {
                 let clock = clock.as_ref().unwrap();
-                clock.pending.iter().map(|(due, ..)| *due - clock.elapsed).collect()
+                clock
+                    .pending
+                    .iter()
+                    .map(|(due, ..)| *due - clock.elapsed)
+                    .collect()
             })
         }
 
@@ -232,7 +242,11 @@ mod tests {
             let count = count.clone();
             move || {
                 count.set(count.get() + 1);
-                if count.get() == 3 { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                if count.get() == 3 {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
             }
         });
         time.advance(2 * SECOND);

@@ -15,11 +15,12 @@ serde_json.workspace = true
 adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
 clap = { version = "4", features = ["derive"] }
 glow = "0.18"
+glib-unix = "0.22"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
 gtk4-layer-shell = "0.8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+indexmap.workspace = true
 libc.workspace = true
 libloading = "0.8"
-
-[dev-dependencies]
+serde.workspace = true
 tempfile.workspace = true
