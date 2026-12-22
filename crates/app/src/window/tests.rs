@@ -310,6 +310,26 @@ impl Fixture {
         pump(|| self.window.wake_timer.is_set());
     }
 
+    /// Open the editor with an unsaved change.
+    fn edited(&self) -> Rc<Editor> {
+        self.window.widget.present();
+        self.window.navigate(Route::Ring);
+        let editor = self.window.visible_editor().unwrap();
+        let mut fields = Vec::<adw::EntryRow>::new();
+        collect(editor.widget.upcast_ref(), &mut fields);
+        let name = fields.iter().find(|field| field.title() == "Name");
+        name.unwrap().set_text("Another name");
+        assert!(editor.dirty());
+        editor
+    }
+
+    /// Open the ring without running actions.
+    #[track_caller]
+    fn open_ring(&self) {
+        self.window.controller.open_ring(true, false);
+        pump(|| self.window.controller.ring_visible());
+    }
+
     fn escape(&self) -> bool {
         let none = gdk::ModifierType::empty();
         self.window.key_pressed(gdk::Key::Escape, none) == glib::Propagation::Stop
@@ -1363,7 +1383,7 @@ mod wake {
 
     #[test]
     fn a_replay_waits_for_jobs_and_drafts_and_ends_with_the_integration() {
-        let blockers: [fn(&Fixture); 3] = [
+        let blockers: [fn(&Fixture); 5] = [
             |test| test.window.busy.set(true),
             |test| {
                 let text = test.range("haptic-level").delegate().unwrap();
@@ -1373,6 +1393,10 @@ mod wake {
                 let entry = test.window.profile_name.borrow().clone().unwrap();
                 entry.set_text("Wor");
             },
+            |test| {
+                test.edited();
+            },
+            |test| test.open_ring(),
         ];
         for block in blockers {
             real(move |test| {
@@ -1496,6 +1520,19 @@ mod files {
             assert_eq!(config.appearance, Some(Appearance::Light));
             assert!(window.widget.has_css_class("mx4-light"));
             assert_eq!(test.status(), "Local preference saved.");
+        });
+    }
+
+    #[test]
+    fn a_saved_preference_leaves_an_open_ring_alone() {
+        preview(|test| {
+            let controller = &test.window.controller;
+            test.open_ring();
+            test.window
+                .save_local_preference(Preference::AdaptToApp(false));
+            test.settle();
+            assert_eq!(controller.config().unwrap().adapt_to_app, Some(false));
+            assert!(controller.ring_visible());
         });
     }
 
@@ -1806,19 +1843,6 @@ mod quitting {
         });
     }
 
-    /// Open the editor with an unsaved change.
-    fn edited(test: &Fixture) -> Rc<Editor> {
-        test.window.widget.present();
-        test.window.navigate(Route::Ring);
-        let editor = test.window.visible_editor().unwrap();
-        let mut fields = Vec::<adw::EntryRow>::new();
-        collect(editor.widget.upcast_ref(), &mut fields);
-        let name = fields.iter().find(|field| field.title() == "Name");
-        name.unwrap().set_text("Another name");
-        assert!(editor.dirty());
-        editor
-    }
-
     fn click(root: &impl IsA<gtk::Widget>, name: &str) {
         let mut buttons = Vec::<gtk::Button>::new();
         collect(root.upcast_ref(), &mut buttons);
@@ -1832,7 +1856,7 @@ mod quitting {
     fn unsaved_changes_are_asked_about_and_keeping_them_ends_the_quit() {
         preview(|test| {
             let window = &test.window;
-            let editor = edited(test);
+            let editor = test.edited();
             window.request_quit(false);
             window.request_quit(false); // Still the same question.
             click(&editor.close_question().unwrap(), "Keep editing");
@@ -1844,7 +1868,7 @@ mod quitting {
             pump(|| !editor.visible());
             assert!(!window.is_quitting());
 
-            let editor = edited(test);
+            let editor = test.edited();
             window.request_quit(false);
             click(&editor.close_question().unwrap(), "Discard changes");
             pump(|| window.is_closed());
@@ -1854,7 +1878,7 @@ mod quitting {
     #[test]
     fn a_signal_quits_without_a_question() {
         preview(|test| {
-            let editor = edited(test);
+            let editor = test.edited();
             test.window.request_quit(true);
             assert!(test.window.is_closed() && editor.close_question().is_none());
             assert!(!editor.visible());
@@ -1864,7 +1888,7 @@ mod quitting {
     #[test]
     fn a_quit_waits_until_the_editor_has_saved() {
         preview(|test| {
-            let editor = edited(test);
+            let editor = test.edited();
             let before = test.document();
             click(&editor.widget, "Save changes");
             assert!(editor.saving());
@@ -1882,7 +1906,7 @@ mod quitting {
     #[test]
     fn a_device_job_disables_the_integration_switch_of_the_editor() {
         real(|test| {
-            let editor = edited(test);
+            let editor = test.edited();
             let enable = || {
                 let mut buttons = Vec::<gtk::Button>::new();
                 collect(editor.widget.upcast_ref(), &mut buttons);
