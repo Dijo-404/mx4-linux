@@ -12,7 +12,7 @@ use super::ring_page::integration_button;
 use super::*;
 use crate::controller::Host;
 use crate::setup::Setup;
-use crate::testing::{application, gui, pump};
+use crate::testing::{application, gui, pump, pump_dialog};
 use crate::window::Window;
 
 struct Opened {
@@ -571,15 +571,18 @@ fn unsaved_changes_are_only_discarded_after_a_question() {
         editor.ring_page.haptics.set_active(false);
         editor.close();
         let question = editor.close_question().unwrap();
+        pump_dialog(&question);
         click(question.upcast_ref(), "Keep editing");
         pump(|| editor.close_question().is_none());
         assert!(editor.visible() && editor.dirty());
         editor.close();
+        pump_dialog(&editor.close_question().unwrap());
         editor.close();
         pump(|| editor.close_question().is_none());
         assert!(editor.visible() && editor.dirty());
         editor.close();
         let question = editor.close_question().unwrap();
+        pump_dialog(&question);
         click(question.upcast_ref(), "Discard changes");
         pump(|| !editor.visible());
         assert!(editor.untouched());

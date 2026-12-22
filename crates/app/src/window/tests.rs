@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::controller::Message;
 use crate::device_process::{DeviceMessage, Event, Reason};
-use crate::testing::{FakeNiri, application, gui, pump};
+use crate::testing::{FakeNiri, application, gui, pump, pump_dialog};
 use crate::timer::virtual_time::VirtualTime;
 use crate::widgets::{dropdown_strings, selected};
 
@@ -407,8 +407,9 @@ mod navigation {
             assert!(!test.escape());
             modal.destroy();
 
-            let dialog = adw::Dialog::new();
+            let dialog = adw::Dialog::builder().child(&gtk::Label::new(None)).build();
             dialog.present(Some(&window.widget));
+            pump_dialog(&dialog);
             assert!(!test.escape());
             dialog.force_close();
             pump(|| window.widget.visible_dialog().is_none());
@@ -1994,17 +1995,23 @@ mod quitting {
             let editor = test.edited();
             window.request_quit(false);
             window.request_quit(false);
-            click(&editor.close_question().unwrap(), "Keep editing");
+            let question = editor.close_question().unwrap();
+            pump_dialog(&question);
+            click(&question, "Keep editing");
             assert!(editor.dirty() && editor.visible() && !window.is_quitting());
             pump(|| editor.widget.visible_dialog().is_none());
             editor.close();
-            click(&editor.close_question().unwrap(), "Discard changes");
+            let question = editor.close_question().unwrap();
+            pump_dialog(&question);
+            click(&question, "Discard changes");
             pump(|| !editor.visible());
             assert!(!window.is_quitting());
 
             let editor = test.edited();
             window.request_quit(false);
-            click(&editor.close_question().unwrap(), "Discard changes");
+            let question = editor.close_question().unwrap();
+            pump_dialog(&question);
+            click(&question, "Discard changes");
             pump(|| window.is_closed());
         });
     }

@@ -28,6 +28,7 @@ use crate::widgets::set_css_class;
 const DOT_RADIUS: f64 = 11.0;
 const DOT_ICON_SIZE: f64 = 16.0;
 const ICON_SIZE: f64 = 20.0;
+const LABEL_CHARACTERS: usize = 26;
 
 const OPEN_DURATION: f64 = 0.11;
 const EXIT_DURATION: f64 = 0.12;
@@ -733,7 +734,12 @@ impl ActionsRing {
         let attributes = pango::AttrList::new();
         attributes.insert(pango::AttrSize::new_size_absolute(font));
         label.set_attributes(Some(&attributes));
-        label.set_max_width_chars((26.0 * geometry.scale).ceil() as i32);
+        // GTK counts characters in the unscaled font, and hinting rounds both widths differently.
+        let sample = label.create_pango_layout(Some(&"0".repeat(LABEL_CHARACTERS)));
+        let unscaled = f64::from(sample.pixel_size().0);
+        sample.set_attributes(Some(&attributes));
+        let ratio = f64::from(sample.pixel_size().0) / unscaled;
+        label.set_max_width_chars((LABEL_CHARACTERS as f64 * ratio).ceil() as i32);
         label.set_margin_top(geometry.size(4.0));
         label.set_margin_bottom(geometry.size(4.0));
         label.set_margin_start(geometry.size(11.0));

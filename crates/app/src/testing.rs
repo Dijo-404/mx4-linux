@@ -157,3 +157,8 @@ mod tests {
         drop(observer);
     }
 }
+
+#[track_caller]
+pub fn pump_dialog(dialog: &impl IsA<adw::Dialog>) {
+    pump(|| dialog.child().is_some_and(|child| child.is_mapped()));
+}

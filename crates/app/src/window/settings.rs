@@ -129,7 +129,6 @@ impl Window {
         content.append(&scale);
         let spin = gtk::SpinButton::builder()
             .adjustment(&adjustment)
-            .numeric(true)
             .sensitive(known)
             .hexpand(true)
             .build();
@@ -183,6 +182,12 @@ impl Window {
             move |_| write()
         });
         if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
+            // SpinButton:numeric lets letters through in GTK 4.14.
+            text.connect_insert_text(|text, new, _| {
+                if !new.bytes().all(|byte| byte.is_ascii_digit()) {
+                    text.stop_signal_emission_by_name("insert-text");
+                }
+            });
             text.connect_activate(move |_| write());
         }
         let show = {

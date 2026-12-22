@@ -258,7 +258,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::testing::{gui, pump};
+    use crate::testing::{gui, pump, pump_dialog};
 
     #[test]
     #[ignore = "needs a display"]
@@ -279,7 +279,7 @@ mod tests {
             });
             assert_eq!(window.visible_dialog().as_ref(), Some(dialog.upcast_ref()));
             // libadwaita 1.5 ignores a close before the contents are shown.
-            pump(|| dialog.child().is_some_and(|child| child.is_mapped()));
+            pump_dialog(&dialog);
             dialog.close();
             pump(|| !answers.borrow().is_empty());
             assert_eq!(*answers.borrow(), [false]);
