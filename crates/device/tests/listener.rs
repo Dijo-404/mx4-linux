@@ -778,18 +778,35 @@ fn the_journal_is_written_before_every_change() {
 fn without_a_journal_nothing_is_changed() {
     let sim = sim();
     let mut session = Session::start(&sim, json!({}));
-    let written = sim.writes().len();
     let directory = session.journals.path().to_owned();
     fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
     session.configure(1, &[83, 416], Some(416), false);
     fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
     session.assert_failed("Permission denied", false);
-    assert_eq!(sim.writes().len(), written);
-    // The next start finishes the restoration.
+    // No new diversion, and what was diverted before is given back at once.
+    assert_eq!(changes(&sim), [(416, 3), (416, 48), (416, 32), (416, 2)]);
+    assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x104));
+    // The next start forgets the journal.
     let mut dev = session.dev.take().unwrap();
     let journal = Ownership::acquire(IDENTITY, &directory).unwrap();
     recover_reporting(&mut dev, &journal).unwrap();
-    assert_eq!(flags(&sim, 416), 0x104);
+    assert_eq!(session.journal(), None);
+}
+
+#[test]
+fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
+    let sim = sim();
+    let before = state(&sim);
+    let request = json!({"controls": [82, 83, 416], "thumb_wheel": true});
+    let mut session = Session::start(&sim, request);
+    assert_ne!(state(&sim), before);
+    let directory = session.journals.path().to_owned();
+    fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
+    session.stop();
+    fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
+    // Only the journal could not be removed.
+    session.assert_failed("Permission denied", false);
+    assert_eq!(state(&sim), before);
 }
 
 #[test]

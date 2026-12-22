@@ -961,7 +961,8 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
         let mut rejected = Vec::new();
         for bit in [RAW_XY, DIVERTED] {
             if needed & bit != 0 {
-                journal.touch(cid, item.flags, item.mapping, bit)?;
+                // The journal already holds this bit. Writing it again would keep the buttons diverted
+                // when the disk is full.
                 dev.require_identity(identity)?;
                 // The other bit and the other controls still have to be restored.
                 if let Err(error) =
