@@ -561,10 +561,12 @@ fn unsaved_changes_are_only_discarded_after_a_question() {
         editor.ring_page.haptics.set_active(false);
         editor.close();
         let question = editor.close_question().unwrap();
-        assert!(editor.visible());
-        editor.close();
-        assert_eq!(editor.close_question().as_ref(), Some(&question));
         click(question.upcast_ref(), "Keep editing");
+        pump(|| editor.close_question().is_none());
+        assert!(editor.visible() && editor.dirty());
+        // Closing again answers an open question like Escape does.
+        editor.close();
+        editor.close();
         pump(|| editor.close_question().is_none());
         assert!(editor.visible() && editor.dirty());
         editor.close();
@@ -590,9 +592,15 @@ fn applications_are_found_by_name_id_and_description() {
         ring.add_application.emit_clicked();
         assert!(row.get_visible());
         let list = applications(&ring.application_box);
-        let search = editor.picker.borrow().as_ref().map(|(container, _)| {
-            find(container.upcast_ref(), &|_: &gtk::SearchEntry| true).unwrap()
-        });
+        // The dropdown of positions has a search entry too.
+        let search = find(
+            ring.application_box.upcast_ref(),
+            &|entry: &gtk::SearchEntry| {
+                entry
+                    .placeholder_text()
+                    .is_some_and(|text| text == "Search installed applications")
+            },
+        );
         let search = search.unwrap();
         let shown = || [0, 1].map(|index| list.row_at_index(index).unwrap().is_child_visible());
         for (query, expected) in [
@@ -639,7 +647,7 @@ fn escape_closes_the_application_list_before_the_editor() {
         assert!(page.application_box.get_visible());
         assert!(editor.press(gdk::Key::Escape, none));
         assert!(!page.application_box.get_visible() && editor.visible());
-        assert!(page.create.has_focus());
+        assert!(page.create.is_focus());
         page.create.emit_clicked();
         let search = find(
             page.application_box.upcast_ref(),
@@ -802,20 +810,23 @@ fn the_window_owns_one_editor_and_forgets_it_when_it_closes() {
         };
         window.open_editor(None, EditorPage::Ring).unwrap();
         window.open_editor(Some(83), EditorPage::Actions).unwrap();
-        let [editor] = &editors()[..] else {
-            panic!("not one editor");
-        };
+        assert_eq!(editors().len(), 1);
+        let editor = editors().remove(0);
         // The preview has no integration to enable.
         let enable = find(editor.upcast_ref(), &|button: &gtk::Button| {
             button.label().is_some_and(|label| label == "Enable")
         });
         assert!(!enable.unwrap().is_sensitive());
-        let haptics = find(editor.upcast_ref(), &|_: &gtk::Switch| true).unwrap();
-        haptics.set_active(false);
+        let name = find(editor.upcast_ref(), &|entry: &adw::EntryRow| {
+            entry.title() == "Name"
+        });
+        name.unwrap().set_text("All windows");
         click(editor.upcast_ref(), "Save changes");
         let weak = editor.downgrade();
+        drop(editor);
         pump(|| editors().is_empty());
-        assert!(!window.controller.config().unwrap().haptic_feedback);
+        let config = window.controller.config().unwrap();
+        assert_eq!(config.actions["overview"].label, "All windows");
         pump(|| weak.upgrade().is_none());
         window.request_quit(true);
     });
