@@ -702,6 +702,7 @@ fn a_chosen_application_changes_only_the_step_it_was_asked_for() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_late_choice_of_an_application_is_ignored() {
     gui(|| {
         let editor = open(json!({}));
