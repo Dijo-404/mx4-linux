@@ -205,7 +205,11 @@ pub fn run(options: Options) -> glib::ExitCode {
     arguments.extend(options.ring.then_some("--ring"));
     arguments.extend(options.preview.then_some("--preview-ring"));
     arguments.extend(options.background.then_some("--background"));
-    application.run_with_args(&arguments)
+    let code = application.run_with_args(&arguments);
+    // Normally `shutdown` took the window already.
+    drop(instance);
+    crate::background::finish();
+    code
 }
 
 /// Offer the embedded application icon to the icon theme of this process.

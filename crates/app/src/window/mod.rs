@@ -418,6 +418,7 @@ impl Window {
         }
         self.hardware_resume.take();
         self.operation.renew();
+        self.worker.close();
         self.battery_timer.cancel();
         self.wake_timer.cancel();
         self.refresh_timer.cancel();
