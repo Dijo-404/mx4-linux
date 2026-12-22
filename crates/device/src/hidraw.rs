@@ -1,13 +1,18 @@
 //! Raw HID reports through /dev/hidraw*, found through /sys/class/hidraw.
 
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     os::fd::{AsRawFd, RawFd},
     path::{Path, PathBuf},
+    rc::{Rc, Weak},
     thread,
     time::{Duration, Instant},
 };
+
+use crate::hidpp::Channel;
 
 const LOGITECH: u32 = 0x046D;
 const BOLT_RECEIVER: u32 = 0xC548;
@@ -51,6 +56,7 @@ type Opener = Box<dyn Fn(&Path) -> io::Result<Box<dyn Transport>>>;
 pub struct Hardware {
     class: PathBuf,
     open: Opener,
+    channels: RefCell<HashMap<PathBuf, Weak<RefCell<Channel>>>>,
 }
 
 impl Hardware {
@@ -67,6 +73,7 @@ impl Hardware {
         Self {
             class: class.into(),
             open: Box::new(open),
+            channels: RefCell::default(),
         }
     }
 
@@ -103,8 +110,18 @@ impl Hardware {
         })
     }
 
-    pub fn open(&self, node: &Node) -> io::Result<Box<dyn Transport>> {
-        (self.open)(&node.path)
+    /// Open a node, or share it with the devices that already use it.
+    ///
+    /// A second descriptor would get a copy of every reply and event: the listener's own queue holds
+    /// only 64 reports, so a scan next to it could push button releases out.
+    pub(crate) fn channel(&self, node: &Node) -> io::Result<Rc<RefCell<Channel>>> {
+        let mut channels = self.channels.borrow_mut();
+        if let Some(channel) = channels.get(&node.path).and_then(Weak::upgrade) {
+            return Ok(channel);
+        }
+        let channel = Rc::new(RefCell::new(Channel::new((self.open)(&node.path)?)));
+        channels.insert(node.path.clone(), Rc::downgrade(&channel));
+        Ok(channel)
     }
 }
 
