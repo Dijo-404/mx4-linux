@@ -140,6 +140,8 @@ mx4-linux setup desktop --remove-autostart
 
 Choose **Quit MX4 Linux** from the application menu if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only installed again when it changed or a connected mouse is not accessible.
 
+If you built 0.3 from `main` before `mx4-linux setup` existed, its install folder contains `scripts/`. Update it with the install command or from a checkout, not with the `install.sh` in that folder, which stops halfway.
+
 ## Uninstalling
 
 Choose **Quit MX4 Linux** from the application menu first, so that it can restore the mouse's previous reporting state. Then remove the login service, the program and the launcher:
