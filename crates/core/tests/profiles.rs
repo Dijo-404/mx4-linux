@@ -1,6 +1,3 @@
-//! Profiles and remembered settings compared with 0.2.1 (tests/golden/profiles.json), and their
-//! stores on disk.
-
 use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -24,7 +21,6 @@ fn list(value: &Value) -> &Vec<Value> {
     value.as_array().unwrap()
 }
 
-/// The mouse of the preview, with some other current values.
 fn demo_device(values: Value) -> Device {
     let mut device: Device = serde_json::from_value(golden()["device"].take()).unwrap();
     for (name, value) in values.as_object().unwrap() {
@@ -63,7 +59,6 @@ fn never() -> bool {
     false
 }
 
-/// Accepts every write to `device`, except for the setting `fails`.
 struct Mouse {
     device: Device,
     log: Vec<Value>,
@@ -129,7 +124,7 @@ impl Backend for Mouse {
 }
 
 #[test]
-fn plans_and_their_errors_match_python() {
+fn plans_and_their_errors_match_the_recordings() {
     for case in list(&golden()["plans"]) {
         let device = demo_device(case["live"].clone());
         let profile = profile(&device, case["settings"].clone());
@@ -145,7 +140,7 @@ fn plans_and_their_errors_match_python() {
 }
 
 #[test]
-fn snapshots_and_lost_settings_match_python() {
+fn snapshots_and_lost_settings_match_the_recordings() {
     let golden = golden();
     for case in list(&golden["snapshots"]) {
         let device = demo_device(case[0].clone());
@@ -164,7 +159,6 @@ fn snapshots_and_lost_settings_match_python() {
     }
 }
 
-/// Copies the mouse: SmartShift reads 1 and cannot be confirmed while the wheel free-spins.
 struct Wheel {
     mouse: Mouse,
     threshold: i64,
@@ -215,15 +209,16 @@ impl Backend for Wheel {
 
 #[test]
 fn a_profile_restores_every_setting_in_each_wheel_mode() {
+    let (free, ratcheted, placeholder) = (1, 2, 1);
     for (current, stored, saved, threshold) in [
-        (2, Some(2), 20, 20),
-        (1, Some(2), 20, 20), // Ends in ratchet mode: the saved threshold is restored.
-        (2, Some(1), 20, 20),
-        (1, Some(1), 20, 30), // Ends in free spin: restored only while still in ratchet mode.
-        (2, Some(1), 1, 30),
-        (1, Some(1), 1, 30), // Saved in free spin by 0.2.0: 1 is only a placeholder.
-        (2, None, 20, 20),
-        (1, None, 20, 30), // No stored mode: the current mode decides.
+        (ratcheted, Some(ratcheted), 20, 20),
+        (free, Some(ratcheted), 20, 20),
+        (ratcheted, Some(free), 20, 20),
+        (free, Some(free), 20, 30),
+        (ratcheted, Some(free), placeholder, 30),
+        (free, Some(free), placeholder, 30),
+        (ratcheted, None, 20, 20),
+        (free, None, 20, 30),
     ] {
         for ratchet_first in [false, true] {
             let mut settings = object(json!({"dpi": 1600, "haptic-level": 35}));
@@ -241,7 +236,6 @@ fn a_profile_restores_every_setting_in_each_wheel_mode() {
                 (count.unwrap(), wheel.threshold)
             };
             assert_eq!(apply().1, threshold, "{current} {stored:?} {saved}");
-            // The restored state counts as equal, so the next replay writes nothing.
             assert_eq!(apply(), (0, threshold));
             let device = &wheel.mouse.device;
             assert_eq!(*get(device, "dpi"), 1600);
@@ -308,7 +302,6 @@ fn a_real_profile_refreshes_the_mouse_and_excludes_the_listener() {
             key: Option<u16>,
         ) -> Result<WriteReply> {
             assert!(configuration_lock(UNIT, self.1).is_err());
-            // The device process locks the journal for a mapping.
             Ownership::acquire(UNIT, self.1).unwrap();
             self.0.write(device, setting, value, key)
         }
@@ -402,7 +395,6 @@ fn confirmed_changes_are_remembered_but_a_replay_is_not() {
     assert_eq!(saved["reprogrammable-keys"]["83"], 86);
     assert_eq!(saved["reprogrammable-keys"]["82"], 82);
 
-    // The mouse lost its settings; the replay restores them.
     mouse.device = device.clone();
     let lost = remembered().unwrap();
     assert_eq!(
@@ -413,7 +405,6 @@ fn confirmed_changes_are_remembered_but_a_replay_is_not() {
     assert_eq!(replayed.unwrap(), 15);
     assert!(lost_settings(&mouse.device.settings, &lost).is_empty());
 
-    // A failing store does not stop the changes, but is reported.
     fs::write(&store.path, "broken").unwrap();
     let desired = profile(&device, json!({"dpi": 800, "haptic-level": 35}));
     let error = apply_profile(
@@ -433,7 +424,6 @@ fn confirmed_changes_are_remembered_but_a_replay_is_not() {
     assert_eq!(fs::read_to_string(&store.path).unwrap(), "broken");
 }
 
-/// `[error or null, document]` cases for one store.
 fn check_documents(cases: &Value, path: &Path, read: impl Fn() -> Result<()>) {
     for case in list(cases) {
         fs::write(path, case[1].to_string()).unwrap();
@@ -446,7 +436,7 @@ fn check_documents(cases: &Value, path: &Path, read: impl Fn() -> Result<()>) {
 }
 
 #[test]
-fn documents_are_accepted_and_refused_like_in_python() {
+fn documents_are_accepted_and_refused_like_the_recordings() {
     let golden = golden();
     let directory = tempfile::tempdir().unwrap();
     let remembered = RememberedSettingsStore::new(directory.path().join("remembered.json"));
@@ -477,7 +467,7 @@ fn documents_are_accepted_and_refused_like_in_python() {
 }
 
 #[test]
-fn files_are_those_of_python() {
+fn files_equal_the_recordings() {
     let files = golden()["files"].take();
     let directory = tempfile::tempdir().unwrap();
     let state = directory.path().join("a/state");
@@ -548,18 +538,15 @@ fn remembering_is_opt_in_and_only_follows_confirmed_settings() {
             .update_confirmed("unit:00000000", Settings::new(), None)
             .is_err()
     );
-    // Another mouse is not remembered by accident.
     store
         .update_confirmed(UNIT, object(json!({"dpi": 1600})), None)
         .unwrap();
     assert_eq!(store.read().unwrap().len(), 1);
-    // The free-spin placeholder never replaces the threshold.
     let update = |values| store.update_confirmed(DEMO, object(values), None).unwrap();
     update(json!({"scroll-ratchet": 1, "smart-shift": 1}));
     assert_eq!(settings()["smart-shift"], 20);
     update(json!({"scroll-ratchet": 2, "smart-shift": 25}));
     assert_eq!(settings()["smart-shift"], 25);
-    // An invalid value is not saved.
     let before = store.read().unwrap();
     assert!(
         store
@@ -601,10 +588,8 @@ fn profile_names_are_checked_and_other_profiles_are_kept() {
     let saved: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
     assert_eq!(saved["profiles"]["Old"], old);
     assert_eq!(store.read().unwrap().len(), 2);
-    // The document and its lock, but no temporary file.
     assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 2);
 
-    // One more profile would make the file larger than the limit of `read`.
     let full =
         json!({"model": "MX Master 4", "settings": {}, "note": "a".repeat(1024 * 1024 - 150)});
     let full = json!({"version": 1, "profiles": {"Old": full}}).to_string();

@@ -1,6 +1,4 @@
-//! Finding MX Master 4 mice, behind a Bolt receiver or connected directly, and telling them apart.
-//!
-//! Register layouts follow Solaar 1.1.20 (GPL-2.0-or-later), `logitech_receiver/receiver.py`.
+// Register layouts follow Solaar 1.1.20 (GPL-2.0-or-later), logitech_receiver/receiver.py.
 
 use std::{cell::RefCell, io, path::Path, rc::Rc};
 
@@ -10,19 +8,19 @@ use serde::Serialize;
 use crate::{
     errors::HidppError,
     hidpp::{Channel, DIRECT, Device},
-    hidraw::{Connection, Hardware, Node, PRODUCTS},
+    hidraw::{Connection, Hardware, MX_MASTER_4_PRODUCTS, Node},
 };
 
 const FIRMWARE: u16 = 0x0003;
 const DEVICE_NAME: u16 = 0x0005;
 
-/// Bolt receivers have six slots; Solaar also found devices one past the documented maximum.
+// Bolt receivers have six slots; Solaar also found devices one past the documented maximum.
 const SLOTS: std::ops::RangeInclusive<u8> = 1..=7;
 const CONNECTIONS: u16 = 0x8102;
 const PAIRING: u16 = 0x83B5;
 const MOUSE: u8 = 2;
+const UNPROGRAMMED_UNITS: [[u8; 4]; 2] = [[0; 4], [0xFF; 4]];
 
-/// A problem that did not stop the whole request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
     pub path: String,
@@ -31,7 +29,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn new(path: &Path, message: impl ToString) -> Self {
+    pub(crate) fn new(path: &Path, message: impl ToString) -> Self {
         Self {
             path: path.display().to_string(),
             message: message.to_string(),
@@ -57,10 +55,17 @@ impl Diagnostic {
     }
 }
 
-/// Every connected MX Master 4, or only the one with the identifier `target` from an earlier scan.
-///
-/// A target selects among the enumerated nodes; it can never open another path or probe another slot.
-/// A paired mouse that sleeps is returned with `online() == false`.
+pub(crate) fn details(diagnostics: &[Diagnostic]) -> String {
+    if diagnostics.is_empty() {
+        return String::new();
+    }
+    let messages: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.message.as_str())
+        .collect();
+    format!(": {}", messages.join("; "))
+}
+
 pub fn devices(
     hardware: &Hardware,
     target: Option<&str>,
@@ -89,7 +94,6 @@ pub fn devices(
             Connection::Bolt => paired(&channel, &node, number, diagnostics),
             Connection::Bluetooth if number.is_none_or(|number| number == DIRECT) => {
                 let mut device = Device::new(channel, node.path.clone(), DIRECT);
-                // Known from the product ID, for a mouse that does not answer.
                 device.name = "MX Master 4".to_owned();
                 vec![device]
             }
@@ -113,7 +117,6 @@ pub fn devices(
     found
 }
 
-/// The mice paired with a Bolt receiver, not contacted yet.
 fn paired(
     channel: &Rc<RefCell<Channel>>,
     node: &Node,
@@ -121,7 +124,6 @@ fn paired(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<Device> {
     let mut receiver = channel.borrow_mut();
-    // Without a slot to look at, a lost count only means that every slot has to be tried.
     let count = match (slot, receiver.register(CONNECTIONS, &[])) {
         (None, Ok([_, count])) => usize::from(count),
         (_, Err(error @ HidppError::Disconnected(_))) => {
@@ -136,10 +138,8 @@ fn paired(
         if occupied >= count {
             break;
         }
-        // An empty slot is refused by the receiver. Ask twice: a refusal names no slot, so it can be
-        // meant for another program, and one lost reply must not hide the mouse.
         let mut record = || receiver.register::<8>(PAIRING, &[0x50 + number]);
-        let Ok([_, kind, low, high, serial @ ..]) = record().or_else(|_| record()) else {
+        let Ok([_, kind, low, high, ..]) = record().or_else(|_| record()) else {
             continue;
         };
         occupied += 1;
@@ -147,16 +147,13 @@ fn paired(
             continue;
         }
         let mut device = Device::new(channel.clone(), node.path.clone(), number);
-        device.serial = Some(hex(&serial).to_uppercase());
-        // The only name available while the mouse sleeps. Ask twice for the same reasons.
         let mut record = || receiver.register::<16>(PAIRING, &[0x60 + number, 1]);
         if let Ok([_, _, length, name @ ..]) = record().or_else(|_| record()) {
             let length = usize::from(length).min(name.len());
             device.name = String::from_utf8_lossy(&name[..length]).into_owned();
         }
-        // The receiver shortens the names of the variants, for example to "MX Master 4 B".
         let product = u16::from_le_bytes([low, high]);
-        if !is_mx4(&device.name) && PRODUCTS.contains(&product.into()) {
+        if !is_mx4(&device.name) && MX_MASTER_4_PRODUCTS.contains(&product.into()) {
             device.name = "MX Master 4".to_owned();
         }
         mice.push(device);
@@ -184,7 +181,6 @@ fn is_mx4(name: &str) -> bool {
     )
 }
 
-/// One firmware part of the mouse.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Firmware {
     pub kind: &'static str,
@@ -193,12 +189,10 @@ pub struct Firmware {
 }
 
 impl Device {
-    /// The opaque identifier that `devices` accepts as a target.
     pub fn id(&self) -> String {
         serde_json::json!([self.path.to_string_lossy(), self.number]).to_string()
     }
 
-    /// Contact the mouse once and check that it is an MX Master 4.
     fn identify(&mut self) -> Result<bool, HidppError> {
         if self.ping()?
             && let Ok(name) = self.read_name()
@@ -257,25 +251,21 @@ impl Device {
     }
 
     fn read_unit(&mut self) -> Result<[u8; 4], HidppError> {
-        // The whole record is required, so that a truncated reply cannot pass for another unit.
+        // All 13 bytes are required, so that a truncated reply cannot pass for another unit.
         let [_, a, b, c, d, ..] = self.call::<13>(FIRMWARE, 0x00, &[])?;
         Ok([a, b, c, d])
     }
 
-    /// `unit:` and the mouse's own unit ID, never its receiver, slot, path or pairing serial.
     pub fn stable_identity(&mut self) -> Option<String> {
         if self.unit.is_none() && self.online() {
             self.unit = self.read_unit().ok();
         }
-        // Unprogrammed units all report the same value.
         self.unit
-            .filter(|unit| *unit != [0; 4] && *unit != [0xFF; 4])
+            .filter(|unit| !UNPROGRAMMED_UNITS.contains(unit))
             .map(|unit| format!("unit:{}", hex(&unit)))
     }
 
-    /// Ask the mouse for its unit ID again and return its identity if it is the known and `expected` one.
-    ///
-    /// Call this immediately before every change: a receiver slot can be taken over by another mouse.
+    // Call this immediately before every change: a receiver slot can be taken over by another mouse.
     pub fn require_identity(&mut self, expected: Option<&str>) -> Result<String> {
         let known = self.stable_identity();
         let fresh = self.read_unit().ok();

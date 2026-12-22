@@ -1,6 +1,4 @@
-//! HID++ messages: requests, replies, errors and notifications on one open HID device.
-//!
-//! Written from the protocol behaviour of Solaar 1.1.20 (GPL-2.0-or-later), `logitech_receiver/base.py`.
+// Written from the protocol behaviour of Solaar 1.1.20 (GPL-2.0-or-later), logitech_receiver/base.py.
 
 use std::{
     cell::RefCell,
@@ -13,43 +11,30 @@ use std::{
 
 use crate::{errors::HidppError, features::Control, hidraw::Transport};
 
-/// Marks the requests of the device process, so replies to Solaar (0x0B) or other HID++ programs are
-/// never taken for ours. The high bit keeps replies distinct from notifications, which carry software
-/// ID 0. Every program gets a copy of every reply, and the reply to a feature lookup does not name the
-/// feature, so no two programs may share an ID. MX4 Linux 0.2 used 0x0C and 0x0D.
+// Every program gets every reply, so none may share an ID. The high bit tells replies from notifications.
 pub const SOFTWARE_ID: u8 = 0x09;
-/// For programs that run next to the device process, only one of them at a time.
 pub const ONE_SHOT_SOFTWARE_ID: u8 = 0x0E;
-/// Device number of the receiver itself, and of a directly connected mouse.
 pub const DIRECT: u8 = 0xFF;
-/// HID++ 1.0 receiver notification: a paired device connected or disconnected.
 pub const LINK_NOTIFICATION: u8 = 0x41;
 
 const SHORT: u8 = 0x10;
 const LONG: u8 = 0x11;
 const SHORT_PAYLOAD: usize = 5;
 const LONG_PAYLOAD: usize = 18;
-/// A request to the mouse goes over the air and may have to wake it.
 const DEVICE_TIMEOUT: Duration = Duration::from_secs(4);
 const RECEIVER_TIMEOUT: Duration = Duration::from_millis(900);
 const LONG_REGISTER_TIMEOUT: Duration = Duration::from_millis(1800);
 
 type Result<T> = std::result::Result<T, HidppError>;
 
-/// Something the device reported without being asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
-    /// Receiver slot, or `DIRECT`.
     pub number: u8,
-    /// HID++ 2.0 feature index, or HID++ 1.0 notification type.
     pub sub_id: u8,
-    /// HID++ 2.0 event number in the high nibble.
     pub address: u8,
-    /// 3 bytes from a short report, 16 from a long one.
     pub data: Vec<u8>,
 }
 
-/// A valid HID++ input report without its report ID.
 struct Message {
     short: bool,
     number: u8,
@@ -57,7 +42,6 @@ struct Message {
 }
 
 impl Message {
-    /// Other reports share the interface (mouse movement over Bluetooth), so anything else is skipped.
     fn parse(report: &[u8]) -> Option<Self> {
         let short = match (report.first()?, report.len()) {
             (&SHORT, 7) => true,
@@ -73,9 +57,9 @@ impl Message {
 
     fn notification(self) -> Option<Notification> {
         let (sub_id, address) = (self.payload[0], self.payload[1]);
-        let reply = sub_id & 0x80 != 0; // register access or an error
+        let register_or_error = sub_id & 0x80 != 0;
         let event = address & 0x0F == 0;
-        (!reply && (sub_id >= 0x40 || sub_id != 0 && event)).then(|| Notification {
+        (!register_or_error && (sub_id >= 0x40 || sub_id != 0 && event)).then(|| Notification {
             number: self.number,
             sub_id,
             address,
@@ -86,14 +70,11 @@ impl Message {
 
 enum Answer {
     Reply(Vec<u8>),
-    /// HID++ 1.0 error: the receiver cannot reach the device or has no such register.
     Refused,
 }
 
-/// One open HID device: a receiver shared by its paired devices, or a mouse itself.
 pub(crate) struct Channel {
     transport: Box<dyn Transport>,
-    /// Notifications in arrival order while somebody listens; dropped otherwise.
     queue: Option<VecDeque<Notification>>,
     mark: u8,
     software_id: u8,
@@ -109,20 +90,18 @@ impl Channel {
         }
     }
 
-    /// Read or write a receiver register.
     pub(crate) fn register<const N: usize>(
         &mut self,
         request: u16,
         params: &[u8],
     ) -> Result<[u8; N]> {
-        let timeout = if request >> 8 == 0x83 {
+        let long = request >> 8 == 0x83;
+        let timeout = if long {
             LONG_REGISTER_TIMEOUT
         } else {
             RECEIVER_TIMEOUT
         };
-        // These two registers hold one record per parameter and repeat it in the reply.
-        let echoed = matches!(request, 0x83B5 | 0x81F1);
-        let wanted = |reply: &[u8]| !echoed || reply.first() == params.first();
+        let wanted = |reply: &[u8]| !long || reply.first() == params.first();
         match self.exchange(DIRECT, request, params, false, timeout, wanted)? {
             Answer::Reply(reply) => take(&reply),
             Answer::Refused => Err(HidppError::NoReply),
@@ -142,7 +121,6 @@ impl Channel {
     }
 
     fn send(&mut self, number: u8, request: u16, params: &[u8], long: bool) -> Result<()> {
-        // Whatever is already waiting cannot be the answer to a request that was not sent yet.
         while let Some(report) = self.receive(Duration::ZERO)? {
             if let Some(message) = Message::parse(&report) {
                 self.keep(message);
@@ -171,7 +149,6 @@ impl Channel {
     ) -> Result<Answer> {
         self.send(number, request, params, long)?;
         let id = request.to_be_bytes();
-        // One fixed deadline: traffic of another device on the receiver must not extend it.
         let deadline = self.transport.now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(self.transport.now());
@@ -217,7 +194,7 @@ impl Channel {
             if let Some(notification) = Message::parse(&report).and_then(Message::notification) {
                 return Ok(Some(notification));
             }
-            // Mouse movement over Bluetooth can keep the device readable; still return in time.
+            // Mouse movement over Bluetooth can keep the device readable without end.
             if left.is_zero() {
                 return Ok(None);
             }
@@ -229,23 +206,17 @@ fn take<const N: usize>(reply: &[u8]) -> Result<[u8; N]> {
     reply.first_chunk().copied().ok_or(HidppError::Incomplete)
 }
 
-/// Where the mouse keeps a feature, from its feature table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Feature {
     pub index: u8,
     pub flags: u8,
 }
 
-/// A HID++ 2.0 mouse behind a receiver or connected directly.
 pub struct Device {
     channel: Rc<RefCell<Channel>>,
-    /// The hidraw node, which may be shared with other devices of the same receiver.
     pub path: PathBuf,
-    /// Receiver slot, or `DIRECT`.
     pub number: u8,
     pub name: String,
-    /// Serial number from the pairing record; only known behind a receiver.
-    pub serial: Option<String>,
     online: bool,
     long: bool,
     features: HashMap<u16, Option<Feature>>,
@@ -260,9 +231,8 @@ impl Device {
             path,
             number,
             name: String::new(),
-            serial: None,
             online: false,
-            // Bluetooth has no short reports; behind a receiver they work until HID++ 2.0 is confirmed.
+            // Bluetooth has no short reports.
             long: number == DIRECT,
             features: HashMap::new(),
             unit: None,
@@ -270,12 +240,10 @@ impl Device {
         }
     }
 
-    /// The result of the last `ping`.
     pub fn online(&self) -> bool {
         self.online
     }
 
-    /// Whether the mouse answers. Fails only when the HID device itself is gone.
     pub fn ping(&mut self) -> Result<bool> {
         let channel = &mut *self.channel.borrow_mut();
         channel.mark = channel.mark.wrapping_add(1);
@@ -291,7 +259,6 @@ impl Device {
         );
         self.online = match answer {
             Ok(Answer::Reply(reply)) => reply[0] >= 2,
-            // The receiver itself answers for a sleeping mouse.
             Ok(Answer::Refused) | Err(HidppError::NoReply | HidppError::Rejected { .. }) => false,
             Err(error) => {
                 self.online = false;
@@ -302,7 +269,6 @@ impl Device {
         Ok(self.online)
     }
 
-    /// Look up a feature; the answer is cached unless it was lost.
     pub fn feature(&mut self, feature: u16) -> Result<Feature> {
         if let Some(known) = self.features.get(&feature) {
             return known.ok_or(HidppError::Unsupported { feature });
@@ -313,7 +279,6 @@ impl Device {
         found.ok_or(HidppError::Unsupported { feature })
     }
 
-    /// Call a feature function (`0x10` is function 1) and return the first `N` bytes of its reply.
     pub fn call<const N: usize>(
         &mut self,
         feature: u16,
@@ -324,8 +289,12 @@ impl Device {
         self.request(index, function, params)
     }
 
-    /// Call a function that is never answered, such as switching to another computer.
-    pub fn call_without_reply(&mut self, feature: u16, function: u8, params: &[u8]) -> Result<()> {
+    pub(crate) fn call_without_reply(
+        &mut self,
+        feature: u16,
+        function: u8,
+        params: &[u8],
+    ) -> Result<()> {
         let index = self.feature(feature)?.index;
         let mut channel = self.channel.borrow_mut();
         let request = u16::from_be_bytes([index, function | channel.software_id]);
@@ -353,16 +322,12 @@ impl Device {
         }
     }
 
-    /// Start or stop keeping notifications that arrive while a request waits for its reply.
     pub fn set_listening(&mut self, listening: bool) {
         self.channel.borrow_mut().queue = listening.then(VecDeque::new);
     }
 
-    /// The next notification of any device on this channel: queued ones first, then new ones.
-    /// Before waiting on `fd` with something else, call this with a zero timeout until it returns `None`.
     pub fn poll(&mut self, timeout: Duration) -> Result<Option<Notification>> {
         let mut notification = self.channel.borrow_mut().poll(timeout)?;
-        // The same device number quirk as in replies.
         if let Some(notification) = &mut notification
             && notification.number == !self.number
         {
@@ -375,7 +340,6 @@ impl Device {
         self.channel.borrow().transport.fd()
     }
 
-    /// The transport's clock; use it for every deadline around this device.
     pub fn now(&self) -> Instant {
         self.channel.borrow().transport.now()
     }
@@ -429,11 +393,11 @@ mod tests {
                 .is_some_and(|event| event.data.len() == 16)
         );
         for reply in [
-            long(&[0x11, 1, 9, 0x19]),       // our reply
-            long(&[0x11, 1, 9, 0x2B]),       // Solaar's reply
-            long(&[0x11, 1, 0, 0]),          // no operation
-            long(&[0x11, 1, 0xFF, 9]),       // HID++ 2.0 error
-            vec![0x10, 1, 0x8F, 0, 0, 8, 0], // HID++ 1.0 error
+            long(&[0x11, 1, 9, 0x10 | SOFTWARE_ID]),
+            long(&[0x11, 1, 9, 0x2B]),
+            long(&[0x11, 1, 0, 0]),
+            long(&[0x11, 1, 0xFF, 9]),
+            vec![0x10, 1, 0x8F, 0, 0, 8, 0],
             vec![0x10, 0xFF, 0x81, 0, 0, 0, 0],
         ] {
             assert_eq!(notification(&reply), None, "{reply:?}");

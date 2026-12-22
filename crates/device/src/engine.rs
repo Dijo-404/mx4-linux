@@ -1,5 +1,3 @@
-//! The device process: serves every request about the mouse and its buttons from one loop.
-
 use std::{
     fs::File,
     io::{self, Read, Write},
@@ -18,33 +16,26 @@ use crate::{
     errors::HidppError,
     features::{self, Capability, Descriptor, EasySwitch, Setting, Value},
     hidpp::Device,
-    hidraw::Hardware,
+    hidraw::{Hardware, poll_timeout},
     listener::{self, Event, Listener},
     protocol::{self, Lines},
     receiver::{self, Diagnostic},
 };
 
-/// Serves requests one at a time. The mouse is opened for each request and closed after it; only a
-/// listening session keeps it open, and requests made meanwhile use the same handle.
 pub struct Engine {
     hardware: Hardware,
-    /// Where reporting ownership is recorded.
     journals: PathBuf,
     output: Box<dyn Write>,
-    /// Nobody reads the output any more.
     abandoned: bool,
     session: Option<Session>,
 }
 
-/// The buttons and the thumb wheel of one mouse report to us.
 struct Session {
-    /// The `id` of the `listen` request.
     id: i64,
     dev: Device,
     listener: Listener,
 }
 
-/// One mouse in a scan reply.
 #[derive(Serialize)]
 struct Entry {
     id: String,
@@ -64,7 +55,6 @@ struct Entry {
 struct BatteryReply {
     battery: Option<String>,
     battery_percent: Option<u8>,
-    /// Seconds since 1970, only for an exact charge.
     battery_observed_at: Option<f64>,
 }
 
@@ -84,7 +74,6 @@ impl BatteryReply {
 }
 
 impl Engine {
-    /// `output` receives the events and, from `run`, the replies.
     pub fn new(
         hardware: Hardware,
         journals: impl Into<PathBuf>,
@@ -99,13 +88,10 @@ impl Engine {
         }
     }
 
-    /// To talk to the mouse directly, on the same handle as a session.
     pub fn hardware(&self) -> &Hardware {
         &self.hardware
     }
 
-    /// Serve requests from `input` until it ends, a signal arrives or nobody reads the output, then
-    /// restore the buttons. `signals` is what `signals()` returned.
     pub fn run(&mut self, mut input: impl Read + AsFd, signals: impl AsFd) -> io::Result<()> {
         let mut lines = Lines::default();
         let mut open = true;
@@ -136,7 +122,6 @@ impl Engine {
         result
     }
 
-    /// Execute one request and return its reply. Events that it causes are sent before that.
     pub fn handle(&mut self, request: &Json) -> Json {
         let result = match request["op"].as_str() {
             Some("scan") => Ok(self.scan()),
@@ -189,7 +174,6 @@ impl Engine {
         Ok(Json::Null)
     }
 
-    /// Send what the buttons reported and do what is due for them. Call this before every `wait`.
     pub fn tick(&mut self) {
         if let Some(session) = &mut self.session {
             let events = session.listener.on_tick(&mut session.dev);
@@ -198,7 +182,6 @@ impl Engine {
         }
     }
 
-    /// End listening, if it is active, and restore the buttons.
     pub fn stop(&mut self) {
         if let Some(session) = &mut self.session {
             let events = session.listener.stop(&mut session.dev);
@@ -209,7 +192,7 @@ impl Engine {
 
     fn emit(&mut self, session: i64, events: Vec<Event>) {
         if let Some(Event::Stopped { .. }) = events.last() {
-            // Closes the mouse and releases its locks before anybody hears that it is free.
+            // Releases the locks before anybody hears that the mouse is free.
             self.session = None;
         }
         for event in events {
@@ -234,7 +217,6 @@ impl Engine {
         self.abandoned |= sent.is_err();
     }
 
-    /// Wait until one of `inputs` is readable, the session needs `tick`, or `limit` has passed.
     pub fn wait<const N: usize>(
         &self,
         inputs: [BorrowedFd; N],
@@ -246,8 +228,7 @@ impl Engine {
             deadline.saturating_duration_since(session.dev.now())
         });
         let timeout = match due.into_iter().chain(limit).min() {
-            // Round up, or the last fraction of a millisecond would be a busy loop.
-            Some(timeout) => timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32,
+            Some(timeout) => poll_timeout(timeout),
             None => -1,
         };
         let mouse = session.and_then(|session| session.dev.fd());
@@ -261,8 +242,7 @@ impl Engine {
                 revents: 0,
             })
             .collect();
-        // SAFETY: the pointer and length describe `polled`, which outlives the call. The inputs are
-        // borrowed and the mouse belongs to `self`, so all descriptors stay open.
+        // SAFETY: `polled` outlives the call, and its descriptors are borrowed or belong to `self`.
         let ready =
             unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, timeout) };
         if ready < 0 {
@@ -301,10 +281,7 @@ impl Engine {
         json!({"devices": devices, "diagnostics": diagnostics})
     }
 
-    /// Read everything about an awake mouse. If it falls asleep meanwhile, its entry stays offline.
     fn inspect(&mut self, dev: &mut Device, entry: &mut Entry, diagnostics: &mut Vec<Diagnostic>) {
-        // Every request to a mouse that fell asleep can take the full timeout, so after a failure ask
-        // once whether it is still there instead of failing all the others as well.
         let mut failed = |dev: &mut Device, message: String| {
             diagnostics.push(Diagnostic::new(&dev.path, message));
             dev.ping().unwrap_or(false)
@@ -314,7 +291,6 @@ impl Engine {
             Err(error) if failed(dev, format!("Battery: {error}")) => BatteryReply::default(),
             Err(_) => return,
         };
-        // Without an identity nothing can be changed, so one lost reply is worth a second question.
         let stable_id = dev.stable_identity().or_else(|| dev.stable_identity());
         let easy_switch = match features::easy_switch(dev) {
             Ok(channels) => channels,
@@ -330,7 +306,6 @@ impl Engine {
                 Err(error) if failed(dev, format!("{}: {error}", setting.name())) => {}
                 Err(_) => return,
             }
-            // A scan takes a second; a button pressed meanwhile must not wait for its end.
             self.tick();
         }
         entry.online = true;
@@ -355,11 +330,13 @@ impl Engine {
         let mut diagnostics = Vec::new();
         let Some(mut dev) = receiver::devices(&self.hardware, Some(target), &mut diagnostics).pop()
         else {
-            bail!("Device is unavailable; scan again{}", details(&diagnostics));
+            bail!(
+                "Device is unavailable; scan again{}",
+                receiver::details(&diagnostics)
+            );
         };
         let dev = &mut dev;
         ensure!(dev.online(), "Device is offline; wake it and scan again");
-        // Without an expected identity the write is bound to the mouse that answers now.
         let expected = match request.get("expected_stable_id") {
             Some(_) => Some(expected_identity(request)?),
             None => None,
@@ -370,7 +347,6 @@ impl Engine {
         let current = capability.describe(dev)?.value;
         let key = request.get("key").filter(|key| !key.is_null());
         let change = capability.check(value, key)?;
-        // The wheel settings change each other's values.
         let related = match setting {
             Setting::SmartShift | Setting::ScrollRatchetTorque => Some(Setting::ScrollRatchet),
             Setting::ScrollRatchet => Some(Setting::SmartShift),
@@ -382,7 +358,6 @@ impl Engine {
             refresh_required = found.is_err();
             found.ok().flatten()
         });
-        // In free spin the threshold always reads as 1, so a write could never be confirmed.
         if setting == Setting::SmartShift
             && current == Some(Value::Number(1))
             && let Some(ratchet) = &related
@@ -425,7 +400,6 @@ impl Engine {
         Ok(response.into())
     }
 
-    /// The mouse of a request that names it by connection and by identity.
     fn verified(&self, request: &Json) -> Result<(Device, String)> {
         let expected = expected_identity(request)?;
         let target = device_id(request)?;
@@ -439,7 +413,6 @@ impl Engine {
 
     fn battery(&self, request: &Json) -> Result<Json> {
         let (mut dev, identity) = self.verified(request)?;
-        // The window asks regularly; a missing answer only means that the charge is unknown.
         let battery = BatteryReply::read(&mut dev).unwrap_or_default();
         let mut response = json!({"stable_id": identity});
         if let (Json::Object(response), Json::Object(battery)) =
@@ -490,8 +463,6 @@ impl Engine {
     }
 }
 
-/// The whole device process, on standard input and output. No other running program may use the same
-/// HID++ software ID.
 pub fn serve(software_id: u8) -> Result<()> {
     let signals = signals()?;
     // Not `Stdin`: it reads ahead, and `wait` cannot see what is left in its buffer.
@@ -501,12 +472,9 @@ pub fn serve(software_id: u8) -> Result<()> {
     Ok(engine.run(input, signals)?)
 }
 
-/// Turn SIGTERM, SIGINT and SIGHUP into a readable descriptor instead of the end of the process.
-///
-/// Call this before starting any thread, because threads inherit which signals are blocked.
+// Call this before starting any thread, because threads inherit which signals are blocked.
 pub fn signals() -> io::Result<OwnedFd> {
-    // SAFETY: a zeroed `sigset_t` is valid storage for `sigemptyset`, which initializes it; the other
-    // calls only read it. `signalfd` returns a new descriptor that nothing else owns.
+    // SAFETY: `sigemptyset` initializes the zeroed set, and nothing else owns the new descriptor.
     unsafe {
         let mut set = std::mem::zeroed();
         libc::sigemptyset(&mut set);
@@ -533,16 +501,4 @@ fn expected_identity(request: &Json) -> Result<&str> {
         .as_str()
         .filter(|identity| valid_identity(identity))
         .context("A verified expected mouse identity is required")
-}
-
-/// Why no mouse was found, to append to an error message.
-fn details(diagnostics: &[Diagnostic]) -> String {
-    if diagnostics.is_empty() {
-        return String::new();
-    }
-    let messages: Vec<_> = diagnostics
-        .iter()
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect();
-    format!(": {}", messages.join("; "))
 }

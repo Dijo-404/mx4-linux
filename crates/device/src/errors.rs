@@ -1,24 +1,15 @@
-//! Readable hardware failures with enough protocol detail for diagnosis.
-
 use std::{fmt, io};
 
-/// Why a HID++ request produced no usable answer.
 #[derive(Debug)]
 pub enum HidppError {
-    /// The device answered a feature call with an error code.
     Rejected { code: u8, request: u16 },
-    /// The device does not have this feature.
     Unsupported { feature: u16 },
-    /// Nothing came back in time, or the receiver could not reach the mouse.
     NoReply,
-    /// A matching reply was shorter than the protocol requires.
     Incomplete,
-    /// The HID device disappeared; only reopening it can help.
     Disconnected(io::Error),
 }
 
 impl fmt::Display for HidppError {
-    // Logitech's vendor error (5) does not tell that a device is asleep or broken, so no guess is made.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rejected { code, request } => {

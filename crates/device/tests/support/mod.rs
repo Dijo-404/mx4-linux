@@ -1,9 +1,4 @@
-//! A simulated MX Master 4 at the level of HID reports, behind a Bolt receiver or on Bluetooth.
-//!
-//! It behaves like the simulator behind the recordings in `tests/golden`, with the same invented
-//! feature indexes and control groups. Time is virtual: a wait for input that never comes returns
-//! at once and moves the clock that `Device::now` shows, so timeouts and heartbeats cost nothing.
-#![allow(dead_code)] // Each test program uses another part.
+#![allow(dead_code)]
 
 use std::{
     collections::VecDeque,
@@ -23,14 +18,11 @@ use serde_json::{Value as Json, json};
 pub const IDENTITY: &str = "unit:5e1f0d3c";
 pub const BOLT_ID: &str = r#"["/dev/hidraw7",2]"#;
 pub const BLUETOOTH_ID: &str = r#"["/dev/hidraw9",255]"#;
-/// Receiver slot of the mouse.
 pub const SLOT: u8 = 2;
-/// Position is the feature index.
 pub const FEATURES: [u16; 19] = [
     0x0000, 0x0001, 0x0003, 0x0005, 0x1D4B, 0x0020, 0x0021, 0x0007, 0x1004, 0x1B04, 0x1814, 0x1815,
     0x2111, 0x2121, 0x2150, 0x2201, 0x19B0, 0x19C0, 0x00C3,
 ];
-/// Requests that change the mouse, as (feature, function).
 const WRITES: [(u16, u8); 9] = [
     (0x1814, 0x10),
     (0x19B0, 0x20),
@@ -42,7 +34,6 @@ const WRITES: [(u16, u8); 9] = [
     (0x2150, 0x20),
     (0x2201, 0x30),
 ];
-/// Diversion, raw XY, forced raw XY: forgotten while the mouse sleeps.
 const VOLATILE: u16 = 0x51;
 
 #[derive(Clone, Debug)]
@@ -52,17 +43,13 @@ pub struct SimControl {
     pub flags: u16,
     pub group: u8,
     pub targets: u8,
-    /// Current reporting flags.
     pub reporting: u16,
-    /// Current mapping; 0 means itself.
     pub mapping: u16,
 }
 
-/// What the firmware remembers. Change it directly to set up a test.
 #[derive(Clone, Debug)]
 pub struct Mouse {
     pub name: String,
-    /// Product ID, low byte first.
     pub product: [u8; 2],
     pub unit: [u8; 4],
     pub dpi: u16,
@@ -74,23 +61,17 @@ pub struct Mouse {
     pub wheel: u8,
     pub thumb: [u8; 2],
     pub thumb_info: [u8; 8],
-    /// On, level, capabilities (1: only four levels).
     pub haptic: [u8; 3],
     pub waveforms: u32,
-    /// Waveforms played so far.
     pub played: Vec<u8>,
     pub force: u16,
-    /// Changeable, default, maximum, minimum.
     pub force_limits: [u16; 4],
     pub force_buttons: u8,
     pub battery: [u8; 4],
     pub host: u8,
-    /// Paired, name.
     pub hosts: Vec<(u8, String)>,
     pub controls: Vec<SimControl>,
-    /// Features this mouse does not have.
     pub missing: Vec<u16>,
-    /// Features marked as internal.
     pub internal: Vec<u16>,
 }
 
@@ -111,7 +92,6 @@ impl Default for Mouse {
             unit: [0x5E, 0x1F, 0x0D, 0x3C],
             dpi: 1000,
             dpi_default: 1000,
-            // 200 to 8000 in steps of 50.
             dpi_pages: vec![vec![0x00, 0xC8, 0xE0, 0x32, 0x1F, 0x40, 0, 0]],
             mode: 2,
             threshold: 18,
@@ -150,7 +130,6 @@ impl Default for Mouse {
 }
 
 impl Mouse {
-    /// The state in the `mouse_before` and `mouse_after` format of the recordings.
     pub fn from_recording(state: &Json) -> Self {
         let number = |value: &Json| value.as_u64().expect("number in recording");
         let byte = |value: &Json| u8::try_from(number(value)).expect("byte in recording");
@@ -212,7 +191,6 @@ impl Mouse {
         }
     }
 
-    /// Forget temporary diversion, as the firmware does while it sleeps.
     pub fn reset_volatile(&mut self) {
         for control in &mut self.controls {
             control.reporting &= !VOLATILE;
@@ -220,7 +198,6 @@ impl Mouse {
         self.thumb[0] &= !1;
     }
 
-    /// `Ok(None)` sends no reply, `Err` an HID++ 2.0 error.
     fn call(&mut self, feature: u16, function: u8, p: &[u8; 16]) -> Result<Option<Vec<u8>>, u8> {
         let word = |at: usize| u16::from_be_bytes([p[at], p[at + 1]]);
         let words = |words: &[u16]| {
@@ -290,7 +267,6 @@ impl Mouse {
             (0x2111, 0x20) => {
                 if p[0] != 0 {
                     self.mode = p[0];
-                    // The torque alone would be ignored.
                     if p[2] != 0 {
                         self.torque = p[2];
                     }
@@ -362,7 +338,6 @@ impl Mouse {
                     .find(|control| control.cid == word(0))
                     .ok_or(2)?;
                 for bit in [0x01, 0x04, 0x10, 0x40] {
-                    // The next higher bit says that this one is meant.
                     if p[2] & bit << 1 != 0 {
                         control.reporting =
                             control.reporting & !u16::from(bit) | u16::from(p[2] & bit);
@@ -378,29 +353,19 @@ impl Mouse {
     }
 }
 
-/// Why the mouse does not answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sleep {
-    /// The receiver answers for it with this HID++ 1.0 error (8 or 9).
     Refused(u8),
-    /// Nothing comes back; the only possibility on Bluetooth.
     Silent,
 }
 
-/// What goes wrong with one request.
 #[derive(Clone, Debug)]
 pub enum Fault {
-    /// The mouse never gets the request.
     LoseRequest,
-    /// The mouse acts on the request, but its reply is lost.
     LoseReply,
-    /// HID++ 2.0 error code from the mouse, which does nothing.
     Reject(u8),
-    /// HID++ 1.0 error code from the receiver; the mouse never gets the request.
     Refuse(u8),
-    /// These reply bytes instead of the real ones; the mouse does nothing.
     Answer(Vec<u8>),
-    /// Something else happens just before the mouse handles the request as usual.
     Meanwhile(fn(&mut State)),
 }
 
@@ -419,23 +384,14 @@ pub struct State {
     pub mouse: Mouse,
     pub connection: Connection,
     pub asleep: Option<Sleep>,
-    /// Opening the device fails with this errno.
     pub open_error: Option<i32>,
-    /// Every read and write fails, as after removing the receiver.
     pub unplugged: bool,
-    /// Device number in replies and notifications; some Bluetooth mice use 0 instead of 255.
     pub reply_number: u8,
-    /// Other paired devices: slot, kind (1 keyboard, 2 mouse), name. They never answer.
     pub neighbours: Vec<(u8, u8, String)>,
-    /// Every report written so far.
     pub requests: Vec<Vec<u8>>,
-    /// Reports to deliver just before the next reply, after the request was written.
     pub before_reply: Vec<Vec<u8>>,
-    /// What the mouse also forgets when it wakes up, as after switching it off.
     pub forget: fn(&mut Mouse),
-    /// Called with each changing request before the mouse sees it, to check what must precede it.
     pub on_write: Option<WriteHook>,
-    /// Paths opened so far.
     pub opened: Vec<PathBuf>,
     held: Vec<u16>,
     inbox: VecDeque<Vec<u8>>,
@@ -445,18 +401,15 @@ pub struct State {
 }
 
 impl State {
-    /// Deliver a raw input report.
     pub fn push(&mut self, report: Vec<u8>) {
         self.inbox.push_back(report);
     }
 
-    /// Deliver an event of a feature; `event` is the number in the high nibble (`0x10` is event 1).
     pub fn notify(&mut self, feature: u16, event: u8, data: &[u8]) {
         let index = self.mouse.index(feature);
         self.push(long(self.reply_number, index, event, data));
     }
 
-    /// Press a button. Only diverted buttons are reported, always together with the others still held.
     pub fn press(&mut self, cid: u16) {
         self.held.push(cid);
         self.report_buttons(cid);
@@ -475,7 +428,6 @@ impl State {
         }
     }
 
-    /// Deliver a button event as it is, whatever is diverted.
     pub fn buttons(&mut self, cids: &[u16]) {
         let data: Vec<u8> = cids.iter().flat_map(|cid| cid.to_be_bytes()).collect();
         self.notify(0x1B04, 0x00, &data);
@@ -491,7 +443,6 @@ impl State {
         self.notify(0x2150, 0x00, &data);
     }
 
-    /// The receiver's note that the mouse connected or disconnected.
     pub fn link(&mut self, connected: bool) {
         let [low, high] = self.mouse.product;
         self.push(vec![
@@ -510,7 +461,6 @@ impl State {
         self.held.clear();
     }
 
-    /// Wake up having forgotten all temporary reporting.
     pub fn wake(&mut self) {
         self.asleep = None;
         self.mouse.reset_volatile();
@@ -518,8 +468,6 @@ impl State {
         self.notify(0x1D4B, 0x00, &[1, 1, 1]);
     }
 
-    /// Let one or more calls of a feature function go wrong, after `skip` good ones. For a receiver
-    /// register, `feature` is the request and `function` its first parameter.
     pub fn fail(&mut self, feature: u16, function: u8, skip: usize, times: usize, fault: Fault) {
         self.faults.push(Planned {
             feature,
@@ -614,7 +562,6 @@ impl State {
             }
         };
         if (feature, function) == (0x1814, 0x10) {
-            // It leaves for the other computer.
             self.asleep = Some(Sleep::Refused(9));
         }
         match answer {
@@ -674,7 +621,6 @@ impl State {
         }
     }
 
-    /// Run due timers, then return the next report or let `timeout` pass.
     fn deliver(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
         let deadline = self.elapsed + timeout;
         loop {
@@ -711,7 +657,6 @@ fn long(number: u8, sub_id: u8, address: u8, data: &[u8]) -> Vec<u8> {
     report
 }
 
-/// A handle to the simulation; clones share it, so a test keeps control while the device is in use.
 #[derive(Clone)]
 pub struct Sim(Arc<Mutex<State>>);
 
@@ -746,12 +691,10 @@ impl Sim {
         })))
     }
 
-    /// Do not hold the guard while the device under test does I/O.
     pub fn lock(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Do something when the virtual clock has moved on by `delay`, for example wake the mouse.
     pub fn after(&self, delay: Duration, action: impl FnOnce(&mut State) + Send + 'static) {
         let mut state = self.lock();
         let due = state.elapsed + delay;
@@ -762,7 +705,6 @@ impl Sim {
         self.lock().elapsed
     }
 
-    /// The identifier a scan reports for this mouse.
     pub fn id(&self) -> &'static str {
         match self.lock().connection {
             Connection::Bolt => BOLT_ID,
@@ -770,7 +712,6 @@ impl Sim {
         }
     }
 
-    /// The requests that changed the mouse, or tried to, in order.
     pub fn writes(&self) -> Vec<Vec<u8>> {
         let state = self.lock();
         let is_write = |report: &&Vec<u8>| {
@@ -783,13 +724,11 @@ impl Sim {
         state.requests.iter().filter(is_write).cloned().collect()
     }
 
-    /// A computer with this mouse and some unrelated HID devices.
     pub fn hardware(&self) -> Hardware {
         let sim = self.clone();
         self.hardware_with(move || Box::new(sim.clone()))
     }
 
-    /// The same with another transport to this mouse, which `open` returns.
     pub fn hardware_with(&self, open: impl Fn() -> Box<dyn Transport> + 'static) -> Hardware {
         let class = tempfile::tempdir().expect("temporary directory");
         let node = |name: &str, id: &str, descriptor: &[u8]| {
@@ -824,7 +763,6 @@ impl Sim {
         };
         let sim = self.clone();
         Hardware::new(class.path().to_owned(), move |path| {
-            // The directory has to live as long as the hardware that lists it.
             assert!(class.path().exists());
             assert_eq!(path, Path::new(hidpp), "opened a device that is not ours");
             let mut state = sim.lock();
@@ -832,13 +770,11 @@ impl Sim {
             if let Some(code) = state.open_error {
                 return Err(io::Error::from_raw_os_error(code));
             }
-            // A new descriptor only sees reports from now on.
             state.inbox.clear();
             Ok(open())
         })
     }
 
-    /// The connected mouse, found the same way as in the application.
     pub fn device(&self) -> Device {
         let mut diagnostics = Vec::new();
         let device = receiver::devices(&self.hardware(), None, &mut diagnostics).pop();

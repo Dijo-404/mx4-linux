@@ -1,5 +1,3 @@
-//! Reporting ownership compared with 0.2.1 (tests/golden/reporting.json), and its locks.
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -13,13 +11,12 @@ fn golden() -> Value {
     serde_json::from_str(include_str!("golden/reporting.json")).unwrap()
 }
 
-/// The journal's file name is the SHA-256 of the identity.
 fn journal(directory: &Path) -> std::path::PathBuf {
     directory.join(golden()["file_names"][UNIT].as_str().unwrap())
 }
 
 #[test]
-fn identities_match_python() {
+fn identities_match_the_recordings() {
     for case in golden()["identities"].as_array().unwrap() {
         let identity = case[0].as_str().unwrap();
         assert_eq!(valid_identity(identity), case[1], "{identity:?}");
@@ -55,7 +52,6 @@ fn the_record_is_durable_private_and_locked_once() {
         assert_eq!((mode(&path), mode(&state)), (0o600, 0o700));
         let error = Ownership::acquire(UNIT, &state).unwrap_err();
         assert!(error.to_string().contains("already owned"));
-        // Another mouse, and the settings lock of this one, are separate.
         Ownership::acquire("unit:d1e2f3a4", &state).unwrap();
         let configuration = configuration_lock(UNIT, &state).unwrap();
         assert!(configuration_lock(UNIT, &state).is_err());
@@ -70,7 +66,7 @@ fn the_record_is_durable_private_and_locked_once() {
 }
 
 #[test]
-fn files_are_those_of_python() {
+fn files_equal_the_recordings() {
     let golden = golden();
     let directory = tempfile::tempdir().unwrap();
     for (identity, name) in golden["file_names"].as_object().unwrap() {
@@ -147,7 +143,6 @@ fn a_failed_write_keeps_the_previous_record() {
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(mode)).unwrap();
     };
     permissions(0o500);
-    // Root ignores the permissions.
     let writable = fs::write(directory.path().join("probe"), "").is_ok();
     let result = owner.touch(416, 0x104, 416, 16);
     permissions(0o700);

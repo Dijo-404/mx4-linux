@@ -1,33 +1,18 @@
-//! JSON lines between the window and the device process.
-//!
-//! Every request carries an integer `id` and gets exactly one reply with the same `id`:
-//! `{"id":1,"ok":true, ...}` or `{"id":1,"ok":false,"error":"..."}`. A line without a usable `id` is
-//! answered with `"id":null`.
-//!
-//! `listen`, `configure`, `haptic` and `stop` are answered as well, but their reply only says that the
-//! request was accepted. What happens then arrives as events, which have a `type` instead of an `id`
-//! and name their `listen` request in `session`. A session always ends with one `stopped` event; if
-//! it follows an `error` event, the session failed. `stop` is answered after that event.
-
 use std::io::{self, Read};
 
 use anyhow::{Result, anyhow, ensure};
 use serde_json::{Map, Value as Json, json};
 
-/// The longest accepted line, without its newline.
-pub const MAX_LINE: usize = 65536;
+const MAX_LINE: usize = 65536;
 
-/// Splits the input into lines without ever blocking for the rest of one.
 #[derive(Default)]
 pub struct Lines {
     buffer: Vec<u8>,
     ended: bool,
-    /// The rest of a line that was already refused for its length.
     skipping: bool,
 }
 
 impl Lines {
-    /// Read once. `false` means the input has ended; the last line may still be waiting.
     pub fn fill(&mut self, input: &mut impl Read) -> io::Result<bool> {
         let mut chunk = [0; 4096];
         match input.read(&mut chunk) {
@@ -39,7 +24,6 @@ impl Lines {
         Ok(!self.ended)
     }
 
-    /// The next complete line as a JSON object.
     pub fn next_request(&mut self) -> Option<Result<Json>> {
         loop {
             let newline = self.buffer.iter().position(|byte| *byte == b'\n');
@@ -72,7 +56,6 @@ fn parse(line: &[u8]) -> Result<Json> {
     Ok(request)
 }
 
-/// The reply to the request `id`, from the fields of its result.
 pub fn reply(id: Option<i64>, result: Result<Json>) -> Json {
     let mut reply = Map::new();
     reply.insert("id".into(), id.into());
@@ -112,7 +95,7 @@ mod tests {
     fn each_line_is_one_request_and_a_bad_one_does_not_hide_the_next() {
         let mut input = b"{\"id\":1}\n{invalid\n\n[]\n\"scan\"\n{\"a\":\"".to_vec();
         input.extend([b'x'; 3 * MAX_LINE]);
-        input.extend(b"\"}\n{\"id\":2}\n{\"id\":3}"); // The last line has no newline.
+        input.extend(b"\"}\n{\"id\":2}\n{\"id\":3}");
         let found = all(&input);
         assert_eq!(found.len(), 8, "{found:?}");
         assert_eq!(found[0], Ok(json!({"id": 1})));

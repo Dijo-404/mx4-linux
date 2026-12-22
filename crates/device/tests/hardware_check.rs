@@ -1,8 +1,6 @@
-//! The guided hardware test against the simulated mouse, with a simulated user.
-
 mod support;
 
-#[allow(dead_code)] // Its `main` and the log of the real device.
+#[allow(dead_code)]
 #[path = "../examples/hardware_check.rs"]
 mod hardware_check;
 
@@ -29,8 +27,6 @@ use mx4_device::{
 use serde_json::Value as Json;
 use support::{Fault, IDENTITY, Sim, Sleep, State};
 
-/// What was printed, and the keyboard of a user who presses Enter once more after every step.
-/// The number counts the bytes that the user has read and reacted to.
 #[derive(Clone)]
 struct Screen(Arc<Mutex<String>>, Arc<PipeWriter>, Arc<AtomicUsize>);
 
@@ -54,7 +50,6 @@ impl Write for Screen {
         Ok(bytes.len())
     }
 
-    /// Go on when the user has reacted, so that no test depends on who is faster.
     fn flush(&mut self) -> io::Result<()> {
         let length = self.text().len();
         for _ in 0..5000 {
@@ -67,7 +62,6 @@ impl Write for Screen {
     }
 }
 
-/// Do what a line on the screen asks for.
 fn obey(line: &str, sim: &Sim, keyboard: &mut PipeWriter) -> io::Result<()> {
     if line.contains("Type y or n") {
         return keyboard.write_all(b"y\n");
@@ -99,7 +93,7 @@ fn obey(line: &str, sim: &Sim, keyboard: &mut PipeWriter) -> io::Result<()> {
             state.unplugged = true;
         } else {
             state.sleep(Sleep::Refused(8));
-            state.link(true); // Virtual time stands still here, so the next heartbeat has to be triggered.
+            state.link(true);
         }
     }
     Ok(())
@@ -119,11 +113,9 @@ struct Outcome {
     journal_left: bool,
 }
 
-/// What happens once, at the first line that contains the text, instead of what the line asks for.
 struct Twist {
     line: &'static str,
     action: fn(&mut State),
-    /// Typed after that.
     keys: &'static str,
     ctrl_c: bool,
 }
@@ -150,7 +142,6 @@ fn check(sim: &Sim, read_only: bool, twists: impl IntoIterator<Item = Twist>) ->
     check_in(tempfile::tempdir()?.path(), sim, read_only, twists)
 }
 
-/// Run the test.
 fn check_in(
     journals: &Path,
     sim: &Sim,
@@ -158,7 +149,6 @@ fn check_in(
     twists: impl IntoIterator<Item = Twist>,
 ) -> Result<Outcome> {
     let mut twists: Vec<_> = twists.into_iter().collect();
-    // The back button already has its own function; putting it back writes just that.
     sim.lock().mouse.control(83).mapping = 83;
     let before = sim.lock().mouse.to_recording();
     let (input, mut keyboard) = io::pipe()?;
@@ -249,7 +239,6 @@ fn the_read_only_part_sends_no_change() -> Result<()> {
     assert_eq!(sim.writes(), Vec::<Vec<u8>>::new());
     assert!(outcome.screen.contains("This run only reads"));
     assert!(!outcome.screen.contains("is changed for a moment"));
-    // Without a mouse it asks to wake it and then gives up.
     let sim = Sim::new(Bolt);
     sim.lock().asleep = Some(Sleep::Refused(9));
     let outcome = check(&sim, true, None)?;
@@ -267,7 +256,6 @@ fn ctrl_c_puts_everything_back() -> Result<()> {
         ("Put your hand on the mouse", None),
         ("PASS  scroll-ratchet to free spin", None),
         ("Turn the thumb wheel", None),
-        // While the panel is used, one restoring write is lost as well.
         ("Hold the haptic panel", Some(Fault::LoseRequest)),
     ] {
         let sim = Sim::new(Bolt);
@@ -304,7 +292,6 @@ fn the_check_has_a_software_id_of_its_own() {
 #[test]
 fn a_setting_that_does_not_go_back_is_tried_again_and_then_named() -> Result<()> {
     let sim = Sim::new(Bolt);
-    // The first write of the resolution works, the next two are lost.
     sim.lock().fail(0x2201, 0x30, 1, 2, Fault::LoseRequest);
     let outcome = check(&sim, false, None)?;
     assert!(!outcome.passed);
@@ -329,7 +316,6 @@ fn a_setting_that_does_not_go_back_is_tried_again_and_then_named() -> Result<()>
 fn an_unknown_haptic_level_is_not_changed() -> Result<()> {
     let sim = Sim::new(Bolt);
     sim.lock().mouse.haptic[1] = 40;
-    // The second scan does not see the level.
     sim.lock().fail(0x19B0, 0x10, 2, 1, Fault::LoseReply);
     let outcome = check(&sim, false, None)?;
     let screen = &outcome.screen;
@@ -428,7 +414,6 @@ fn a_failed_step_does_not_blame_the_mouse_for_what_depends_on_it() -> Result<()>
 
 #[test]
 fn a_threshold_is_put_back_although_the_wheel_is_in_free_spin() -> Result<()> {
-    // The writes: free spin, ratcheted, another threshold, and the old one, which is lost.
     for (lost, commands) in [(1, 0), (99, 1)] {
         let sim = Sim::new(Bolt);
         sim.lock().mouse.mode = 1;
@@ -467,7 +452,6 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     }
     assert_eq!(screen.matches("NOTE").count(), 2, "{screen}");
 
-    // Also a button assignment, which the listener must not take for a change by another program.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.control(86).mapping = 82;
     sim.lock().forget = |mouse| mouse.control(86).mapping = 0;
@@ -477,7 +461,6 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     assert!(outcome.screen.contains(note), "{}", outcome.screen);
     assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
 
-    // Without switching off, a changed setting is a fault, but it is put back too.
     let sim = Sim::new(Bolt);
     let twist = Twist {
         line: "Turn the thumb wheel",
@@ -490,7 +473,6 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     assert!(outcome.screen.contains(line), "{}", outcome.screen);
     assert_eq!(outcome.after, outcome.before);
 
-    // Also in a complete run, where a later step writes the resolution and the mouse is switched off.
     let sim = Sim::new(Bolt);
     let twist = answer("PASS  force-sensing", |state| state.mouse.dpi = 2000, "");
     let outcome = check(&sim, false, [twist])?;
@@ -515,7 +497,6 @@ fn a_diversion_left_by_another_program_may_be_gone_afterwards() -> Result<()> {
 #[test]
 fn buttons_that_are_not_given_back_are_tried_again_and_then_named() -> Result<()> {
     let warning = "BUTTONS NOT GIVEN BACK";
-    // The end of the session gives up, a later attempt succeeds.
     let sim = Sim::new(Bolt);
     let twist = Twist {
         line: "Turn the thumb wheel",
@@ -528,7 +509,6 @@ fn buttons_that_are_not_given_back_are_tried_again_and_then_named() -> Result<()
     assert!(!outcome.screen.contains(warning), "{}", outcome.screen);
     assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
 
-    // The mouse stays off.
     let sim = Sim::new(Bolt);
     let outcome = check(&sim, false, ctrl_c("Switch the mouse ON again"))?;
     assert!(!outcome.passed && outcome.journal_left);
@@ -569,7 +549,6 @@ fn ctrl_c_while_the_mouse_is_off_asks_to_switch_it_on() -> Result<()> {
 
 #[test]
 fn a_session_that_dies_while_the_mouse_is_switched_off_is_a_failure() -> Result<()> {
-    // The mouse comes back and rejects the first or a later diversion.
     let actions: [fn(&mut State); 2] = [
         |state| {
             state.fail(0x1B04, 0x30, 0, 1, Fault::Reject(5));
@@ -608,7 +587,6 @@ fn rejected_pulses_while_listening_are_reported() -> Result<()> {
     assert!(screen.contains("PASS  Every button reports"), "{screen}");
     assert!(screen.contains("RESULT: 1 failed"), "{screen}");
 
-    // The user has turned haptics off.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.haptic[..2].copy_from_slice(&[0, 30]);
     let outcome = check(&sim, false, None)?;
@@ -619,7 +597,6 @@ fn rejected_pulses_while_listening_are_reported() -> Result<()> {
     Ok(())
 }
 
-/// The program that a process runs, as `/proc` shows it.
 fn process(proc: &Path, command: &[&str]) -> io::Result<()> {
     fs::create_dir_all(proc.join("1"))?;
     fs::write(proc.join("1/cmdline"), command.join("\0") + "\0")
@@ -670,7 +647,6 @@ fn nothing_is_changed_while_the_installed_service_runs() -> Result<()> {
     assert!(screen.contains(stopped), "{screen}");
     assert!(!screen.contains("Start the installed version again"));
 
-    // Reading does not disturb it much, and Solaar may be needed for something else.
     let outcome = check_in(journals.path(), &sim, true, None)?;
     assert!(outcome.passed, "{}", outcome.screen);
     process(&proc, &["python", "/usr/bin/solaar"])?;
@@ -700,7 +676,6 @@ fn buttons_of_an_earlier_run_are_given_back_first() -> Result<()> {
 
 #[test]
 fn a_session_that_ended_is_reported_once() -> Result<()> {
-    // Another program has diverted the thumb wheel, so nothing is touched.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.thumb[0] = 1;
     let outcome = check(&sim, false, None)?;
@@ -708,7 +683,6 @@ fn a_session_that_ended_is_reported_once() -> Result<()> {
     assert!(screen.contains("FAIL  Listen to the buttons"), "{screen}");
     assert!(screen.contains("RESULT: 1 failed"), "{screen}");
 
-    // The session ends together with the last button that is waited for.
     let sim = Sim::new(Bolt);
     let twist = Twist {
         line: "Press and release each",
@@ -735,7 +709,6 @@ fn a_session_that_ended_is_reported_once() -> Result<()> {
 #[test]
 fn a_mouse_that_was_switched_off_unnoticed_is_switched_on_again() -> Result<()> {
     let off = "Switch the mouse OFF";
-    // Enter came too early, so the listener has not looked at the mouse yet.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.dpi = 2400;
     sim.lock().forget = |mouse| mouse.dpi = mouse.dpi_default;
@@ -751,7 +724,6 @@ fn a_mouse_that_was_switched_off_unnoticed_is_switched_on_again() -> Result<()> 
     assert!(screen.contains("RESULT: 1 failed"), "{screen}");
     assert_eq!(outcome.after, outcome.before, "{screen}");
 
-    // Over Bluetooth that ends the session, and the mouse is slow to come back.
     let sim = Sim::new(Bluetooth);
     let twists = [
         answer(off, |_| {}, "\n"),

@@ -1,6 +1,3 @@
-//! Saved mouse settings: profiles that the user applies, and the settings remembered for each
-//! mouse. Commands such as haptic playback are never stored or replayed.
-
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,7 +27,6 @@ const COMMAND_SETTINGS: [&str; 6] = [
     "pair",
     "unpair",
 ];
-/// Every setting of the device process, except the command `haptic-play`.
 const REMEMBERED_SETTINGS: [&str; 10] = [
     "dpi",
     "smart-shift",
@@ -44,13 +40,10 @@ const REMEMBERED_SETTINGS: [&str; 10] = [
     "force-sensing",
 ];
 
-/// Setting name to value. Button mappings are an object from control ID to control ID.
 pub type Settings = Map<String, Value>;
 
-/// The part of a scanned mouse that settings need.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Device {
-    /// The connection, which changes when the mouse reconnects.
     pub id: String,
     pub online: bool,
     pub stable_id: Option<String>,
@@ -62,14 +55,12 @@ pub struct Setting {
     pub name: String,
     pub label: String,
     pub description: String,
-    /// Null if it is unknown, and for a command.
     #[serde(default)]
     pub value: Value,
     #[serde(flatten)]
     pub domain: Domain,
 }
 
-/// What a setting accepts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Domain {
@@ -101,13 +92,9 @@ pub struct KeyChoices {
     pub choices: Vec<Choice>,
 }
 
-/// Access to the mouse: the device process, or the preview.
 pub trait Backend {
     fn scan(&mut self) -> Result<Vec<Device>>;
 
-    /// Change one setting, or the button `key` of the button mappings.
-    ///
-    /// The implementation verifies the stable ID of `device` again and reads the value back.
     fn write(
         &mut self,
         device: &Device,
@@ -119,9 +106,7 @@ pub trait Backend {
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct WriteReply {
-    /// The value that the mouse confirmed.
     pub value: Value,
-    /// Other settings that this change can affect, as far as they could be read.
     #[serde(default)]
     pub values: Settings,
     #[serde(default)]
@@ -129,7 +114,6 @@ pub struct WriteReply {
 }
 
 impl WriteReply {
-    /// All confirmed values, for [`RememberedSettingsStore::update_confirmed`].
     pub fn confirmed(&self, setting: &str) -> Settings {
         let mut confirmed = Settings::from_iter([(setting.to_owned(), self.value.clone())]);
         confirmed.extend(self.values.clone());
@@ -141,7 +125,6 @@ impl WriteReply {
 pub struct Profile {
     #[serde(default)]
     pub model: String,
-    /// Saved in the preview, and only usable there.
     #[serde(default)]
     pub demo: bool,
     pub settings: Settings,
@@ -167,7 +150,7 @@ fn is_demo(identity: &str) -> bool {
     identity.starts_with("demo:")
 }
 
-/// In free spin the mouse reports SmartShift as 1, which is not the user's threshold.
+// In free spin the mouse reports SmartShift as 1, which is not the user's threshold.
 fn without_free_spin_threshold(mut settings: Settings) -> Settings {
     if settings
         .get("scroll-ratchet")
@@ -178,7 +161,6 @@ fn without_free_spin_threshold(mut settings: Settings) -> Settings {
     settings
 }
 
-/// The current values that a profile can restore.
 pub fn settings_snapshot(settings: &[Setting]) -> Settings {
     without_free_spin_threshold(
         settings
@@ -189,7 +171,6 @@ pub fn settings_snapshot(settings: &[Setting]) -> Settings {
     )
 }
 
-/// `profiles.json`: the profiles that the user saved, by name.
 #[derive(Clone, Debug)]
 pub struct ProfileStore {
     pub path: PathBuf,
@@ -214,7 +195,6 @@ impl ProfileStore {
             .map_err(|_| self.cannot_read("Invalid profile entry."))
     }
 
-    /// The entries as they are in the file, so that saving one keeps everything in the others.
     fn read_entries(&self) -> Result<Map<String, Value>> {
         let read = || {
             let file = match File::open(&self.path) {
@@ -242,7 +222,6 @@ impl ProfileStore {
         anyhow!("Cannot read {}: {error}", self.path.display())
     }
 
-    /// Save the current settings of `device`, replacing a profile with the same name.
     pub fn save(&self, name: &str, device: &Device) -> Result<()> {
         let name = name.trim();
         ensure!(
@@ -256,7 +235,6 @@ impl ProfileStore {
         let mut profiles = self.read_entries()?;
         profiles.insert(name.to_owned(), entry);
         let text = serde_json::to_string_pretty(&json!({"version": 1, "profiles": profiles}))?;
-        // `read` limits the file with its final newline.
         if text.len() as u64 >= MAX_PROFILE_BYTES {
             return Err(cannot_save(anyhow!("Profile file is too large.")));
         }
@@ -274,11 +252,6 @@ impl ProfileStore {
     }
 }
 
-/// Write a profile to the mouse and return the number of changes, 0 if it has these settings.
-///
-/// The whole profile is checked before the first change. Changes that the mouse confirmed are
-/// passed on to `remember`. The caller must have stopped the listener: `reporting` is the
-/// [`reporting_dir`](crate::reporting::reporting_dir), whose locks exclude it.
 pub fn apply_profile(
     backend: &mut impl Backend,
     device: &Device,
@@ -307,7 +280,6 @@ pub fn apply_profile(
         .find(|item| item.online && item.stable_id.as_deref() == Some(identity))
         .context("The same mouse is unavailable; wake and refresh it before applying settings")?;
     let _lock = configuration_lock(identity, reporting)?;
-    // The journal is released again, because the device process locks it to write a mapping.
     let unfinished = Ownership::acquire(identity, reporting)?.read()?;
     ensure!(
         unfinished.is_none(),
@@ -372,15 +344,13 @@ fn plan<'a>(settings: &'a [Setting], desired: &'a Settings) -> Result<Vec<Change
             });
         }
     }
-    // The threshold can only be confirmed in ratchet mode: write it after entering that mode, or
-    // before leaving it.
+    // The threshold can only be confirmed in ratchet mode: write it after entering or before leaving that.
     let current_mode = settings
         .iter()
         .find(|item| item.name == "scroll-ratchet")
         .map_or(&Value::Null, |item| &item.value);
     let ends_free = *desired.get("scroll-ratchet").unwrap_or(current_mode) == 1;
     if ends_free {
-        // A stored 1 is the free-spin placeholder, not a threshold.
         plan.retain(|change| !change.is_threshold() || *current_mode != 1 && *change.value != 1);
     }
     plan.sort_by_key(|change| change.is_threshold() != ends_free);
@@ -395,7 +365,6 @@ fn apply_settings(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<usize> {
     let plan = plan(&device.settings, desired)?;
-    // The wheel settings affect each other, so a plan is written completely or not at all.
     if plan.iter().all(Change::is_current) {
         return Ok(0);
     }
@@ -417,7 +386,7 @@ fn apply_settings(
         if let (Some(store), Some(identity)) = (remember, &device.stable_id)
             && let Err(error) = store.update_confirmed(identity, reply.confirmed(name), change.key)
         {
-            remember_error = Some(error); // The mouse did change, so continue and report it last.
+            remember_error = Some(error);
         }
     }
     if let Some(error) = remember_error {
@@ -450,7 +419,6 @@ fn check_choice(choices: &[Choice], value: &Value, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// A value the way 0.2 wrote it in messages.
 fn shown(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
@@ -461,9 +429,6 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// `remembered.json`: the confirmed settings of each mouse whose user asked for it, by stable ID.
-///
-/// They are what the user wants, so an ordinary scan never changes them.
 #[derive(Clone, Debug)]
 pub struct RememberedSettingsStore {
     pub path: PathBuf,
@@ -488,7 +453,6 @@ impl RememberedSettingsStore {
         read().map_err(|error| anyhow!("Cannot read {}: {error}", self.path.display()))
     }
 
-    /// The settings to restore on this mouse, or `None` if they are not remembered.
     pub fn get(&self, identity: Option<&str>) -> Result<Option<Profile>> {
         match identity.filter(|identity| valid_identity(identity)) {
             Some(identity) => Ok(self.read()?.swap_remove(identity)),
@@ -496,7 +460,6 @@ impl RememberedSettingsStore {
         }
     }
 
-    /// Start with the current settings of this mouse, or forget them.
     pub fn set_enabled(&self, device: &Device, enabled: bool) -> Result<()> {
         let identity = device
             .stable_id
@@ -513,9 +476,6 @@ impl RememberedSettingsStore {
         })
     }
 
-    /// Follow a change that the mouse confirmed. Does nothing for a mouse that is not remembered.
-    ///
-    /// With `key`, the value of `reprogrammable-keys` is the new mapping of that button only.
     pub fn update_confirmed(
         &self,
         identity: &str,
@@ -532,7 +492,6 @@ impl RememberedSettingsStore {
                 .all(|name| REMEMBERED_SETTINGS.contains(&name.as_str())),
             "Playback and host commands cannot be remembered"
         );
-        // Without a remembered mouse, no file or directory is created.
         if !self.path.exists() {
             return Ok(());
         }
@@ -543,7 +502,6 @@ impl RememberedSettingsStore {
             for (name, value) in without_free_spin_threshold(values) {
                 match key {
                     Some(key) if name == MAPPINGS => {
-                        // Reading the store checked that this is an object.
                         if let Value::Object(mappings) = entry
                             .settings
                             .entry(name)
@@ -561,7 +519,6 @@ impl RememberedSettingsStore {
         })
     }
 
-    /// Change the latest entries under the file lock; `update` returns whether to save them.
     fn mutate(&self, update: impl FnOnce(&mut IndexMap<String, Profile>) -> bool) -> Result<()> {
         let change = || {
             if let Some(directory) = self.path.parent() {
@@ -573,7 +530,6 @@ impl RememberedSettingsStore {
                 return Ok(());
             }
             let document = json!({"version": 1, "units": units});
-            // The file also has a final newline.
             ensure!(
                 (document.to_string().len() as u64) < MAX_REMEMBERED_BYTES,
                 "Remembered settings exceed the private store limit"
@@ -644,7 +600,6 @@ fn check_remembered(name: &str, value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Restore the remembered settings of this mouse, if there are any. See [`apply_profile`].
 pub fn replay_remembered(
     backend: &mut impl Backend,
     device: &Device,
@@ -658,7 +613,6 @@ pub fn replay_remembered(
     }
 }
 
-/// The remembered settings that this readback no longer shows.
 pub fn lost_settings<'a>(settings: &[Setting], remembered: &'a Profile) -> Vec<&'a str> {
     let live = |name: &str| {
         settings
@@ -668,7 +622,7 @@ pub fn lost_settings<'a>(settings: &[Setting], remembered: &'a Profile) -> Vec<&
     };
     let saved = &remembered.settings;
     let is_one = |value: Option<&Value>| value.is_some_and(|value| *value == 1);
-    // Free spin reports SmartShift as 1. Version 0.2.0 also remembered that 1 with free spin.
+    // Older files can hold the free-spin placeholder 1 as the threshold.
     let threshold_unknown = is_one(live("scroll-ratchet"))
         || is_one(saved.get("scroll-ratchet")) && is_one(saved.get("smart-shift"));
     saved
@@ -691,12 +645,10 @@ pub fn lost_settings<'a>(settings: &[Setting], remembered: &'a Profile) -> Vec<&
         .collect()
 }
 
-/// `integration.json`: whether the user enabled mouse integration, for the next login.
 pub fn integration_intent_path() -> PathBuf {
     storage::state_dir().join("integration.json")
 }
 
-/// The stable ID for which the user last explicitly enabled integration, or `None`.
 pub fn read_integration_intent(path: &Path) -> Option<String> {
     let data = storage::read_json(path, MAX_INTENT_BYTES).ok()??;
     let identity = data.get("stable_id")?.as_str()?;
@@ -704,8 +656,6 @@ pub fn read_integration_intent(path: &Path) -> Option<String> {
         .then(|| identity.to_owned())
 }
 
-/// Store an explicit Enable or Disable. It names only the unit: a device ID contains a hidraw
-/// path, which changes.
 pub fn save_integration_intent(path: &Path, enabled: bool, stable_id: Option<&str>) -> Result<()> {
     if let Some(directory) = path.parent() {
         storage::private_dir(directory)?;

@@ -1,7 +1,4 @@
-//! The settings, buttons, battery and computer channels of the MX Master 4 as typed functions.
-//!
-//! Feature layouts, labels and descriptions follow Solaar 1.1.20 (GPL-2.0-or-later),
-//! `logitech_receiver/{settings_templates,special_keys,hidpp20}.py`.
+// Layouts, labels and descriptions follow Solaar 1.1.20 (GPL-2.0-or-later), logitech_receiver.
 
 use std::{iter, rc::Rc};
 
@@ -12,24 +9,25 @@ use serde_json::Value as Json;
 
 use crate::{errors::HidppError, hidpp::Device};
 
-pub const UNIFIED_BATTERY: u16 = 0x1004;
-pub const CHANGE_HOST: u16 = 0x1814;
-pub const HOSTS_INFO: u16 = 0x1815;
+const UNIFIED_BATTERY: u16 = 0x1004;
+const CHANGE_HOST: u16 = 0x1814;
+const HOSTS_INFO: u16 = 0x1815;
 pub const HAPTIC: u16 = 0x19B0;
-pub const FORCE_SENSING: u16 = 0x19C0;
+const FORCE_SENSING: u16 = 0x19C0;
 pub const REPROG_CONTROLS: u16 = 0x1B04;
-pub const SMART_SHIFT: u16 = 0x2110;
+const SMART_SHIFT: u16 = 0x2110;
 pub const SMART_SHIFT_ENHANCED: u16 = 0x2111;
 pub const HIRES_WHEEL: u16 = 0x2121;
 pub const THUMB_WHEEL: u16 = 0x2150;
 pub const ADJUSTABLE_DPI: u16 = 0x2201;
 
-/// Features with this flag are for Logitech's own use.
 const INTERNAL: u8 = 0x20;
 const FREE_SPIN: u8 = 1;
 const RATCHET: u8 = 2;
-/// The highest SmartShift threshold; the mouse stores it as 255, "always ratcheted".
 const MAX_THRESHOLD: u8 = 50;
+const ALWAYS_RATCHETED: u8 = 255;
+const LEVEL_WHILE_OFF: u8 = 50;
+const UNCHANGED: u8 = 0;
 
 const WAVEFORMS: [(u8, &str); 16] = [
     (0x00, "SHARP STATE CHANGE"),
@@ -50,8 +48,6 @@ const WAVEFORMS: [(u8, &str); 16] = [
     (0x1B, "WHISPER COLLISION"),
 ];
 
-/// Everything the application can change. Wheel and button diversion is absent on purpose: it needs
-/// the listener, which owns and restores it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Setting {
     Dpi,
@@ -148,13 +144,11 @@ impl Setting {
     }
 }
 
-/// A value read from the mouse.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub enum Value {
     Toggle(bool),
     Number(u16),
-    /// Control ID to the control ID whose function it has.
     Map(IndexMap<u16, u16>),
 }
 
@@ -171,7 +165,6 @@ pub struct KeyChoices {
     pub choices: Vec<Choice>,
 }
 
-/// What a setting accepts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Domain {
@@ -190,19 +183,16 @@ pub enum Domain {
     },
 }
 
-/// One setting as the window receives it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Descriptor {
     pub name: &'static str,
     pub label: &'static str,
     pub description: &'static str,
-    /// Absent for `haptic-play`, which is a command.
     pub value: Option<Value>,
     #[serde(flatten)]
     pub domain: Domain,
 }
 
-/// A new value that `Capability::check` accepted for this mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Change(New);
 
@@ -213,16 +203,14 @@ enum New {
     Mapping { key: u16, value: u16 },
 }
 
-/// A setting this particular mouse supports, with the limits it reported.
 #[derive(Clone, Debug)]
 pub struct Capability {
-    pub setting: Setting,
-    pub domain: Domain,
+    pub(crate) setting: Setting,
+    domain: Domain,
     feature: u16,
 }
 
 impl Capability {
-    /// Ask the mouse whether and how it supports a setting. Never changes anything.
     pub fn discover(dev: &mut Device, setting: Setting) -> Result<Option<Self>> {
         let features: &[u16] = match setting {
             Setting::Dpi => &[ADJUSTABLE_DPI],
@@ -266,21 +254,18 @@ impl Capability {
         })
     }
 
-    /// The live value; `None` only for `haptic-play`.
     pub fn read(&self, dev: &mut Device) -> Result<Option<Value>> {
         let value = match self.setting {
             Setting::Dpi => {
                 let [_, current @ .., default_high, default_low] =
                     dev.call::<5>(self.feature, 0x20, &[0])?;
                 match u16::from_be_bytes(current) {
-                    // No resolution was ever set.
                     0 => u16::from_be_bytes([default_high, default_low]),
                     current => current,
                 }
             }
             Setting::SmartShift => {
                 let [mode, threshold] = self.wheel(dev)?;
-                // In free spin the stored threshold has no effect.
                 u16::from(if mode == FREE_SPIN {
                     1
                 } else {
@@ -334,7 +319,6 @@ impl Capability {
         Ok(Some(Value::Number(value)))
     }
 
-    /// Accept a JSON value (and the control ID, for button assignments) only if this mouse supports it.
     pub fn check(&self, value: &Json, key: Option<&Json>) -> Result<Change> {
         let number = || {
             value
@@ -386,11 +370,9 @@ impl Capability {
         Ok(Change(change))
     }
 
-    /// Send a change. Call `Device::require_identity` right before and `confirm` right after.
     pub fn write(&self, dev: &mut Device, change: Change) -> Result<()> {
         let sent = self.send(dev, change);
         match (self.setting, sent) {
-            // The mouse may have applied it although the acknowledgement was lost; `confirm` decides.
             (Setting::ReprogrammableKeys | Setting::ForceSensing, Err(HidppError::NoReply)) => {
                 Ok(())
             }
@@ -409,8 +391,11 @@ impl Capability {
             New::Mapping { key, value } => {
                 let [key_high, key_low] = key.to_be_bytes();
                 let [high, low] = value.to_be_bytes();
-                // No valid bits: diversion and its owner stay untouched.
-                dev.call(self.feature, 0x30, &[key_high, key_low, 0, high, low])?
+                dev.call(
+                    self.feature,
+                    0x30,
+                    &[key_high, key_low, UNCHANGED, high, low],
+                )?
             }
             New::Toggle(on) => {
                 let (byte, mask) = self.toggle_bit();
@@ -420,7 +405,6 @@ impl Capability {
                 if new == current {
                     return Ok(());
                 }
-                // The wheel mode is a single byte; the thumb wheel takes both.
                 let length = if self.feature == THUMB_WHEEL { 2 } else { 1 };
                 dev.call(self.feature, write, &new[..length])?
             }
@@ -434,21 +418,26 @@ impl Capability {
                 }
                 let [high, low] = value.to_be_bytes();
                 match self.setting {
-                    Setting::Dpi => dev.call(self.feature, 0x30, &[0, high, low])?,
-                    Setting::ForceSensing => dev.call(self.feature, 0x30, &[0, high, low])?,
+                    Setting::Dpi | Setting::ForceSensing => {
+                        dev.call(self.feature, 0x30, &[0, high, low])?
+                    }
                     Setting::HapticPlay => dev.call(self.feature, 0x40, &[low])?,
-                    // "Off" keeps a sensible level for the next time it is turned on.
-                    Setting::HapticLevel if low == 0 => dev.call(self.feature, write, &[0, 50])?,
+                    Setting::HapticLevel if low == 0 => {
+                        dev.call(self.feature, write, &[0, LEVEL_WHILE_OFF])?
+                    }
                     Setting::HapticLevel => dev.call(self.feature, write, &[1, low])?,
-                    // Zero in any other field means "do not change".
                     Setting::SmartShift => {
-                        let threshold = if low >= MAX_THRESHOLD { 255 } else { low };
-                        dev.call(self.feature, write, &[0, threshold])?
+                        let threshold = if low >= MAX_THRESHOLD {
+                            ALWAYS_RATCHETED
+                        } else {
+                            low
+                        };
+                        dev.call(self.feature, write, &[UNCHANGED, threshold])?
                     }
                     Setting::ScrollRatchetTorque => {
                         // The MX Master 4 applies a new torque only when the wheel mode is written with it.
                         let [mode] = self.wheel(dev)?;
-                        dev.call(self.feature, write, &[mode, 0, low])?
+                        dev.call(self.feature, write, &[mode, UNCHANGED, low])?
                     }
                     _ => dev.call(self.feature, write, &[low])?,
                 }
@@ -457,14 +446,12 @@ impl Capability {
         Ok(())
     }
 
-    /// Read the setting back and return the value if the mouse really has it now.
     pub fn confirm(&self, dev: &mut Device, change: Change) -> Result<Value> {
         let wanted = match change.0 {
             New::Toggle(value) => Value::Toggle(value),
             New::Number(value) | New::Mapping { value, .. } => Value::Number(value),
         };
         if self.setting == Setting::HapticPlay {
-            // A waveform leaves nothing to read back.
             return Ok(wanted);
         }
         let actual = match (change.0, self.read(dev)) {
@@ -486,7 +473,6 @@ impl Capability {
         bail!("Device readback did not confirm the change (received {received})")
     }
 
-    /// `[mode, SmartShift threshold, torque]`, as far as the caller needs it.
     fn wheel<const N: usize>(&self, dev: &mut Device) -> Result<[u8; N], HidppError> {
         dev.call(
             self.feature,
@@ -631,7 +617,6 @@ fn domain(dev: &mut Device, setting: Setting) -> Result<Option<Domain>> {
     }))
 }
 
-/// Expand the resolutions a sensor reports: single values, or `from, 0xE000 | step, to`.
 fn dpi_list(bytes: &[u8]) -> Result<Vec<u16>> {
     let mut list: Vec<u16> = Vec::new();
     let mut items = bytes
@@ -657,14 +642,12 @@ fn dpi_list(bytes: &[u8]) -> Result<Vec<u16>> {
     Ok(list)
 }
 
-/// A physical or virtual button from the mouse's control table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
     pub cid: u16,
     task: u16,
     flags: u16,
     group: u8,
-    /// Bit `n` allows a mapping to the controls of group `n + 1`.
     targets: u8,
 }
 
@@ -682,7 +665,6 @@ impl Control {
     }
 }
 
-/// Every control of the mouse; read once and then kept, because the table is fixed.
 pub fn controls(dev: &mut Device) -> Result<Rc<[Control]>, HidppError> {
     if let Some(controls) = &dev.controls {
         return Ok(controls.clone());
@@ -719,7 +701,6 @@ fn key_choices(control: &Control, all: &[Control]) -> Option<KeyChoices> {
         value: target.cid,
         label: task_name(target.task),
     };
-    // A mapping gives a button the native function of another one; its own always comes first.
     let others = (1..=8)
         .filter(|group| control.targets >> (group - 1) & 1 != 0)
         .flat_map(|group| all.iter().filter(move |target| target.group == group))
@@ -771,16 +752,12 @@ fn task_name(task: u16) -> String {
     name.to_owned()
 }
 
-/// Send presses of a control to us as notifications instead of clicks. Lost when the mouse sleeps.
 pub const DIVERTED: u16 = 0x01;
-/// Send movement to us while the control is held. Lost when the mouse sleeps.
 pub const RAW_XY: u16 = 0x10;
 
-/// How a control reports at the moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reporting {
     pub flags: u16,
-    /// The control whose function it has; itself when nothing was assigned.
     pub mapping: u16,
 }
 
@@ -808,9 +785,6 @@ pub fn reporting(dev: &mut Device, cid: u16) -> Result<Reporting> {
     })
 }
 
-/// Turn `DIVERTED` or `RAW_XY` on or off, leaving every other flag and the mapping alone.
-///
-/// A lost acknowledgement is not an error: the mouse may have applied it, so read `reporting` afterwards.
 pub fn set_reporting(dev: &mut Device, control: &Control, bit: u16, on: bool) -> Result<()> {
     let supported = match bit {
         DIVERTED => control.is_divertable(),
@@ -823,15 +797,14 @@ pub fn set_reporting(dev: &mut Device, control: &Control, bit: u16, on: bool) ->
         control.cid
     );
     let [cid_high, cid_low] = control.cid.to_be_bytes();
-    // The next higher bit marks a flag as valid in this request.
-    let flags = (bit << 1 | if on { bit } else { 0 }) as u8;
+    let valid = bit << 1;
+    let flags = (valid | if on { bit } else { 0 }) as u8;
     match dev.call::<0>(REPROG_CONTROLS, 0x30, &[cid_high, cid_low, flags, 0, 0]) {
         Ok([]) | Err(HidppError::NoReply) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }
 
-/// Whether haptic feedback is turned on; no waveform plays otherwise.
 pub fn haptics_enabled(dev: &mut Device) -> Result<bool, HidppError> {
     let [enabled, _level] = dev.call(HAPTIC, 0x10, &[])?;
     Ok(enabled & 1 != 0)
@@ -839,13 +812,10 @@ pub fn haptics_enabled(dev: &mut Device) -> Result<bool, HidppError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Battery {
-    /// For people: "Battery: 82% (discharging)".
     pub text: String,
-    /// Only an exact charge; an approximate level is not a percentage.
     pub percent: Option<u8>,
 }
 
-/// The battery, or `None` if the mouse has no battery feature.
 pub fn battery(dev: &mut Device) -> Result<Option<Battery>, HidppError> {
     match dev.call(UNIFIED_BATTERY, 0x10, &[]) {
         Ok([charge, level, status]) => Ok(Some(decode_battery(charge, level, status))),
@@ -879,7 +849,6 @@ fn decode_battery(charge: u8, level: u8, status: u8) -> Battery {
     }
 }
 
-/// The computers this mouse can switch between.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct EasySwitch {
     pub supported: bool,
@@ -892,11 +861,9 @@ pub struct EasySwitch {
 pub struct Host {
     pub index: u8,
     pub name: String,
-    /// `None` when the mouse did not say.
     pub paired: Option<bool>,
 }
 
-/// Read the channels. Unlike Solaar this never writes this computer's name to the mouse.
 pub fn easy_switch(dev: &mut Device) -> Result<EasySwitch> {
     let [count, current] = match dev.call(CHANGE_HOST, 0x00, &[]) {
         Err(HidppError::Unsupported { .. }) => return Ok(EasySwitch::default()),
@@ -923,7 +890,6 @@ pub fn easy_switch(dev: &mut Device) -> Result<EasySwitch> {
                 "Easy-Switch host information changed; refresh before switching"
             );
             for host in &mut hosts {
-                // Names are optional; a failed read must not hide the mouse.
                 if let Err(error @ HidppError::Disconnected(_)) =
                     read_host(dev, host, capabilities & 1 != 0)
                 {
@@ -959,7 +925,6 @@ fn read_host(dev: &mut Device, host: &mut Host, has_names: bool) -> Result<(), H
         }
         name.extend(&part[..usize::from(length - offset).min(14)]);
     }
-    // Names come from other computers: nothing invisible and nothing that reorders text.
     if let Ok(name) = String::from_utf8(name)
         && !name.trim().is_empty()
         && mx4_core::config::plain_string(&name, 96)
@@ -969,7 +934,6 @@ fn read_host(dev: &mut Device, host: &mut Host, has_names: bool) -> Result<(), H
     Ok(())
 }
 
-/// Move the mouse to another computer. It disconnects without an answer.
 pub fn switch_host(dev: &mut Device, index: u8) -> Result<(), HidppError> {
     dev.call_without_reply(CHANGE_HOST, 0x10, &[index])
 }
