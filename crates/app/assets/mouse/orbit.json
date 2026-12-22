@@ -3,7 +3,7 @@
   "angle_degrees": 9,
   "samples": 17,
   "source": "User-supplied static GLB; authored camera orbit, no device motion telemetry.",
-  "projection": "Orthographic, same target, extent, materials and environment as manifest.json. World Y camera orbit.",
+  "projection": "Orthographic, same target, extent, materials and environment as tool-provenance.json. World Y camera orbit.",
   "views": {
     "overview": [
       {

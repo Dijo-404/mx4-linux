@@ -26,5 +26,5 @@ views = [
 ]
 subprocess.run(["node", str(p / "bake.mjs"), json.dumps(views)], check=True, env=os.environ | {"MX4_WHEEL": "1"})
 print(
-    "Rendered overview.png, underside.png and frame-00.png through frame-07.png. Final manifest records copy names/hashes. Outputs are written alongside this research script, not to application source or runtime assets."
+    "Rendered overview.png, underside.png and frame-00.png through frame-07.png. tool-provenance.json records copy names/hashes. Outputs are written alongside this research script, not to application source or runtime assets."
 )

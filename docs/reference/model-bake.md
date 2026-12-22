@@ -42,7 +42,7 @@ artifact hashes, pause/resume, reduced motion, hidden-view suspension, bounded
 decoded cache, wheel completion and interruption. These checks do not establish
 asset redistribution rights or performance on every Linux graphics driver.
 
-The actual model has been inspected and rendered. Approved assets are in `crates/app/assets/mouse/`: `overview.png`, `underside.png`, `wheel-01.png` through `wheel-07.png`, `surface-anchors.json`, and `manifest.json`. Root reviewed the overview `a60`, upright underside `u2` and every unique wheel frame. Nine transparent768×768 PNGs total **1,827,217 bytes**; copied files were checked against the manifest hashes. The byte-identical source is retained in [models/](models/mxmaster4mac-whitesilver-ar-360.glb). No application runtime dependency was added.
+The actual model has been inspected and rendered. Approved assets are in `crates/app/assets/mouse/`: `overview.png`, `underside.png`, `wheel-01.png` through `wheel-07.png`, `surface-anchors.json`, and `manifest.json`. Root reviewed the overview `a60`, upright underside `u2` and every unique wheel frame. Nine transparent768×768 PNGs total **1,827,217 bytes**; copied files were checked against the hashes in [tool-provenance.json](model-bake/tool-provenance.json). The byte-identical source is retained in [models/](models/mxmaster4mac-whitesilver-ar-360.glb). No application runtime dependency was added.
 
 Source `/home/dj/Downloads/mxmaster4mac-whitesilver-ar-360.glb`: **10,097,632 bytes**, SHA256 `305d2b776c0c0d064406253e13c9f222b01b55abf68667bb93ceb588e4e4fd35`. User supplied; glTF metadata records Adobe Substance 3D Painter 11.0.3. No license or rights information is embedded; redistribution rights have not been inferred. Source remains byte identical. Its underside says “MX Master 4 for Mac”; geometry alone does not identify the connected mouse SKU.
 
@@ -58,7 +58,7 @@ Parts: METAL_EXTRA_PARTS, LEFT_BUTTON, RIGHT_SIDE_RUBBER, PATTERN_PLASTIC_SHELL,
 
 Contact sheets `contact.png`, `contact-2.png`, and `contact-3.png` document camera exploration. The approved overview shows the nose toward upper-left, palm toward lower-right, and the left thumb controls and haptic grooves clearly. Its alpha silhouette is tall and narrow, closer to `01_buttons.png` than the initial top-down `f` candidate. The underside shows actual feet, sensor, power switch, channel labels and switch button. Model details and materials were visibly inspected at full output resolution and intended roughly 270px product height. The rendering is an accurate view of the supplied asset, with no rebuilt substitute mesh or generated illustration.
 
-Orthographic extent 0.17m square, target `[-.0121765638413,.0248887960325,-.00180889026777]`, near .001, far 10. Overview camera offset `[-.15,.23,.13]`, camera local Z roll `1.047198` rad. Underside offset `[-.04,-.3,.07]`, roll `3.14159265` rad. Original root transforms retained. Manifest stores complete settings, output dimensions, alpha bounds and hashes.
+Orthographic extent 0.17m square, target `[-.0121765638413,.0248887960325,-.00180889026777]`, near .001, far 10. Overview camera offset `[-.15,.23,.13]`, camera local Z roll `1.047198` rad. Underside offset `[-.04,-.3,.07]`, roll `3.14159265` rad. Original root transforms retained. `tool-provenance.json` stores the other settings, output dimensions, alpha bounds and hashes; `manifest.json` keeps the target, the source size and the wheel timeline.
 
 ## Bounded authored wheel movement
 
@@ -76,7 +76,7 @@ The source has a green power indicator and a white **channel 1** indicator baked
 
 ## Tools and reproduction
 
-No Blender was installed. Existing cached Chromium and Playwright were reused. Temporary official npm `three@0.186.1`, downloaded only to this /tmp research directory, SHA256 `8cd068708ea44f2c73c944b1cead2ba2f0d5c15c8fc194e5700f4e4f4a033fe7`. npm URL and integrity are in `tool-provenance.json`; Chromium/Playwright paths are in final manifest. No project npm/Python packages changed.
+No Blender was installed. Existing cached Chromium and Playwright were reused. Temporary official npm `three@0.186.1`, downloaded only to this /tmp research directory, SHA256 `8cd068708ea44f2c73c944b1cead2ba2f0d5c15c8fc194e5700f4e4f4a033fe7`. npm URL and integrity are in `tool-provenance.json`. No project npm/Python packages changed.
 
 Renderer: Three WebGLRenderer with SwiftShader Chromium, antialias + alpha, SRGB output, ACES filmic tone mapping exposure 1.0; RoomEnvironment PMREM with sigma .04. The background is transparent; no floor or background plane. All image textures are embedded. Browser network routing blocks every non-loopback request; the local HTTP server only serves rendering data. GLB contents are parsed data and no embedded application/vendor code was executed.
 

@@ -731,8 +731,13 @@ impl Host for Window {
         work: Box<dyn FnOnce() -> Result<Reconnected> + Send>,
         done: Box<dyn FnOnce(Result<Reconnected>)>,
     ) {
-        let job = Job::device("Looking for this mouse and recovering previous button reporting…");
-        self.job(job, work, move |_, result| done(result));
+        const SEARCHING: &str = "Looking for this mouse and recovering previous button reporting…";
+        self.job(Job::device(SEARCHING), work, move |window, result| {
+            done(result);
+            if window.status.text() == SEARCHING {
+                window.set_status(&window.controller.message());
+            }
+        });
     }
 
     fn show_scan(&self, scan: Scan, selected: Option<&str>) {

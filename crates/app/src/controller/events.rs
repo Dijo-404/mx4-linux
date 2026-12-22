@@ -284,7 +284,10 @@ impl Controller {
     }
 
     fn restart_observer(&self) {
-        if self.focus.observer.borrow().is_none() || self.focus.restart.is_set() {
+        if self.focus.observer.borrow().is_none()
+            || self.focus.restart.is_set()
+            || !self.executor.niri.is_configured()
+        {
             return;
         }
         let attempt = self.focus.attempt.get();

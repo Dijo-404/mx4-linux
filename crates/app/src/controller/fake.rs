@@ -45,6 +45,10 @@ impl Fixture<'_> {
 }
 
 pub fn fixture(test: impl FnOnce(&Fixture)) {
+    fixture_with(|_| {}, test);
+}
+
+pub fn fixture_with(prepare: fn(&mut Executor), test: impl FnOnce(&Fixture)) {
     main_loop(|context| {
         let time = VirtualTime::new();
         let setup = Setup::demo().unwrap();
@@ -59,6 +63,7 @@ pub fn fixture(test: impl FnOnce(&Fixture)) {
             }
         });
         executor.niri = niri.niri.clone();
+        prepare(&mut executor);
         let mailbox = setup.mailbox.clone();
         let process = Arc::new(DeviceProcess::recorder(move |message| {
             mailbox.push(Message::Device(message));

@@ -35,21 +35,20 @@ pub struct Niri {
 
 impl Default for Niri {
     fn default() -> Self {
-        Niri {
-            socket: env::var_os("NIRI_SOCKET")
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from),
-            program: "niri".into(),
-        }
+        Niri::at(env::var_os("NIRI_SOCKET").unwrap_or_default())
     }
 }
 
 impl Niri {
     pub fn at(socket: impl Into<PathBuf>) -> Self {
         Niri {
-            socket: Some(socket.into()),
+            socket: Some(socket.into()).filter(|path| !path.as_os_str().is_empty()),
             program: "niri".into(),
         }
+    }
+
+    pub fn is_configured(&self) -> bool {
+        self.socket.is_some()
     }
 
     fn connect(&self) -> Result<UnixStream> {
