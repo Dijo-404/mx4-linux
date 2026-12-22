@@ -15,13 +15,12 @@ cargo test --workspace --locked
 ./scripts/check-clean.sh
 ./scripts/test-check-clean.sh
 ./scripts/test-gui.sh
-./scripts/test-install.sh
 shellcheck --severity=warning install.sh scripts/*.sh
 ```
 
 - `cargo test` uses a simulated mouse and opens no window. Passing it is not a physical-device verification.
 - `scripts/test-gui.sh [FILTER]` runs the tests that open windows on a private Broadway display, without access to your files, Niri or Wayland. It needs `gtk4-broadwayd`, which is part of GTK (`libgtk-4-bin` on Ubuntu). Broadway draws no OpenGL, so it does not cover the 3D view.
-- `scripts/test-install.sh` tests the installer in a throwaway home with fakes for `systemctl` and `sudo`. Run it after changing `install.sh`, `scripts/` or `data/`.
+- `crates/app/tests/installation.rs` tests the installer and `mx4-linux setup` in a throwaway home with fakes for `systemctl` and `sudo`. Run `cargo test -p mx4-linux --test installation` after changing `install.sh`, `setup_cli.rs` or `data/`.
 - `cargo run -- gui --demo` shows the settings interface without device access. `actions run ID --dry-run` and `ring --preview` show desktop behavior without executing a routine.
 - `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo run -p mx4-linux --example screenshot -- OUT [light] [narrow]` draws all pages into PNG files, without the mouse or your files. Stop `gtk4-broadwayd` afterwards.
 

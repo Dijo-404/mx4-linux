@@ -15,6 +15,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 - `--deps` also installs `wtype`.
 - Releases contain `mx4-linux-VERSION-x86_64-linux.tar.gz` and `SHA256SUMS` instead of the wheel, source and npm archives.
 - Libadwaita 1.5 is required instead of 1.4. The oldest supported Ubuntu is 24.04.
+- The commands for access, launcher, login service and wtype are part of the program: `mx4-linux setup desktop`, `mouse-access`, `keyboard-access` and `wtype` replace `scripts/install-desktop.sh`, `install-udev-rule.sh`, `install-input-access.sh` and `setup-wtype.sh`.
 - Pointer steps work without building the `mx4-pointer` helper.
 - Opening the Actions Ring with the haptic panel no longer adds a "Ring opens" pulse to the click of the panel itself. Every other way to open the ring keeps the pulse.
 

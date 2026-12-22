@@ -131,9 +131,9 @@ The default Terminal routine uses the executable command in `TERMINAL` if valid 
 
 ### Input backends
 
-With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to its own program, where `scripts/setup-wtype.sh` puts it. Native input supports common modifiers, letters, digits, function/navigation keys and Unicode text. It preserves the clipboard.
+With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to its own program, where `mx4-linux setup wtype` puts it. Native input supports common modifiers, letters, digits, function/navigation keys and Unicode text. It preserves the clipboard.
 
-Niri does not apply its key bindings to wtype input. Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, therefore use `/dev/uinput` even when wtype is installed, as do key codes the native mapping does not support. They fail with an error without that access; run `scripts/install-input-access.sh`, or use a `niri` or `command` step instead. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
+Niri does not apply its key bindings to wtype input. Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, therefore use `/dev/uinput` even when wtype is installed, as do key codes the native mapping does not support. They fail with an error without that access; run `mx4-linux setup keyboard-access`, or use a `niri` or `command` step instead. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
 
 ## Hardware profiles
 

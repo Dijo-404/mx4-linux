@@ -31,8 +31,6 @@ tar -xzf mx4-linux-VERSION-x86_64-linux.tar.gz
 ./mx4-linux-VERSION-x86_64-linux/install.sh
 ```
 
-The `./scripts/...` commands on this page run from the install folder.
-
 ## Coming from 0.2
 
 Run the same command. The installer stops the 0.2 login service and replaces it, removes the 0.2 install folder with its Python environment, and points the launcher and the `mx4-linux` command to the new program. A wtype helper that 0.2 built is kept. Desktop configuration, profiles, remembered settings and the integration choice keep their files and formats. It refuses to continue while an MX4 Linux window that was not started by the service is still running, and when the old folder has local changes or commits.
@@ -62,7 +60,7 @@ sudo dnf install gtk4 libadwaita fontconfig wtype
 
 The release brings its own `gtk4-layer-shell`, which Ubuntu 24.04 does not package. If the compositor does not support layer-shell, the ring falls back to a normal window.
 
-Desktop integration targets Niri on Wayland. Native shortcuts and Unicode text use `wtype`. If your distribution has no package of it, `./scripts/setup-wtype.sh` builds commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` of wtype 0.4 from a checksum-verified download and puts it next to the program. It needs `curl`, Meson, Ninja, `pkg-config`, a C compiler, `wayland-scanner`, and the Wayland client/cursor and xkbcommon development files.
+Desktop integration targets Niri on Wayland. Native shortcuts and Unicode text use `wtype`. If your distribution has no package of it, `mx4-linux setup wtype` builds commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` of wtype 0.4 from a checksum-verified download and puts it next to the program. It needs `curl`, Meson, Ninja, `pkg-config`, a C compiler, `wayland-scanner`, and the Wayland client/cursor and xkbcommon development files.
 
 Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, use `/dev/uinput` even when wtype is installed, because Niri does not apply its key bindings to wtype input. Without wtype, all shortcuts use `/dev/uinput`. Text actions instead call `wl-copy` from `wl-clipboard` and paste with Ctrl+V, replacing the clipboard contents. Clipboard steps always need `wl-clipboard`. Niri actions still require Niri. Pointer steps need no helper.
 
@@ -88,7 +86,7 @@ cd mx4-linux
 cargo run --release -- gui --demo     # or only try it
 ```
 
-`install.sh` in a checkout takes the same options, except `--ref`. It compiles with `scripts/package.sh` and installs the result to the same folder as a release; the checkout is not needed afterwards. A checkout build uses the system's gtk4-layer-shell.
+`install.sh` in a checkout takes the same options, except `--ref`. It compiles with `cargo xtask package` and installs the result to the same folder as a release; the checkout is not needed afterwards. A checkout build uses the system's gtk4-layer-shell.
 
 ## Interface font
 
@@ -99,11 +97,11 @@ The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono),
 The application needs read/write access to the relevant `/dev/hidraw*` interfaces after every boot. The installer adds a udev rule for this, and `mx4-linux doctor` reports when it is missing. A distribution Solaar package also grants access, but it starts Solaar at login, which competes for the same buttons. To preview and install only the rule:
 
 ```bash
-./scripts/install-udev-rule.sh --dry-run
-./scripts/install-udev-rule.sh
+mx4-linux setup mouse-access --dry-run
+mx4-linux setup mouse-access
 ```
 
-The dry run does not invoke sudo or change files. The real installation uses sudo to copy `data/70-mx4-linux.rules` to `/etc/udev/rules.d/70-mx4-linux.rules`, reload udev rules and trigger settled change events only for matching connected hidraw interfaces.
+The dry run prints the rule and the commands, and does not invoke sudo or change files. The real installation starts the same command through sudo. It writes the rule, which is part of the program, to `/etc/udev/rules.d/70-mx4-linux.rules`, reloads udev rules and triggers settled change events only for matching connected hidraw interfaces. It does nothing, and asks for no password, if this rule is installed and the connected interfaces are accessible.
 
 The rule grants the active local desktop user access through `uaccess`. It matches Logitech Bolt USB `046d:c548` and MX Master 4 Bluetooth regular/business models `b042` / `b048`. It does not grant world access or `/dev/uinput` access. Bluetooth matching is implemented, but a live Bluetooth connection has not been validated.
 
@@ -114,11 +112,11 @@ Wake the mouse and click **Check again** or **Refresh**. The GUI also monitors a
 Text and in-application shortcuts such as Ctrl+C go through wtype and need no extra privileged setup. Desktop-level shortcuts need `/dev/uinput` even with wtype: Super, media, volume, brightness and Print keys, Alt+Tab, Alt+Grave and Alt+F4. A Niri or **Run command** step avoids this; see [Create a Smart Action](desktop-features.md#create-a-smart-action). To allow these shortcuts, or to use shortcuts without wtype:
 
 ```bash
-./scripts/install-input-access.sh --dry-run
-./scripts/install-input-access.sh
+mx4-linux setup keyboard-access --dry-run
+mx4-linux setup keyboard-access
 ```
 
-The installer loads `uinput`, installs `/etc/udev/rules.d/71-mx4-input.rules`, reloads the rules and triggers `/sys/class/misc/uinput`. The rule grants the active local desktop user access to this virtual-input interface. It is separate from mouse access and affects the shared `/dev/uinput` interface, not only MX4 devices.
+The command loads `uinput`, installs `/etc/udev/rules.d/71-mx4-input.rules`, reloads the rules and triggers `/sys/class/misc/uinput`. The rule grants the active local desktop user access to this virtual-input interface. It is separate from mouse access and affects the shared `/dev/uinput` interface, not only MX4 devices.
 
 ## Launcher and login service
 
@@ -127,15 +125,15 @@ The installer writes `$XDG_DATA_HOME/applications/io.github.mx4linux.Control.des
 Login autostart is opt-in. Pass `--autostart` to `install.sh`, or change it later:
 
 ```bash
-./scripts/install-desktop.sh --autostart
-./scripts/install-desktop.sh --remove-autostart
+mx4-linux setup desktop --autostart
+mx4-linux setup desktop --remove-autostart
 ```
 
 `--autostart` writes the systemd user unit `$XDG_CONFIG_HOME/systemd/user/mx4-linux.service`, which runs `mx4-linux gui --background` with the graphical session and restarts it after a failure. This one service holds both processes of MX4 Linux. It resumes integration you enabled before the reboot. It needs a session that starts `graphical-session.target` and imports `WAYLAND_DISPLAY` and `NIRI_SOCKET`, such as `niri-session` or `niri.service`; with plain `niri`, use `spawn-at-startup` instead. The install path must not contain quotes or backslashes. If MX4 Linux is already running when you enable autostart, the service takes over from the next login; quit the running instance to hand over sooner. Stopping the service does not close applications that Smart Actions opened.
 
 ## Updating
 
-Choose **Quit MX4 Linux** from the application menu if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only replaced when it changed.
+Choose **Quit MX4 Linux** from the application menu if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only installed again when it changed or a connected mouse is not accessible.
 
 ## Uninstalling
 
@@ -143,7 +141,7 @@ Choose **Quit MX4 Linux** from the application menu first, so that it can restor
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-"$data/mx4-linux/app/scripts/install-desktop.sh" --remove-autostart
+"$data/mx4-linux/app/bin/mx4-linux" setup desktop --remove-autostart
 rm -f -- ~/.local/bin/mx4-linux
 rm -f -- "$data/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "$data/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
@@ -175,7 +173,7 @@ These removal steps do not undo hardware settings already written to the mouse o
 - **Mouse absent:** wake it, inspect `doctor --json`, verify access, and refresh. A receiver's presence alone does not establish an online MX Master 4.
 - **Intermittent discovery or writes:** quit other mouse configuration tools fully. Solaar keeps running from its tray icon and starts at login from `/etc/xdg/autostart/solaar.desktop`; `doctor` warns while it runs. Device operations can wait up to 90 seconds before reporting a timeout.
 - **A new version was installed but the old window appears:** an old instance is still running, and a second start only shows its window. Quit it, or restart the service with `systemctl --user restart mx4-linux.service`.
-- **Nothing works after a reboot:** run `doctor`. Install the access rule it reports missing, and add login autostart with `./scripts/install-desktop.sh --autostart`.
+- **Nothing works after a reboot:** run `doctor`. Install the access rule it reports missing, and add login autostart with `mx4-linux setup desktop --autostart`.
 - **Settings reset after reconnect:** hardware profiles apply manually. Remembered settings are written back when the app starts or the same mouse reconnects while the app is running, even if mouse integration is disabled. Turn off **Remember settings for this mouse** to stop this.
 
 See [recorded validation](validation.md) for tested behavior and remaining physical checks.

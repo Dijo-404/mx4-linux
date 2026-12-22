@@ -21,7 +21,6 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ./scripts/check-clean.sh
 ./scripts/test-gui.sh [FILTER]
-./scripts/test-install.sh
 shellcheck --severity=warning install.sh scripts/*.sh
 ```
 

@@ -122,7 +122,7 @@ Run the same command again to update; quit MX4 Linux first. The login service is
 | :--- | :--- |
 | `--deps` | Install missing system packages (GTK 4, Libadwaita, Fontconfig, wtype) with pacman, apt or dnf, after asking you. Without it, the installer prints the command to run. |
 | `--autostart` | Start MX4 Linux hidden at login, so enabled mouse integration comes back after a reboot. |
-| `--no-access-rule` | Skip the udev rule. You can install it later with `scripts/install-udev-rule.sh`. |
+| `--no-access-rule` | Skip the udev rule. You can install it later with `mx4-linux setup mouse-access`. |
 | `--ref REF` | Install another release, for example `--ref v0.3.0`, or build a branch from source, for example `--ref main`. |
 | `--dir PATH` | Install somewhere else. |
 
@@ -165,7 +165,7 @@ Choose **Quit MX4 Linux** from the app menu. Then run:
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
-"$data/mx4-linux/app/scripts/install-desktop.sh" --remove-autostart
+"$data/mx4-linux/app/bin/mx4-linux" setup desktop --remove-autostart
 rm -f -- ~/.local/bin/mx4-linux
 rm -f -- "$data/applications/io.github.mx4linux.Control.desktop"
 rm -f -- "$data/icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg"
@@ -347,7 +347,7 @@ The window and the mouse are two processes of the same program. The device proce
 
 ## Troubleshooting
 
-Run the `./scripts` commands from the install folder: `cd ~/.local/share/mx4-linux/app`.
+If your shell does not find `mx4-linux`, use `~/.local/bin/mx4-linux`.
 
 <details>
 <summary><b>No mouse found, or permission denied</b></summary>
@@ -355,8 +355,8 @@ Run the `./scripts` commands from the install folder: `cd ~/.local/share/mx4-lin
 Wake the mouse and run `mx4-linux doctor --json`. If access is denied, install the access rule, then click **Check again** or **Refresh**:
 
 ```bash
-./scripts/install-udev-rule.sh --dry-run
-./scripts/install-udev-rule.sh
+mx4-linux setup mouse-access --dry-run
+mx4-linux setup mouse-access
 ```
 
 The installer also applies the rule to devices that are already connected; reloading rules alone does not. If discovery or writes stay inconsistent, close other configuration tools such as Solaar.
@@ -375,7 +375,7 @@ The installer also applies the rule to devices that are already connected; reloa
 <details>
 <summary><b>Integration does not start after a reboot</b></summary>
 
-Install the login service with `./scripts/install-desktop.sh --autostart`, then check it:
+Install the login service with `mx4-linux setup desktop --autostart`, then check it:
 
 ```bash
 systemctl --user status mx4-linux.service
@@ -398,10 +398,10 @@ The message names the library. Install the packages of your distribution from th
 On Niri, install your distribution's `wtype` package. Only if there is none, build the pinned helper:
 
 ```bash
-./scripts/setup-wtype.sh
+mx4-linux setup wtype
 ```
 
-Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, need `/dev/uinput` access even with wtype: Niri ignores wtype input for its own key bindings. Install that access rule with `./scripts/install-input-access.sh` (preview with `--dry-run`), or use a Niri or command step instead. Without wtype, text actions need `wl-copy` and paste through the clipboard. See the [desktop feature guide](docs/desktop-features.md).
+Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, need `/dev/uinput` access even with wtype: Niri ignores wtype input for its own key bindings. Install that access rule with `mx4-linux setup keyboard-access` (preview with `--dry-run`), or use a Niri or command step instead. Without wtype, text actions need `wl-copy` and paste through the clipboard. See the [desktop feature guide](docs/desktop-features.md).
 
 </details>
 
@@ -434,11 +434,10 @@ Read [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBU
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked      # automated tests (simulated hardware)
+cargo test --workspace --locked      # automated tests (simulated hardware, throwaway home)
 ./scripts/check-clean.sh             # comment rules of CONTRIBUTING.md
 ./scripts/test-check-clean.sh        # tests of these rules
 ./scripts/test-gui.sh                # window tests on a private Broadway display
-./scripts/test-install.sh            # installer tests in a throwaway home
 shellcheck --severity=warning install.sh scripts/*.sh
 udevadm verify data/*.rules
 ```
@@ -456,7 +455,7 @@ udevadm verify data/*.rules
 ├── data/           # udev rules, launcher and login service
 ├── docs/           # user guides, research and validation records
 ├── evidence/       # retained installer analysis and hardware smoke records
-└── scripts/        # packaging, tests and access installers
+└── scripts/        # packaging and checks
 ```
 
 | Component | Tool |
