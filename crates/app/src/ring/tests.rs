@@ -736,9 +736,11 @@ fn reduced_motion_jumps_and_leaves_no_frame_callback() {
 #[ignore = "needs a display"]
 fn the_settings_are_watched_only_while_the_ring_is_mapped() {
     let ring = Fixture::new();
-    assert!(ring.settings_handler.borrow().is_some());
+    let connection = ring.settings_handler.take();
+    assert!(connection.is_some());
+    ring.settings_handler.set(connection);
     ring.hide_ring(false);
-    assert!(ring.settings_handler.borrow().is_none());
+    assert!(ring.settings_handler.take().is_none());
 }
 
 #[gtk::test]

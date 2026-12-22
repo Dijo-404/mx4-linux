@@ -23,6 +23,9 @@ use mx4_core::ring_model::{
     child_layout, place_callout,
 };
 
+use crate::mouse_view::{
+    Connection, animations_enabled, connect_animations, disconnect, monotonic,
+};
 use crate::ring_icons::action_icon;
 use crate::ring_position::{Pointer, PointerLocator, ring_origin};
 
@@ -40,11 +43,6 @@ const LABEL_DELAY: f64 = 0.12;
 const LABEL_FADE: f64 = 0.11;
 /// Crossing another face on the way to a child must not close the open group.
 const GROUP_DWELL: Duration = Duration::from_millis(150);
-
-/// Seconds on the clock of all ring animations.
-pub(crate) fn monotonic() -> f64 {
-    glib::monotonic_time() as f64 / 1e6
-}
 
 /// Add the styles of the ring and its editor preview, once for all their instances.
 pub(crate) fn load_style(display: &gdk::Display) {
@@ -262,8 +260,7 @@ pub struct ActionsRing {
     this: Weak<Self>,
     callbacks: RingCallbacks,
     overlay: bool,
-    settings: Option<gtk::Settings>,
-    settings_handler: RefCell<Option<glib::SignalHandlerId>>,
+    settings_handler: Connection,
 
     window: gtk::Window,
     surface: gtk::Overlay,
@@ -409,8 +406,7 @@ impl ActionsRing {
             this: this.clone(),
             callbacks,
             overlay,
-            settings: gtk::Settings::default(),
-            settings_handler: RefCell::default(),
+            settings_handler: Cell::default(),
             window,
             surface,
             canvas,
@@ -685,27 +681,20 @@ impl ActionsRing {
     }
 
     fn mapped(&self) {
-        if self.settings_handler.borrow().is_none()
-            && let Some(settings) = &self.settings
-        {
-            let ring = self.this.clone();
-            let handler = settings.connect_gtk_enable_animations_notify(move |_| {
-                if let Some(ring) = ring.upgrade() {
-                    ring.motion_preference_changed();
-                }
-            });
-            self.settings_handler.replace(Some(handler));
-        }
+        let ring = self.this.clone();
+        disconnect(&self.settings_handler);
+        self.settings_handler.set(connect_animations(move || {
+            if let Some(ring) = ring.upgrade() {
+                ring.motion_preference_changed();
+            }
+        }));
         self.motion_preference_changed();
     }
 
     fn unmapped(&self) {
         self.cancel_pointer();
         self.stop_animation();
-        let handler = self.settings_handler.take();
-        if let (Some(settings), Some(handler)) = (&self.settings, handler) {
-            settings.disconnect(handler);
-        }
+        disconnect(&self.settings_handler);
     }
 
     /// Open the ring at the pointer. `config` holds the assignments of this invocation, and
@@ -866,7 +855,7 @@ impl ActionsRing {
     /// All faces burst together from the center to their slots.
     fn start_entrance(&self) {
         let now = monotonic();
-        let animate = self.animations_enabled();
+        let animate = animations_enabled();
         {
             let reveal = &mut self.motion.borrow_mut().reveal;
             reveal.set(0.0);
@@ -883,7 +872,7 @@ impl ActionsRing {
         self.adjusted_in_hold.set(false);
         self.state.borrow_mut().cancel();
         let exiting = self.exiting.get();
-        if animate && self.presented.get() && !exiting && self.animations_enabled() {
+        if animate && self.presented.get() && !exiting && animations_enabled() {
             self.begin_exit();
         } else if !(animate && exiting) {
             self.finish_exit();
@@ -1064,7 +1053,7 @@ impl ActionsRing {
             }
             self.child_positions.replace(positions);
             let now = monotonic();
-            let animate = self.animations_enabled();
+            let animate = animations_enabled();
             {
                 let reveal = &mut self.motion.borrow_mut().group_reveal;
                 reveal.set(0.0);
@@ -1099,7 +1088,7 @@ impl ActionsRing {
         self.clear_fading();
         if let Some(group) = self.group.take() {
             self.roots[group].set_expanded(false);
-            if animate && self.visible() && self.animations_enabled() {
+            if animate && self.visible() && animations_enabled() {
                 // Hit testing forgets these children now; only their paint lingers.
                 self.fading.set(self.child_count());
                 let fade = &mut self.motion.borrow_mut().group_fade;
@@ -1163,7 +1152,7 @@ impl ActionsRing {
         };
         let target = face.map(|face| (group, face));
         if target != self.label_target.replace(target) {
-            let (animate, now) = (self.animations_enabled(), monotonic());
+            let (animate, now) = (animations_enabled(), monotonic());
             if let Some(face) = face {
                 self.place_label(face);
                 let label = &mut self.motion.borrow_mut().label;
@@ -1224,15 +1213,9 @@ impl ActionsRing {
         self.move_to(&self.callout, (place.left, place.top));
     }
 
-    fn animations_enabled(&self) -> bool {
-        self.settings
-            .as_ref()
-            .is_none_or(|settings| settings.is_gtk_enable_animations())
-    }
-
     fn animate(&self) {
         if (self.visible() || self.exiting.get())
-            && self.animations_enabled()
+            && animations_enabled()
             && self.tick.borrow().is_none()
             && self.motion.borrow().active(monotonic())
         {
@@ -1321,7 +1304,7 @@ impl ActionsRing {
     }
 
     fn motion_preference_changed(&self) {
-        let animate = self.animations_enabled();
+        let animate = animations_enabled();
         set_css_class(&self.window, "reduced-motion", !animate);
         if !animate {
             self.stop_animation();
