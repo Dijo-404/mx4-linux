@@ -537,7 +537,6 @@ fn recover_and_replay(
         });
     };
     backend.recover(&device)?;
-    wanted()?;
     // Remembered settings are optional: their failure must not keep the listener off.
     let replayed = if replay {
         backend.replay_remembered(&device, &|| intent.is_set())
