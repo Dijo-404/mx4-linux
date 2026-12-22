@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
 use mx4_core::config::{Action, Adjustment, HapticSource, Profile, Step, default_config};
+use mx4_core::execute::Direction;
 use mx4_core::profiles::read_integration_intent;
-use mx4_core::ring_model::Direction;
 use serde_json::{Value, json};
 
 use super::fake::{Fixture, fixture};
@@ -1888,6 +1888,7 @@ fn changes_of_actions_and_jobs_are_passed_on() {
 // With the real window and ring, by scripts/test-gui.sh.
 
 #[test]
+#[ignore = "needs a display"]
 fn the_preview_shows_the_real_ring_and_never_the_mouse() {
     use crate::testing::{gui, pump};
     use gtk::{gio, prelude::*};

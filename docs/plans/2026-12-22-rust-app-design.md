@@ -124,7 +124,7 @@ widget ── handler ──> Window::change ──> hardware_job ──> worker
 
 1. Plain unit tests for pure code (`editor/draft.rs`, `backend.rs`, `Reporting`).
 2. `testing::main_loop` for workers and messages, and `controller::fake::fixture` for the controller: virtual time (`time.advance`), a recorded device (`process.sent()`; answer with `controller.receive(Message::Device(...))`), a fake niri on its own socket, a fake ring and host. No display, runs in parallel. Python tests that patched `GLib.timeout_add` become `time.advance`.
-3. `testing::gui` for widgets, with `Setup::demo()?` or `Backend::scripted`. They run only with `MX4_GUI_TESTS=1`; `scripts/test-gui.sh [FILTER]` provides that with a private Broadway display and no way to the user's files, niri or Wayland. `pump(|| !window.busy())` replaces `settle`.
+3. `testing::gui` for widgets, with `Setup::demo()?` or `Backend::scripted`. Mark them `#[ignore = "needs a display"]`; `scripts/test-gui.sh [FILTER]` runs them on a private Broadway display and no way to the user's files, niri or Wayland. `pump(|| !window.busy())` replaces `settle`.
 4. `examples/screenshot.rs OUT [light]` draws all pages. Compare with the Python shots at every milestone.
 
 Never use `Setup::user()`, `Default` stores or `Niri::default()` in a test.
@@ -238,7 +238,7 @@ runtime (*first* part), controller, runtime (rest), shell, window, editor. Files
 - `glib::timeout_add_local` always uses the default main context, so it breaks parallel tests and ignores virtual time. Use `timer.rs`, and `timer::now()` instead of `Instant::now()`.
 - `is_visible` includes the ancestors; Python's `get_visible` is `WidgetExt::get_visible`.
 - `display()` is ambiguous with other traits: `gtk::prelude::WidgetExt::display(&widget)`.
-- The crate targets GTK 4.12 and libadwaita 1.4. `SpinButton::activate` (4.14) and `EntryRow::max_length` (1.6) are missing: use `delegate()`, as Python does. `AlertDialog` (1.5) is missing too, so `widgets::confirm` always asks in a dialog window, see its comment.
+- The crate targets GTK 4.12 and libadwaita 1.5. `SpinButton::activate` (4.14) and `EntryRow::max_length` (1.6) are missing: use `delegate()`, as Python does. `AlertDialog` (1.5) is available: ask through `widgets::confirm`.
 - `use_markup(false)` must come before `title` in builders of libadwaita rows, or a `&` in a name logs a markup error.
 - `gio::AppInfo::all()` replaces `DesktopAppInfo.get_all()`, and finding an ID in it replaces `DesktopAppInfo.new`; `gio-unix` is not needed.
 - Two traits can offer the same name on one type, above all with `Host` and `Window`: `Host::current` and `Window::current`. Inside the window, inherent functions win.

@@ -7,9 +7,9 @@ MX4 Linux separates hardware profiles from desktop actions. Both use `$XDG_CONFI
 `desktop.json` holds the ring, routines, button bindings and feedback preference. Edit it in the GUI: open **Actions Ring** or **Smart Actions**, then click **Edit actions**. Or export the complete document before changing it:
 
 ```bash
-.venv/bin/mx4-linux actions show > desktop.json
-.venv/bin/mx4-linux actions validate desktop.json
-.venv/bin/mx4-linux actions import desktop.json
+mx4-linux actions show > desktop.json
+mx4-linux actions validate desktop.json
+mx4-linux actions import desktop.json
 ```
 
 `validate` checks without saving or executing. `import` validates then replaces the saved document. Disable and re-enable mouse integration after importing changed button bindings while the GUI is running. Saving button/ring assignments in the GUI keeps mouse integration running and updates its assignments. Local preferences, including Adapt to App, reconcile future assignments without stopping an open invocation.
@@ -91,8 +91,8 @@ Each step requires `type` and the fields below. Unknown step fields are rejected
 | `command` | `argv` | Nonempty array of up to 64 strings, each at most 4096 characters without NUL. Starts the process without a shell and returns after launch. |
 | `text` | `text` | 1–65,536 characters without NUL. Types through wtype, or replaces the clipboard through `wl-copy` and pastes. |
 | `delay` | `milliseconds` | Integer from 0 to 30,000; total configured delay per routine cannot exceed 60,000 ms. |
-| `niri` | `action`; optional `args` | Runs `niri msg action ACTION ...`. `args` defaults to `[]`, with up to 64 string arguments. `spawn` and `spawn-sh` are rejected; use a command step. |
-| `pointer` | `operation`: `click` with `button`, `count`; `move` with `dx`, `dy`; `scroll` with `horizontal`, `vertical` | Acts at the current cursor and needs the optional `mx4-pointer` helper (`scripts/setup-pointer.sh`). `button` is `left`, `right` or `middle` and `count` is 1 or 2. Movement is within ±4096 and scrolling within ±20, as integers that are not both zero. |
+| `niri` | `action`; optional `args` | Performs the Niri action that `niri msg action ACTION ...` runs. `args` defaults to `[]`, with up to 64 string arguments. `spawn` and `spawn-sh` are rejected; use a command step. |
+| `pointer` | `operation`: `click` with `button`, `count`; `move` with `dx`, `dy`; `scroll` with `horizontal`, `vertical` | Acts at the current cursor through the compositor's virtual-pointer protocol. `button` is `left`, `right` or `middle` and `count` is 1 or 2. Movement is within ±4096 and scrolling within ±20, as integers that are not both zero. |
 | `date`, `clipboard`, `local` | See [local utilities](local-utilities.md) | Insert a date, transform the clipboard, or run a local utility. |
 
 Niri action names use lowercase letters, digits and hyphens, start with a letter and have at most 80 characters. Validation checks this format; Niri determines whether an action and its arguments are supported by the installed compositor.
@@ -131,9 +131,9 @@ The default Terminal routine uses the executable command in `TERMINAL` if valid 
 
 ### Input backends
 
-With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to the active Python executable (normally `.venv/bin/wtype`). Native input supports common modifiers, letters, digits, function/navigation keys and Unicode text. It preserves the clipboard.
+With `WAYLAND_DISPLAY` set, the application searches for wtype on `PATH`, then next to its own program, where `scripts/setup-wtype.sh` puts it. Native input supports common modifiers, letters, digits, function/navigation keys and Unicode text. It preserves the clipboard.
 
-Niri does not apply its key bindings to wtype input. Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, therefore use python-evdev and `/dev/uinput` even when wtype is installed, as do key codes the native mapping does not support. They fail with an error without that access; run `scripts/install-input-access.sh`, or use a `niri` or `command` step instead. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
+Niri does not apply its key bindings to wtype input. Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave or Alt+F4, therefore use `/dev/uinput` even when wtype is installed, as do key codes the native mapping does not support. They fail with an error without that access; run `scripts/install-input-access.sh`, or use a `niri` or `command` step instead. A failed native injection is not replayed through a second backend, because the target may already have received input. Without wtype, text uses `wl-copy` and Ctrl+V; the clipboard is replaced and not restored.
 
 ## Hardware profiles
 
@@ -155,9 +155,9 @@ Niri does not apply its key bindings to wtype input. Shortcuts with Super, media
 Use the application to save profiles so values match the discovered device schema:
 
 ```bash
-.venv/bin/mx4-linux profile save Work
-.venv/bin/mx4-linux profile list
-.venv/bin/mx4-linux profile apply Work
+mx4-linux profile save Work
+mx4-linux profile list
+mx4-linux profile apply Work
 ```
 
 Add `--device "$DEVICE_ID"` when more than one mouse is online, using the quoted opaque identifier shown in the [README example](../README.md#examples). Names are trimmed and must contain 1–64 characters without control characters. Saving an existing name replaces that profile. Profiles contain readable current settings and exclude the command-only `haptic-play` setting. A profile saved while the wheel is in free spin also leaves out the SmartShift threshold, because the mouse does not report it in that mode. Preview profiles are marked `demo` and cannot be applied to physical devices.
@@ -170,13 +170,12 @@ Application validates the entire profile against the current device's available 
 | :--- | :--- | :--- |
 | `XDG_CONFIG_HOME` | Application | Configuration root, default `~/.config`. |
 | `XDG_STATE_HOME` | Application | State root for the integration choice, remembered settings and button reporting, default `~/.local/state`. |
-| `XDG_DATA_HOME` | Installers and npm launcher | Data root, default `~/.local/share`; launcher goes under `applications/`. |
+| `XDG_DATA_HOME` | Installer | Data root, default `~/.local/share`; launcher goes under `applications/`. |
 | `TERMINAL` | Default desktop configuration | Preferred terminal command, parsed into arguments without an implicit shell. |
-| `PYTHON` | `scripts/setup.sh`, `mx4-linux setup` | Interpreter used for setup, default `python3`. |
-| `MX4_LINUX_PYTHON` | npm launcher | Python of an existing environment to use instead of the installed runtime. |
-| `MX4_LINUX_REPO` | `install.sh` | Git URL to download from instead of the GitHub repository. |
-| `WAYLAND_DISPLAY` | Setup and input | Enables optional Wayland helper setup/detection in an active session. |
+| `MX4_LINUX_REPO` | `install.sh` | Git URL to download from instead of the GitHub repository. Releases are expected at the same address without `.git`, followed by `/releases`. |
+| `WAYLAND_DISPLAY` | Input | Enables wtype and pointer steps in an active session. |
+| `NIRI_SOCKET` | Focus and Niri steps | Address of the running Niri; set by Niri itself. |
 | `XDG_SESSION_TYPE` | Diagnostics | Reported by `doctor`, default `unknown`. |
 | `XDG_CURRENT_DESKTOP` | Diagnostics | Reported by `doctor`, default `unknown`. |
 
-Standard `PATH` executable lookup also applies to Niri, wtype, configured commands and helper build tools. There is no `NO_COLOR` option.
+Standard `PATH` executable lookup also applies to wtype, `wl-copy`, `wl-paste` and configured commands. There is no `NO_COLOR` option.

@@ -477,6 +477,7 @@ fn copy_errors(errors: ChildStderr, diagnosis: &Sender<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mx4_device::listener::{Applied, Event as Sent};
     use serde_json::json;
 
     #[test]
@@ -489,53 +490,78 @@ mod tests {
             message: "text".to_owned(),
             reason,
         };
-        for (line, event) in [
+        let button = |cancelled: bool| Event::Button {
+            control: 416,
+            pressed: !cancelled,
+            cancelled,
+        };
+        let applied = || Applied {
+            controls: vec![416],
+            ring_button: Some(416),
+            raw_xy: true,
+            thumb_wheel: None,
+        };
+        let sent_button = |cancelled: bool| Sent::Button {
+            control: 416,
+            pressed: !cancelled,
+            cancelled,
+        };
+        let sent_warning = |source, reconnected| Sent::Warning {
+            source,
+            reconnected,
+            message: "text".to_owned(),
+        };
+        let sent_error = |reason| Sent::Error {
+            message: "text".to_owned(),
+            reason,
+        };
+        // The device's own type, so a field renamed on one side only fails here.
+        for (sent, event) in [
+            (Sent::Ready(applied()), Event::Ready),
             (
-                json!({"type": "ready", "session": 2, "controls": [416], "ring_button": 416, "raw_xy": true}),
-                Event::Ready,
-            ),
-            (
-                json!({"type": "configured", "config_id": 3, "controls": [], "ring_button": null, "raw_xy": false}),
+                Sent::Configured {
+                    config_id: 3,
+                    applied: applied(),
+                },
                 Event::Configured { config_id: 3 },
             ),
+            (sent_button(false), button(false)),
+            (sent_button(true), button(true)),
             (
-                json!({"type": "button", "control": 416, "pressed": true}),
-                Event::Button {
-                    control: 416,
-                    pressed: true,
-                    cancelled: false,
-                },
-            ),
-            (
-                json!({"type": "motion", "dx": -4, "dy": 1}),
+                Sent::Motion { dx: -4, dy: 1 },
                 Event::Motion { dx: -4, dy: 1 },
             ),
             (
-                json!({"type": "thumb", "rotation": 1, "timestamp": 2, "status": 0, "flags": 0}),
+                Sent::Thumb {
+                    rotation: 1,
+                    timestamp: 2,
+                    status: 0,
+                    flags: 0,
+                },
                 Event::Thumb,
             ),
+            (sent_warning(Some("haptic"), false), warning(false)),
+            (sent_warning(None, true), warning(true)),
+            (sent_error(None), error(None)),
             (
-                json!({"type": "warning", "source": "haptic", "message": "text"}),
-                warning(false),
-            ),
-            (
-                json!({"type": "warning", "reconnected": true, "message": "text"}),
-                warning(true),
-            ),
-            (json!({"type": "error", "message": "text"}), error(None)),
-            (
-                json!({"type": "error", "message": "text", "reason": "ownership-conflict"}),
+                sent_error(Some("ownership-conflict")),
                 error(Some(Reason::OwnershipConflict)),
             ),
+            (sent_error(Some("new")), error(Some(Reason::Other))),
             (
-                json!({"type": "error", "message": "text", "reason": "new"}),
-                error(Some(Reason::Other)),
-            ),
-            (
-                json!({"type": "stopped", "restored": null}),
+                Sent::Stopped { restored: None },
                 Event::Stopped { restored: None },
             ),
+            (
+                Sent::Stopped {
+                    restored: Some(false),
+                },
+                Event::Stopped {
+                    restored: Some(false),
+                },
+            ),
         ] {
+            let line = json!(sent);
             assert_eq!(serde_json::from_value::<Event>(line).unwrap(), event);
         }
     }

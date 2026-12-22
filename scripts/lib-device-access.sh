@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Select only the hidraw interfaces covered by 70-mx4-linux.rules.
 mx4_hidraw_paths() {
     local hidraw_root="${1:-/sys/class/hidraw}"

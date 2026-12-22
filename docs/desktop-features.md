@@ -23,7 +23,7 @@ Closing the settings window keeps enabled mouse integration running in the backg
 
 MX4 Linux remembers an explicit **Enable** or **Disable** in `$XDG_STATE_HOME/mx4-linux/integration.json`, keyed by the mouse's stable unit ID. Quit, logout and `SIGTERM` restore the previous reporting flags but keep that choice. Cancelling a reconnect, or another tool taking over button reporting, records Disable. On the next start, MX4 Linux waits for the same mouse and resumes integration, retrying while the receiver, mouse or device access is not ready yet. `mx4-linux gui --background` starts without showing the window; `./scripts/install-desktop.sh --autostart` runs it at login through a systemd user unit. Launching MX4 Linux again shows the running window; a repeated `--background` launch keeps it hidden.
 
-Integration never diverts primary left/right click or scrolling. On unplug or cancellation, synthetic release events cancel the ring instead of committing its selection. The listener's haptic commands and event reads share one retained handle; separate HID++ software IDs prevent replies being confused with one-shot setting requests or Solaar.
+Integration never diverts primary left/right click or scrolling. On unplug or cancellation, synthetic release events cancel the ring instead of committing its selection. Settings, haptic commands and event reads share one handle in the device process; its HID++ software ID keeps its replies apart from those of Solaar.
 
 Enabled integration automatically recovers when the same mouse reconnects, including when unplugging prevented immediate reporting cleanup. Recovery verifies the mouse identity and restores its previous reporting before restarting integration. Retries continue with a delay capped at 30 seconds until you disable integration or quit, and a new hidraw device retries at once. A mouse that sleeps on its receiver keeps its listener: when it wakes, or when firmware resets temporary button reporting, integration re-applies it within a few seconds instead of reporting an ownership conflict. An ownership conflict still requires explicit recovery or Enable. The legacy `resume_integration` configuration field remains accepted but no longer gates recovery of already-enabled integration.
 
@@ -51,35 +51,35 @@ The example copies from the original application, launches a terminal, waits for
 
 The whole document is validated before **Save changes** or execution. Each routine may have up to 64 steps and 60 seconds of total configured delay; execution is bounded to two minutes. **Stop routine** on the Actions Ring or Smart Actions page stops subsequent steps. Held shortcut keys are released on cancellation/errors. A running routine rejects repeated triggers rather than building an unbounded queue.
 
-The native Wayland keyboard backend uses [wtype](https://github.com/atx/wtype), pinned to release 0.4 / commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` in `scripts/setup-wtype.sh`. It supports common modifiers, letters, digits, function keys and navigation keys. Unicode text uses the virtual-keyboard protocol and preserves the clipboard. Niri does not apply its key bindings to wtype input, so shortcuts with Super, media, volume, brightness or Print keys, Alt+Tab, Alt+Grave and Alt+F4 use evdev `/dev/uinput` even when wtype is installed, as do key codes wtype does not support. `scripts/install-input-access.sh` grants active-seat access to it; without that access these shortcuts report an error. A Niri or **Run command** step does the same job without it, for example `wpctl set-volume --limit 1.0 @DEFAULT_AUDIO_SINK@ 5%+`, `playerctl play-pause` or `brightnessctl --class=backlight set +5%`, if that tool is installed. Other shortcuts and text need no extra privileged setup. A failed native key injection is not replayed through a second backend.
+The native Wayland keyboard backend uses [wtype](https://github.com/atx/wtype), pinned to release 0.4 / commit `d71be3a7b3f93b534a2823fd68cabd7ac2a02359` in `scripts/setup-wtype.sh`. It supports common modifiers, letters, digits, function keys and navigation keys. Unicode text uses the virtual-keyboard protocol and preserves the clipboard. Niri does not apply its key bindings to wtype input, so shortcuts with Super, media, volume, brightness or Print keys, Alt+Tab, Alt+Grave and Alt+F4 use `/dev/uinput` even when wtype is installed, as do key codes wtype does not support. `scripts/install-input-access.sh` grants active-seat access to it; without that access these shortcuts report an error. A Niri or **Run command** step does the same job without it, for example `wpctl set-volume --limit 1.0 @DEFAULT_AUDIO_SINK@ 5%+`, `playerctl play-pause` or `brightnessctl --class=backlight set +5%`, if that tool is installed. Other shortcuts and text need no extra privileged setup. A failed native key injection is not replayed through a second backend.
 
 Configuration is stored privately in `$XDG_CONFIG_HOME/mx4-linux/desktop.json`, normally `~/.config/mx4-linux/desktop.json`. Editing one routine preserves unfinished drafts in the editor until saved or explicitly discarded. Renaming an action updates ring/button references; deleting a referenced action requires reassignment.
 
 ## CLI and desktop shortcuts
 
 ```sh
-.venv/bin/mx4-linux ring
-.venv/bin/mx4-linux ring --preview
-.venv/bin/mx4-linux actions list
-.venv/bin/mx4-linux actions show copy
-.venv/bin/mx4-linux actions run copy --dry-run
-.venv/bin/mx4-linux actions show > desktop.json
-.venv/bin/mx4-linux actions validate desktop.json
-.venv/bin/mx4-linux actions import desktop.json
+mx4-linux ring
+mx4-linux ring --preview
+mx4-linux actions list
+mx4-linux actions show copy
+mx4-linux actions run copy --dry-run
+mx4-linux actions show > desktop.json
+mx4-linux actions validate desktop.json
+mx4-linux actions import desktop.json
 ```
 
 `actions run ID` executes the routine; `--dry-run` performs no command, input or focus query. The ring CLI works without enabling mouse diversion and can be assigned to a Niri key binding, for example:
 
 ```kdl
-Mod+R { spawn "/absolute/path/to/mx4-linux/.venv/bin/mx4-linux" "ring"; }
+Mod+R { spawn "/home/you/.local/bin/mx4-linux" "ring"; }
 ```
 
-No compositor configuration is modified, and login autostart is added only by `install-desktop.sh --autostart`. If importing config through the CLI while the GUI is running, disable and re-enable mouse integration to apply new hardware button assignments.
+No compositor configuration is modified, and login autostart is added only by `--autostart`. If importing config through the CLI while the GUI is running, disable and re-enable mouse integration to apply new hardware button assignments.
 
 ## Verification and remaining interactive checks
 
-The physical MX Master 4 reached listener-ready with haptic-panel diversion and raw XY enabled, then stopped with the exact original reporting flags and mapping restored. [Hardware smoke record](https://github.com/Dijo-404/mx4-linux/blob/main/evidence/desktop-hardware-smoke.json). The GTK ring was opened and selected in preview mode, and native Ctrl+A / Unicode text insertion was tested against an isolated GTK entry. Tests also cover malformed packets, disconnect/cancellation, temporary flag restoration, focus checks, macro execution and session replacement.
+With version 0.2, the physical MX Master 4 reached listener-ready with haptic-panel diversion and raw XY enabled, then stopped with the exact original reporting flags and mapping restored. [Hardware smoke record](https://github.com/Dijo-404/mx4-linux/blob/main/evidence/desktop-hardware-smoke.json). The GTK ring was opened and selected in preview mode, and native Ctrl+A / Unicode text insertion was tested against an isolated GTK entry. Version 0.3 has only been tested with a simulated mouse so far. Tests cover malformed packets, disconnect/cancellation, temporary flag restoration, focus checks, macro execution and session replacement.
 
 No automated check simulates a physical panel press. Interactive confirmation remains for hold/release selection with the real mouse, haptic feedback during selection, and unplug/reconnect while holding. Bluetooth has not been exercised. See [validation notes](validation.md).
 
-Implementation sources: [Solaar protocol research](linux-support-research.md), [GTK4 layer-shell API](https://wmww.github.io/gtk4-layer-shell/gtk4-layer-shell-GTK4-Layer-Shell.html), [layer-shell Python linking requirements](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), and [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC).
+Implementation sources: [Solaar protocol research](linux-support-research.md), [GTK4 layer-shell API](https://wmww.github.io/gtk4-layer-shell/gtk4-layer-shell-GTK4-Layer-Shell.html), [layer-shell linking requirements](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), and [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC).

@@ -78,6 +78,7 @@ impl WheelPreview {
         self.set_margin_bottom(4);
         imp.canvas.set_content_width(128);
         imp.canvas.set_content_height(156);
+        imp.canvas.set_accessible_role(gtk::AccessibleRole::Img);
         let label = "Interactive scroll wheel preview";
         imp.canvas
             .update_property(&[gtk::accessible::Property::Label(label)]);
@@ -247,6 +248,7 @@ mod tests {
     use crate::mouse_view::tests::{gui, pump};
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_wheel_coasts_to_a_stop_and_respects_reduced_motion() {
         gui(|| {
             let preview = WheelPreview::default();

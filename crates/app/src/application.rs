@@ -1,6 +1,7 @@
 //! The GTK application: one instance per user, its command line, signals and its one window.
 
 use std::cell::RefCell;
+use std::io::Write as _;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::time::Duration;
@@ -182,7 +183,7 @@ pub fn run(options: Options) -> glib::ExitCode {
                 Ok(()) => glib::ExitCode::SUCCESS,
                 Err(error) => {
                     // Only the first instance builds a window, so this is the terminal of the user.
-                    eprintln!("mx4-linux: {error}");
+                    let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
                     glib::ExitCode::FAILURE
                 }
             }
@@ -193,7 +194,9 @@ pub fn run(options: Options) -> glib::ExitCode {
         instance,
         move |application| match instance.ensure_window(application) {
             Ok((window, _)) => window.widget.present(),
-            Err(error) => eprintln!("mx4-linux: {error}"),
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
+            }
         }
     ));
     application.connect_shutdown(glib::clone!(
@@ -219,7 +222,11 @@ pub fn run(options: Options) -> glib::ExitCode {
     arguments.extend(options.ring.then_some("--ring"));
     arguments.extend(options.preview.then_some("--preview-ring"));
     arguments.extend(options.background.then_some("--background"));
-    application.run_with_args(&arguments)
+    let code = application.run_with_args(&arguments);
+    // Normally `shutdown` took the window already.
+    drop(instance);
+    crate::background::finish();
+    code
 }
 
 /// Offer the embedded application icon to this process, unless the installer has put it into the
@@ -248,6 +255,7 @@ mod tests {
     use crate::testing::{application, gui, pump};
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_background_start_stays_hidden_until_a_plain_one_and_a_signal_quits() {
         gui(|| {
             let application = application();
@@ -272,6 +280,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_ring_only_instance_ends_with_its_ring_unless_it_was_shown() {
         for shown in [false, true] {
             gui(move || {
@@ -301,6 +310,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_icon_is_available_without_an_installation() {
         gui(|| {
             let directory = install_icon();
@@ -312,6 +322,7 @@ mod tests {
 
     /// Any strong reference cycle between window, shell, controller and handlers fails this.
     #[test]
+    #[ignore = "needs a display"]
     fn the_preview_opens_reads_its_mouse_and_leaves_nothing_behind() {
         gui(|| {
             let application = application();

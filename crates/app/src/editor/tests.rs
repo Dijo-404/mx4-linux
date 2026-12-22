@@ -192,6 +192,7 @@ fn is_marked_invalid(entry: &adw::EntryRow) -> bool {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn incomplete_input_survives_another_routine_and_is_not_saved() {
     gui(|| {
         let editor = open(json!({}));
@@ -211,6 +212,7 @@ fn incomplete_input_survives_another_routine_and_is_not_saved() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn json_survives_another_routine_and_returns_to_the_builder() {
     gui(|| {
         let editor = open(json!({}));
@@ -245,6 +247,7 @@ fn json_survives_another_routine_and_returns_to_the_builder() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn steps_are_added_moved_and_removed_and_a_rename_is_saved_everywhere() {
     gui(|| {
         let editor = open(json!({"button_bindings": {"83": "copy"}}));
@@ -287,6 +290,7 @@ fn steps_are_added_moved_and_removed_and_a_rename_is_saved_everywhere() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_routine_without_steps_or_a_name_cannot_be_saved() {
     gui(|| {
         let editor = open(json!({}));
@@ -323,6 +327,7 @@ fn a_routine_without_steps_or_a_name_cannot_be_saved() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn names_reach_the_preview_and_the_lists_without_losing_a_selection() {
     gui(|| {
         let editor =
@@ -365,6 +370,7 @@ fn names_reach_the_preview_and_the_lists_without_losing_a_selection() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn groups_keep_their_order_without_gaps_or_repeats() {
     gui(|| {
         let editor = open(json!({"ring_groups": {"7": ["paste", "copy"]}}));
@@ -406,6 +412,7 @@ fn groups_keep_their_order_without_gaps_or_repeats() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn one_button_opens_the_ring_and_the_others_run_routines() {
     gui(|| {
         let editor = open(json!({}));
@@ -436,6 +443,7 @@ fn one_button_opens_the_ring_and_the_others_run_routines() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_general_profile_is_mentioned_where_it_matters() {
     gui(|| {
         let profiles = |app_id: &str| {
@@ -468,6 +476,7 @@ fn a_general_profile_is_mentioned_where_it_matters() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn deleting_asks_first_and_makes_room_at_the_limit() {
     gui(|| {
         let editor = open(json!({"button_bindings": {"83": "copy"}}));
@@ -505,6 +514,7 @@ fn deleting_asks_first_and_makes_room_at_the_limit() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn the_window_stays_responsive_and_closed_to_edits_while_saving() {
     gui(|| {
         let editor = open(json!({}));
@@ -533,6 +543,7 @@ fn the_window_stays_responsive_and_closed_to_edits_while_saving() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_failed_save_keeps_the_drafts_and_can_be_repeated() {
     gui(|| {
         let editor = open(json!({}));
@@ -562,6 +573,7 @@ fn a_failed_save_keeps_the_drafts_and_can_be_repeated() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn unsaved_changes_are_only_discarded_after_a_question() {
     gui(|| {
         let editor = open(json!({}));
@@ -585,6 +597,7 @@ fn unsaved_changes_are_only_discarded_after_a_question() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn applications_are_found_by_name_id_and_description() {
     gui(|| {
         let editor = open(json!({"ring_groups": {"2": ["copy"], "5": ["paste"]}}));
@@ -644,6 +657,7 @@ fn applications_are_found_by_name_id_and_description() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn escape_closes_the_application_list_before_the_editor() {
     gui(|| {
         let editor = open(json!({}));
@@ -672,6 +686,7 @@ fn escape_closes_the_application_list_before_the_editor() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_chosen_application_changes_only_the_step_it_was_asked_for() {
     gui(|| {
         let editor = open(json!({}));
@@ -732,6 +747,7 @@ fn a_late_choice_of_an_application_is_ignored() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn it_opens_at_the_button_or_at_the_routine_that_it_runs() {
     gui(|| {
         let editor = open(json!({
@@ -760,6 +776,7 @@ fn it_opens_at_the_button_or_at_the_routine_that_it_runs() {
 
 /// GTK draws an icon button square and a window with its background only by their own classes.
 #[test]
+#[ignore = "needs a display"]
 fn styled_widgets_keep_the_classes_of_gtk() {
     gui(|| {
         let editor = open(json!({}));
@@ -784,6 +801,7 @@ fn styled_widgets_keep_the_classes_of_gtk() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn the_details_of_a_routine_have_a_maximum_length() {
     gui(|| {
         let editor = open(json!({}));
@@ -796,6 +814,7 @@ fn the_details_of_a_routine_have_a_maximum_length() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn a_narrow_window_puts_controls_below_their_names() {
     gui(|| {
         let editor = open(json!({}));
@@ -814,6 +833,7 @@ fn a_narrow_window_puts_controls_below_their_names() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn it_follows_the_theme_and_reduced_motion_until_it_is_gone() {
     gui(|| {
         let editor = open(json!({}));
@@ -843,6 +863,7 @@ fn it_follows_the_theme_and_reduced_motion_until_it_is_gone() {
 }
 
 #[test]
+#[ignore = "needs a display"]
 fn the_window_owns_one_editor_and_forgets_it_when_it_closes() {
     gui(|| {
         let window = Window::new(&application(), Setup::demo().unwrap()).unwrap();

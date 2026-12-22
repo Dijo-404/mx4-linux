@@ -379,6 +379,7 @@ mod navigation {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn escape_and_back_retrace_pages_and_inspectors() {
         preview(|test| {
             let window = &test.window;
@@ -419,6 +420,7 @@ mod navigation {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn other_keys_dialogs_and_popovers_keep_escape_to_themselves() {
         preview(|test| {
             let window = &test.window;
@@ -460,6 +462,7 @@ mod navigation {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_control_opens_only_if_an_awake_mouse_has_it() {
         preview(|test| {
             let window = &test.window;
@@ -488,6 +491,7 @@ mod devices {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn an_awake_mouse_is_preferred_until_the_user_chooses_another() {
         preview(|test| {
             let window = &test.window;
@@ -516,6 +520,7 @@ mod devices {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_change_survives_choosing_another_mouse_and_coming_back() {
         preview(|test| {
             let mut scan = test.mouse.scan();
@@ -533,6 +538,7 @@ mod devices {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_new_battery_reading_is_not_a_change_of_the_devices() {
         preview(|test| {
             let mut scan = test.mouse.scan();
@@ -546,6 +552,7 @@ mod devices {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn only_a_changed_hidraw_node_schedules_one_scan_after_the_running_job() {
         real(|test| {
             let window = &test.window;
@@ -566,6 +573,7 @@ mod devices {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn adding_a_device_explains_pairing_and_scans_now_or_after_the_job() {
         preview(|test| {
             let window = &test.window;
@@ -588,6 +596,7 @@ mod devices {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_new_connection_is_recovered_once_and_replays_unless_a_switch_paused_it() {
         for paused in [false, true] {
             real(move |test| {
@@ -621,6 +630,7 @@ mod changes {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_confirmed_change_updates_the_same_control_without_a_scan() {
         preview(|test| {
             let dropdown = test.dropdown("dpi", None);
@@ -643,6 +653,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_change_shows_what_the_mouse_has_and_is_not_repeated() {
         preview(|test| {
             let window = &test.window;
@@ -665,6 +676,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_related_value_updates_its_control_without_another_write() {
         preview(|test| {
             test.mouse.script(|request| {
@@ -683,6 +695,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn unknown_related_values_are_read_before_anything_else() {
         preview(|test| {
             test.mouse.script(|request| match request["op"].as_str() {
@@ -706,6 +719,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_range_is_a_draft_until_it_is_applied() {
         preview(|test| {
             let spin = test.range("haptic-level");
@@ -738,6 +752,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_waveform_plays_only_on_request_and_stays_available() {
         preview(|test| {
             test.change("haptic-play", 3, None);
@@ -750,6 +765,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_mouse_without_an_identity_is_never_changed() {
         real(|test| {
             test.window
@@ -763,6 +779,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failure_to_remember_a_change_is_a_side_note() {
         for refresh in [false, true] {
             real(move |test| {
@@ -785,6 +802,7 @@ mod changes {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_preview_remembers_and_saves_only_in_its_own_files() {
         preview(|test| {
             let window = &test.window;
@@ -825,6 +843,7 @@ mod jobs {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_job_disables_the_controls_but_not_navigation_or_stop() {
         preview(|test| {
             let window = &test.window;
@@ -847,6 +866,7 @@ mod jobs {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_cancelled_profile_reports_what_it_changed() {
         preview(|test| {
             let gate = test.mouse.block("write");
@@ -864,6 +884,7 @@ mod jobs {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_cancelled_operation_reads_the_mouse_again_but_a_cancelled_read_does_not() {
         for read in [false, true] {
             real(move |test| {
@@ -903,6 +924,7 @@ mod jobs {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_read_keeps_the_notice_and_the_error() {
         preview(|test| {
             test.mouse.fail("scan", "Mouse still unavailable");
@@ -922,6 +944,7 @@ mod hardware {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_mapping_waits_for_the_original_buttons_and_listening_resumes() {
         real(|test| {
             let window = &test.window;
@@ -944,6 +967,7 @@ mod hardware {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_mapping_that_was_not_written_is_shown_as_it_is() {
         for (restored, cancelled) in [
             (Some(false), false),
@@ -973,6 +997,7 @@ mod hardware {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_mapping_resumes_listening_and_keeps_its_error() {
         real(|test| {
             test.listen();
@@ -1060,6 +1085,7 @@ mod hardware {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn listening_resumes_only_after_a_clean_readback_of_the_same_mouse() {
         after_readback(Then::Listens, |_| Ok(()));
         after_readback(Then::Listens, |scan| {
@@ -1084,6 +1110,7 @@ mod hardware {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_computer_switch_ends_the_integration_only_if_it_was_sent() {
         for (reply, stays) in [
             (Err("Mouse is busy"), true),
@@ -1118,6 +1145,7 @@ mod hardware {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_cancelled_reconnect_ends_the_integration_and_is_not_repeated() {
         real(|test| {
             let (window, controller) = (&test.window, &test.window.controller);
@@ -1150,6 +1178,7 @@ mod recovery {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn only_the_user_recovers_from_an_unconfirmed_stop() {
         real(|test| {
             let (window, controller) = (&test.window, &test.window.controller);
@@ -1172,6 +1201,7 @@ mod recovery {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn only_the_user_takes_the_buttons_back_from_another_application() {
         real(|test| {
             let (window, controller) = (&test.window, &test.window.controller);
@@ -1194,6 +1224,7 @@ mod recovery {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_running_integration_has_to_be_disabled_first() {
         real(|test| {
             test.listen();
@@ -1207,6 +1238,7 @@ mod recovery {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_replay_does_not_hide_the_recovery() {
         real(|test| {
             test.remember("dpi", 1600);
@@ -1226,6 +1258,7 @@ mod quiet_reads {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_battery_poll_keeps_the_controls_and_the_notice() {
         real(|test| {
             let window = &test.window;
@@ -1263,6 +1296,7 @@ mod quiet_reads {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_battery_that_answers_again_after_a_failure_is_a_wake() {
         real(|test| {
             let poll = || {
@@ -1285,6 +1319,7 @@ mod quiet_reads {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_focus_shows_changes_from_elsewhere_in_the_same_controls() {
         real(|test| {
             let window = &test.window;
@@ -1312,6 +1347,7 @@ mod quiet_reads {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_focus_never_replaces_a_draft_or_a_newer_change() {
         real(|test| {
             let window = &test.window;
@@ -1342,6 +1378,7 @@ mod wake {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn settings_lost_in_a_sleep_are_reapplied_once_and_listening_resumes() {
         real(|test| {
             let window = &test.window;
@@ -1363,6 +1400,7 @@ mod wake {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn without_a_lost_setting_the_buttons_keep_working() {
         real(|test| {
             // The wheel-mode button changes the ratchet on its own.
@@ -1382,6 +1420,7 @@ mod wake {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_replay_waits_for_jobs_and_drafts_and_ends_with_the_integration() {
         let blockers: [fn(&Fixture); 5] = [
             |test| test.window.busy.set(true),
@@ -1416,6 +1455,7 @@ mod wake {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_replay_waits_for_a_draft_typed_during_the_scan() {
         real(|test| {
             test.remember("dpi", 1600);
@@ -1431,6 +1471,7 @@ mod wake {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_cancelled_replay_is_not_repeated_by_the_reconnect() {
         for writing in [false, true] {
             real(move |test| {
@@ -1473,6 +1514,7 @@ mod wake {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_wake_replaces_the_offline_page() {
         for remember in [false, true] {
             real(move |test| {
@@ -1499,6 +1541,7 @@ mod files {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_saved_preference_shows_the_file_and_keeps_what_others_wrote() {
         preview(|test| {
             let window = &test.window;
@@ -1524,6 +1567,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_saved_preference_leaves_an_open_ring_alone() {
         preview(|test| {
             let controller = &test.window.controller;
@@ -1537,6 +1581,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_save_shows_the_file_as_it_is() {
         preview(|test| {
             let window = &test.window;
@@ -1553,6 +1598,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_preference_changed_during_a_device_job_is_saved_after_it() {
         preview(|test| {
             let gate = test.mouse.block("write");
@@ -1567,6 +1613,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_save_that_ends_after_the_window_is_dropped() {
         preview(|test| {
             let window = &test.window;
@@ -1586,6 +1633,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn an_assignment_reaches_the_running_listener() {
         real(|test| {
             test.listen();
@@ -1599,6 +1647,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn menus_edit_the_shown_application_even_if_adapting_is_off() {
         preview(|test| {
             let window = &test.window;
@@ -1644,6 +1693,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_refused_assignment_restores_its_menu() {
         preview(|test| {
             let window = &test.window;
@@ -1666,6 +1716,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_mapping_first_clears_the_local_assignment_of_its_button() {
         preview(|test| {
             let store = test.window.controller.store.clone();
@@ -1700,6 +1751,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_mapping_is_not_written_if_the_assignment_cannot_be_cleared() {
         preview(|test| {
             let before = test.document();
@@ -1713,6 +1765,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_failed_mapping_reports_the_cleared_assignment_too() {
         preview(|test| {
             test.mouse.fail("write", "readback missing");
@@ -1752,6 +1805,7 @@ mod files {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_broken_document_keeps_the_mouse_usable_until_it_is_repaired() {
         let break_it = |setup: &Setup| {
             fs::write(&setup.desktop.path, "not <valid> & json").unwrap();
@@ -1790,6 +1844,7 @@ mod quitting {
     use super::*;
 
     #[test]
+    #[ignore = "needs a display"]
     fn closing_hides_an_enabled_integration_and_quit_waits_for_the_buttons() {
         real(|test| {
             let (window, controller) = (&test.window, &test.window.controller);
@@ -1828,6 +1883,7 @@ mod quitting {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn closing_quits_without_an_integration_or_if_it_may_not_stay() {
         real(|test| {
             let application = test.window.widget.application().unwrap();
@@ -1853,6 +1909,7 @@ mod quitting {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn unsaved_changes_are_asked_about_and_keeping_them_ends_the_quit() {
         preview(|test| {
             let window = &test.window;
@@ -1876,6 +1933,7 @@ mod quitting {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_signal_quits_without_a_question() {
         preview(|test| {
             let editor = test.edited();
@@ -1886,6 +1944,7 @@ mod quitting {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_quit_waits_until_the_editor_has_saved() {
         preview(|test| {
             let editor = test.edited();
@@ -1904,6 +1963,7 @@ mod quitting {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_device_job_disables_the_integration_switch_of_the_editor() {
         real(|test| {
             let editor = test.edited();

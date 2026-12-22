@@ -7,6 +7,8 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use mx4_core::config::Config;
 
+use crate::mouse_view::{animations_enabled, monotonic};
+
 /// The editor diagram keeps its roomier labeled layout; the popup ring is compact.
 const ORBIT_RADIUS: f64 = 116.0;
 const BUTTON_RADIUS: f64 = 26.0;
@@ -32,7 +34,10 @@ mod imp {
     use mx4_core::motion::Transition;
 
     use super::*;
-    use crate::ring::{digit_index, load_style, monotonic, set_css_class, step_index};
+    use crate::mouse_view::{
+        Connection, animations_enabled, connect_animations, disconnect, monotonic,
+    };
+    use crate::ring::{digit_index, load_style, set_css_class, step_index};
 
     pub struct Slot {
         pub button: gtk::Button,
@@ -66,8 +71,7 @@ mod imp {
         pub on_selected: OnceCell<Box<dyn Fn(usize)>>,
         pub motion: Cell<Motion>,
         pub tick: RefCell<Option<gtk::TickCallbackId>>,
-        settings: Option<gtk::Settings>,
-        settings_handler: RefCell<Option<glib::SignalHandlerId>>,
+        settings_handler: Connection,
     }
 
     impl Default for RingPreview {
@@ -88,8 +92,7 @@ mod imp {
                     selection: Transition::new(1.0, 0.16),
                 }),
                 tick: RefCell::default(),
-                settings: gtk::Settings::default(),
-                settings_handler: RefCell::default(),
+                settings_handler: Cell::default(),
             }
         }
     }
@@ -180,20 +183,17 @@ mod imp {
     impl WidgetImpl for RingPreview {
         fn map(&self) {
             self.parent_map();
-            if let Some(settings) = &self.settings {
-                let preview = self.obj();
-                let handler = settings.connect_gtk_enable_animations_notify(glib::clone!(
-                    #[weak]
-                    preview,
-                    move |_| preview.imp().motion_preference_changed()
-                ));
-                self.settings_handler.replace(Some(handler));
-            }
+            let preview = self.obj();
+            self.settings_handler.set(connect_animations(glib::clone!(
+                #[weak]
+                preview,
+                move || preview.imp().motion_preference_changed()
+            )));
             self.motion_preference_changed();
             let now = monotonic();
             let mut motion = self.motion.get();
             motion.reveal.set(0.0);
-            motion.reveal.move_to(1.0, self.animations_enabled(), now);
+            motion.reveal.move_to(1.0, animations_enabled(), now);
             self.motion.set(motion);
             self.apply_frame(now);
             self.animate();
@@ -202,10 +202,7 @@ mod imp {
         fn unmap(&self) {
             self.parent_unmap();
             self.stop_animation();
-            let handler = self.settings_handler.take();
-            if let (Some(settings), Some(handler)) = (&self.settings, handler) {
-                settings.disconnect(handler);
-            }
+            disconnect(&self.settings_handler);
         }
 
         fn request_mode(&self) -> gtk::SizeRequestMode {
@@ -353,15 +350,9 @@ mod imp {
             step_index(focused.or(self.selected.get()), step, self.slots.len())
         }
 
-        pub fn animations_enabled(&self) -> bool {
-            self.settings
-                .as_ref()
-                .is_none_or(|settings| settings.is_gtk_enable_animations())
-        }
-
         pub fn animate(&self) {
             let preview = self.obj();
-            if preview.is_mapped() && self.animations_enabled() && self.tick.borrow().is_none() {
+            if preview.is_mapped() && animations_enabled() && self.tick.borrow().is_none() {
                 let tick =
                     preview.add_tick_callback(|preview, _| preview.imp().tick(monotonic()).into());
                 self.tick.replace(Some(tick));
@@ -375,7 +366,7 @@ mod imp {
         }
 
         fn motion_preference_changed(&self) {
-            let animate = self.animations_enabled();
+            let animate = animations_enabled();
             set_css_class(&*self.obj(), "reduced-motion", !animate);
             if !animate {
                 self.stop_animation();
@@ -466,10 +457,8 @@ impl RingPreview {
         if imp.selected.replace(Some(index)) != Some(index) {
             let mut motion = imp.motion.get();
             motion.selection.set(0.0);
-            let animate = imp.animations_enabled() && self.is_mapped();
-            motion
-                .selection
-                .move_to(1.0, animate, crate::ring::monotonic());
+            let animate = animations_enabled() && self.is_mapped();
+            motion.selection.move_to(1.0, animate, monotonic());
             imp.motion.set(motion);
             imp.animate();
         }
@@ -500,7 +489,6 @@ mod tests {
     use mx4_core::config::default_config;
 
     use super::*;
-    use crate::ring::monotonic;
     use crate::ring_icons::action_icon;
 
     fn preview() -> (RingPreview, Rc<RefCell<Vec<usize>>>) {

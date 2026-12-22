@@ -112,7 +112,7 @@ try {
       const sourceHash = createHash('sha256').update(await fs.readFile(modelPath)).digest('hex');
       assert.equal(sourceHash, '305d2b776c0c0d064406253e13c9f222b01b55abf68667bb93ceb588e4e4fd35');
       const sourceAnchors = JSON.parse(await fs.readFile(process.env.MX4_SURFACE_ANCHORS
-        ?? path.join(root, '../../../src/mx4_linux/assets/mouse/surface-anchors.json'), 'utf8'));
+        ?? path.join(root, '../../../crates/app/assets/mouse/surface-anchors.json'), 'utf8'));
       const atlas = {
         resolution: 512, angle_degrees: 9, samples: 17,
         source_sha256: sourceHash,

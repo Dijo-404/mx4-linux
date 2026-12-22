@@ -521,8 +521,9 @@ impl Window {
         let edit = gtk::Button::builder()
             .label("Edit actions")
             .valign(gtk::Align::Center)
-            .css_classes(["suggested-action"])
             .build();
+        // Not `css_classes`, which would replace `text-button` of GTK.
+        edit.add_css_class("suggested-action");
         edit.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -744,6 +745,7 @@ impl Window {
         }
         self.hardware_resume.take();
         self.operation.renew();
+        self.worker.close();
         self.battery_timer.cancel();
         self.wake_timer.cancel();
         self.refresh_timer.cancel();

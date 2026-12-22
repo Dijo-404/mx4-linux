@@ -243,17 +243,12 @@ pub struct Question<'a> {
 }
 
 /// Ask before a destructive step. `answered` gets whether the user confirmed.
-///
-/// shortcut: the crate targets libadwaita 1.4, so this is always the separate dialog window that
-/// 0.2 used there; with the `v1_5` feature this one function becomes an `adw::AlertDialog`.
 pub fn confirm(
-    parent: &impl IsA<gtk::Window>,
+    parent: &impl IsA<gtk::Widget>,
     question: &Question,
     answered: impl Fn(bool) + 'static,
-) -> adw::MessageDialog {
-    let dialog = adw::MessageDialog::builder()
-        .transient_for(parent)
-        .modal(true)
+) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::builder()
         .heading(question.heading)
         .body(question.body)
         .default_response("cancel")
@@ -262,6 +257,42 @@ pub fn confirm(
     dialog.add_responses(&[("cancel", question.cancel), ("confirm", question.confirm)]);
     dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
     dialog.connect_response(None, move |_, response| answered(response == "confirm"));
-    dialog.present();
+    dialog.present(Some(parent));
     dialog
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::testing::{gui, pump};
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_question_opens_inside_its_window_and_closing_it_declines() {
+        gui(|| {
+            let window = adw::Window::new();
+            window.present();
+            let answers = Rc::new(RefCell::new(Vec::new()));
+            let log = answers.clone();
+            let question = Question {
+                heading: "Delete?",
+                body: "It cannot be undone.",
+                cancel: "Keep",
+                confirm: "Delete",
+            };
+            let dialog = confirm(&window, &question, move |answer| {
+                log.borrow_mut().push(answer);
+            });
+            assert_eq!(window.visible_dialog().as_ref(), Some(dialog.upcast_ref()));
+            // libadwaita 1.5 ignores a close before the contents are shown.
+            pump(|| dialog.child().is_some_and(|child| child.is_mapped()));
+            dialog.close();
+            pump(|| !answers.borrow().is_empty());
+            assert_eq!(*answers.borrow(), [false]);
+            window.destroy();
+        });
+    }
 }

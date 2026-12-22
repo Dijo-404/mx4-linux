@@ -26,7 +26,7 @@ use crate::applications::Application;
 use crate::background::Worker;
 use crate::controller::{Controller, EditorPage};
 use crate::mouse_view::{animations_enabled, connect_animations};
-use crate::widgets::{ChoiceRow, Question, bounded_dropdown, choice_row, label, select};
+use crate::widgets::{self, ChoiceRow, Question, bounded_dropdown, choice_row, label, select};
 
 use draft::{Draft, Drafts};
 
@@ -171,7 +171,7 @@ fn page() -> (gtk::Box, gtk::ScrolledWindow) {
         .maximum_size(760)
         .tightening_threshold(560)
         .build();
-    (page, crate::widgets::scroll(&clamp))
+    (page, widgets::scroll(&clamp))
 }
 
 /// The heading of a page. Returns the description too.
@@ -504,24 +504,15 @@ impl Editor {
         question: &Question,
         answered: impl Fn(&Self, bool) + 'static,
     ) -> adw::AlertDialog {
-        let dialog = adw::AlertDialog::builder()
-            .heading(question.heading)
-            .body(question.body)
-            .default_response("cancel")
-            .close_response("cancel")
-            .build();
-        dialog.add_responses(&[("cancel", question.cancel), ("confirm", question.confirm)]);
-        dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
-        dialog.connect_response(
-            None,
+        widgets::confirm(
+            &self.widget,
+            question,
             glib::clone!(
                 #[weak(rename_to = editor)]
                 self,
-                move |_, response| answered(&editor, response == "confirm")
+                move |confirmed| answered(&editor, confirmed)
             ),
-        );
-        dialog.present(Some(&self.widget));
-        dialog
+        )
     }
 
     /// Change widgets without treating it as input of the user.

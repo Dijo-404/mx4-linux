@@ -14,86 +14,37 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  python:
-    name: Python ${{ matrix.python }}
+  # The oldest supported system: glibc 2.39, GTK 4.14 and libadwaita 1.5.
+  check:
+    name: Lint and test
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.14']
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Install build dependencies and Rust
+        run: sudo ./scripts/setup-ubuntu.sh && rustup toolchain install
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install native build dependencies
+          path: |
+            ~/.cargo/registry
+            target
+          key: check-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Lint
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc pkg-config libdbus-1-dev libcairo2-dev libgirepository-2.0-dev gir1.2-gtk-4.0 gir1.2-adw-1
-      - name: Install application and development tools
-        run: python -m pip install -e '.[test,dev]'
-      - name: Check Python correctness
-        run: |
-          python -m ruff check src tests scripts/gtk-smoke.py
-          python -m compileall -q src tests
-          python -m pytest -q
-      - name: Validate shell scripts and udev rules
-        run: |
-          for script in scripts/*.sh; do bash -n "$script"; done
-          udevadm verify data/70-mx4-linux.rules data/71-mx4-input.rules
-      - name: Build Python distributions
-        run: python -m build
-
-  npm:
-    name: npm / Node ${{ matrix.node }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        node: ['22', '24']
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ matrix.node }}
-      - name: Test launcher and install packed application
-        run: |
-          npm ci --ignore-scripts
-          npm test
-          npm run check
-          npm run test:package
-
-  gtk:
-    name: Native runtime and GTK smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-      - name: Install desktop dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y python3-venv python3-gi python3-gi-cairo python3-cairo python3-dbus gir1.2-gtk-4.0 gir1.2-adw-1 fontconfig xvfb xauth dbus-x11
-      - name: Install the npm archive, set up its native runtime, and preview GUI
-        env:
-          PYTHON: /usr/bin/python3
-          GDK_BACKEND: x11
-          # Xvfb only offers software OpenGL, too slow for the 3D mouse; the smoke uses its image fallback.
-          GDK_DEBUG: gl-disable
-          GDK_DISABLE: gl
-        run: |
-          npm ci --ignore-scripts
-          dbus-run-session -- xvfb-run -a npm run test:native
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          shellcheck --severity=warning install.sh scripts/*.sh
+          desktop-file-validate data/*.desktop
+          udevadm verify data/*.rules
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Test the windows on a private Broadway display
+        run: ./scripts/test-gui.sh
+      - name: Test the installer
+        run: ./scripts/test-install.sh

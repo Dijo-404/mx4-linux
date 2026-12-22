@@ -89,3 +89,21 @@ Environment: Arch Linux, Niri / Wayland, MX Master 4 on a Bolt receiver.
 - **Automated checks:** 1309 Python tests and 32 subtests, Ruff, compilation, shell syntax, both udev rules, Node launcher tests and the npm package check passed.
 
 A code audit on the same day found two user-visible defects in 0.2.0, fixed in 0.2.1. First, the event worker stopped ring haptics for the rest of the session after one failed pulse, including when strength was 0 at the first pulse. Second, a SmartShift write while the wheel free-spun failed readback, which could stop a remembered or profile restore at that step. Simulated tests cover the fixes; they still need a hardware check. Bluetooth, physical DPI, wheel and press-force changes remain unchecked.
+
+## Rust version 0.3.0 · in progress · 2026-12-22
+
+**No check on a real mouse is recorded for this version.** The results above were made with the Python version and do not carry over: 0.3 has its own HID++ code. Its tests use a simulated mouse and compare the exchange with recordings of version 0.2.1 and Solaar on a simulated mouse.
+
+Environment of the checks: containers on one Arch Linux computer, without access to its mouse, session bus or Niri. The parts of the application were still being merged, so the test numbers describe that day and not the release.
+
+- **CI steps on Ubuntu 24.04** (glibc 2.39, GTK 4.14.5, Libadwaita 1.5.0, Rust 1.100.1), run by hand in a container: formatting, Clippy, ShellCheck, launcher and udev rule checks, 264 tests without a display and the installer tests passed. Of the 95 tests of the app crate that include windows, 94 passed; one closed a dialog before Libadwaita 1.5 had shown it and needs to wait first. With that wait all 95 pass, as they do on Arch Linux with GTK 4.24.
+- **Release archive**, built in the same container with `scripts/package.sh --bundle` from a trial merge of all parts: `scripts/check-package.sh` passed. The highest glibc symbol is `GLIBC_2.39`, and the bundled gtk4-layer-shell loads before `libwayland-client`.
+- **Installation of that archive** with `install.sh` in fresh containers of Arch Linux, Fedora 45, Ubuntu 24.04 and Ubuntu 26.04: without the libraries the installer named the missing one and the command to install it, and changed nothing. With them it installed, the command line worked, and `gui --demo` ran on a Broadway display. On Fedora and Ubuntu it was also seen to end cleanly on SIGTERM.
+- **Replacing 0.2.1:** `install.sh --ref BRANCH` built from source over a clone of the tag `v0.2.1` with a stand-in for its Python environment. The old folder was gone afterwards, launcher command and login unit pointed to the new program, and the configuration was unchanged.
+
+Not checked yet:
+
+- Everything on a real mouse: reading and writing settings, the buttons, haptics, Easy-Switch, sleep and reconnect, over Bolt and Bluetooth. `cargo run -p mx4-device --example hardware_check` guides through most of it.
+- The Actions Ring, focus handling and keyboard input in a real Niri session. Broadway has neither layer-shell nor OpenGL, so the 3D view is not covered by these checks either.
+- An update from 0.2.1 on a real computer with a running login service, the login after a reboot, and the udev rule scripts beyond their dry run.
+- The hosted GitHub workflows and the download from a published release. The archive was served from a local folder.

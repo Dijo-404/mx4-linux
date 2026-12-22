@@ -502,6 +502,12 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
         }
         session.stop();
 
+        // Python gave up at the reply lost during the stop. We ask again, so it ends like the
+        // session that lost one reply before the stop.
+        let scenario = match name.as_str() {
+            "heartbeat_lost_twice" => &recordings["heartbeat_lost_once"],
+            _ => scenario,
+        };
         let trace = scenario["trace"].as_array().unwrap();
         let mut expected: Vec<Json> = trace
             .iter()
@@ -772,18 +778,35 @@ fn the_journal_is_written_before_every_change() {
 fn without_a_journal_nothing_is_changed() {
     let sim = sim();
     let mut session = Session::start(&sim, json!({}));
-    let written = sim.writes().len();
     let directory = session.journals.path().to_owned();
     fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
     session.configure(1, &[83, 416], Some(416), false);
     fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
     session.assert_failed("Permission denied", false);
-    assert_eq!(sim.writes().len(), written);
-    // The next start finishes the restoration.
+    // No new diversion, and what was diverted before is given back at once.
+    assert_eq!(changes(&sim), [(416, 3), (416, 48), (416, 32), (416, 2)]);
+    assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x104));
+    // The next start forgets the journal.
     let mut dev = session.dev.take().unwrap();
     let journal = Ownership::acquire(IDENTITY, &directory).unwrap();
     recover_reporting(&mut dev, &journal).unwrap();
-    assert_eq!(flags(&sim, 416), 0x104);
+    assert_eq!(session.journal(), None);
+}
+
+#[test]
+fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
+    let sim = sim();
+    let before = state(&sim);
+    let request = json!({"controls": [82, 83, 416], "thumb_wheel": true});
+    let mut session = Session::start(&sim, request);
+    assert_ne!(state(&sim), before);
+    let directory = session.journals.path().to_owned();
+    fs::set_permissions(&directory, Permissions::from_mode(0o500)).unwrap();
+    session.stop();
+    fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
+    // Only the journal could not be removed.
+    session.assert_failed("Permission denied", false);
+    assert_eq!(state(&sim), before);
 }
 
 #[test]
@@ -809,8 +832,10 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
     let mut session = Session::start(&sim, json!({"controls": [82, 416], "thumb_wheel": true}));
     {
         let mut state = sim.lock();
-        state.fail(REPROG_CONTROLS, 0x30, 1, 1, Fault::Reject(4)); // Diversion of 416.
-        state.fail(THUMB_WHEEL, 0x20, 0, 1, Fault::Reject(4));
+        // Diversion of 416, in every attempt; the first one also restores its raw motion and 82.
+        state.fail(REPROG_CONTROLS, 0x30, 1, 1, Fault::Reject(4));
+        state.fail(REPROG_CONTROLS, 0x30, 3, 2, Fault::Reject(4));
+        state.fail(THUMB_WHEEL, 0x20, 0, 3, Fault::Reject(4));
     }
     session.stop();
     session.assert_failed("Could not restore mouse reporting", false);
@@ -823,6 +848,27 @@ fn a_failed_restoration_is_reported_and_the_rest_still_happens() {
     let record = session.journal().unwrap();
     assert_eq!(record["controls"].as_array().unwrap().len(), 2);
     assert_eq!(record["thumb"]["original"], json!([0, 0x01]));
+}
+
+#[test]
+fn one_failed_request_at_the_stop_does_not_leave_the_buttons_diverted() {
+    for (feature, function, fault) in [
+        (0x0003, 0x00, Fault::LoseRequest), // The identity.
+        (0x0003, 0x00, Fault::Refuse(8)),
+        (REPROG_CONTROLS, 0x20, Fault::LoseRequest), // The reporting of a button.
+    ] {
+        for skip in 0..6 {
+            let sim = sim();
+            let before = state(&sim);
+            let mut session = Session::start(&sim, json!({"controls": [82, 83, 416]}));
+            sim.lock().fail(feature, function, skip, 1, fault.clone());
+            session.stop();
+            assert_eq!(session.restored(), true, "{feature:x} {fault:?} {skip}");
+            assert_eq!(session.messages("error"), Vec::<&str>::new());
+            assert_eq!(state(&sim), before);
+            assert_eq!(session.journal(), None);
+        }
+    }
 }
 
 #[test]
@@ -875,6 +921,39 @@ fn a_crashed_session_is_recovered_before_the_next_baseline() {
 }
 
 #[test]
+fn a_button_with_a_changed_mapping_is_left_alone_and_the_rest_is_restored() {
+    let sim = sim();
+    let mut session = Session::start(
+        &sim,
+        json!({"controls": [82, 83, 416], "thumb_wheel": true}),
+    );
+    set(&sim, 83, 0x105, 86);
+    session.stop();
+    session.assert_failed("Previous reporting mapping conflicts", false);
+    assert_eq!(session.of_type("error")[0]["reason"], "ownership-conflict");
+    assert_eq!(
+        [82, 83, 416].map(|cid| flags(&sim, cid)),
+        [0x104, 0x105, 0x104]
+    );
+    assert_eq!(sim.lock().mouse.control(83).mapping, 86);
+    assert_eq!(sim.lock().mouse.thumb, [0x00, 0x01]);
+    assert!(session.journal().is_some());
+
+    // A failure elsewhere is still tried again.
+    let sim = self::sim();
+    let mut session = Session::start(&sim, json!({"controls": [82, 83, 416]}));
+    set(&sim, 83, 0x105, 86);
+    sim.lock()
+        .fail(REPROG_CONTROLS, 0x30, 0, 1, Fault::LoseRequest);
+    session.stop();
+    session.assert_failed("Previous reporting mapping conflicts", false);
+    assert_eq!(
+        [82, 83, 416].map(|cid| flags(&sim, cid)),
+        [0x104, 0x105, 0x104]
+    );
+}
+
+#[test]
 fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     let sim = sim();
     set(&sim, 82, 0x105, 83);
@@ -886,7 +965,8 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     );
     session.assert_failed("Previous reporting mapping conflicts", false);
     assert_eq!(session.events[0]["reason"], "ownership-conflict");
-    assert!(sim.writes().is_empty());
+    assert_eq!(changes(&sim), [(82, 2)]);
+    assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x104, 0x115));
     assert!(session.journal().is_some());
 
     // The volatile mapping was reset together with the flags.
@@ -903,7 +983,7 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
             .is::<OwnershipConflict>()
     );
     assert!(journal(journals.path()).is_some());
-    assert!(sim.writes().is_empty());
+    assert_eq!(sim.writes().len(), 1);
 }
 
 #[test]

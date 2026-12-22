@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, ensure};
 use gtk::glib;
 use mx4_core::config::{Config, DesktopConfigStore, LocalStep};
+use mx4_core::execute::Direction;
 use mx4_core::execute::Executor;
-use mx4_core::ring_model::Direction;
 
 use super::{Controller, EditorPage, Host, Message, Parts, Reconnected, RingView};
 use crate::backend::{Backend, Device, Scan};

@@ -34,6 +34,10 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Between questions to a sleeping mouse, and before asking again after a lost reply.
 const WAKE_POLL: Duration = Duration::from_secs(1);
 const HAPTIC_RETRY: Duration = Duration::from_secs(3);
+/// More attempts to restore the buttons at the end, when a reply is lost or the mouse has to wake
+/// up. With a silent mouse this takes 13 seconds, which the window's stop timeout has to allow.
+const RESTORE_RETRIES: usize = 2;
+const RESTORE_PAUSE: Duration = Duration::from_millis(300);
 /// In a link notification: the connection was lost instead of established.
 const LINK_LOST: u8 = 0x40;
 
@@ -494,7 +498,15 @@ impl Listener {
     fn finish(&mut self, dev: &mut Device, error: Option<Error>) -> Vec<Event> {
         self.decoder.release(&mut self.events);
         dev.set_listening(false);
-        let restoration = recover_reporting(dev, &self.journal);
+        let mut restoration = recover_reporting(dev, &self.journal);
+        // The process may exit next, and then nothing else gives the buttons back.
+        for _ in 0..RESTORE_RETRIES {
+            let Err(error) = &restoration else { break };
+            if error.is::<OwnershipConflict>() || dev.poll(RESTORE_PAUSE).is_err() {
+                break;
+            }
+            restoration = recover_reporting(dev, &self.journal);
+        }
         let restored = restoration.is_ok();
         let error = match (error, restoration) {
             // The journal remains for the next start; the first error says why the session ended.
@@ -913,14 +925,7 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
         controls.push((item, read_control(dev, item.cid, false)?));
     }
     dev.require_identity(identity)?;
-    for (item, (control, now)) in &controls {
-        // Without a bit to restore, a changed mapping is no conflict: it was volatile and got reset.
-        if now.mapping != item.mapping && (now.flags ^ item.flags) & item.touched != 0 {
-            bail!(OwnershipConflict(
-                "Previous reporting mapping conflicts with the current mouse; recovery remains pending."
-                    .to_owned()
-            ));
-        }
+    for (item, (control, _)) in &controls {
         if item.touched & RAW_XY != 0 && !control.has_raw_xy() {
             bail!(OwnershipConflict(
                 "Previous raw reporting capability is unavailable; recovery remains pending."
@@ -935,21 +940,24 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
     }
 
     let mut failures = Vec::new();
+    let mut conflict = false;
     for (item, (control, _)) in controls.iter().rev() {
         let cid = item.cid;
         dev.require_identity(identity)?;
         let now = features::reporting(dev, cid)?;
         dev.require_identity(identity)?;
         let needed = (now.flags ^ item.flags) & item.touched;
+        // Another program may have diverted this button itself, so leave it alone and give back the
+        // rest. Without a bit to restore it is no conflict: the mapping was volatile and got reset.
         if needed != 0 && now.mapping != item.mapping {
-            bail!(OwnershipConflict(
-                "Mapping changed during reporting restoration".to_owned()
-            ));
+            conflict = true;
+            continue;
         }
         let mut rejected = Vec::new();
         for bit in [RAW_XY, DIVERTED] {
             if needed & bit != 0 {
-                journal.touch(cid, item.flags, item.mapping, bit)?;
+                // The journal already holds this bit. Writing it again would keep the buttons diverted
+                // when the disk is full.
                 dev.require_identity(identity)?;
                 // The other bit and the other controls still have to be restored.
                 if let Err(error) =
@@ -990,5 +998,11 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
     );
     // The last reads may have come from another mouse in the same receiver slot.
     dev.require_identity(identity)?;
+    if conflict {
+        bail!(OwnershipConflict(
+            "Previous reporting mapping conflicts with the current mouse; recovery remains pending."
+                .to_owned()
+        ));
+    }
     journal.clear()
 }

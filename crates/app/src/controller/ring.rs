@@ -9,9 +9,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use gtk::glib;
 use mx4_core::config::{Config, HapticSource};
-use mx4_core::execute::{CycleToken, Direction};
+use mx4_core::execute::CycleToken;
 use mx4_core::niri::{ContextEvent, FocusObserver, FocusedWindow};
-use mx4_core::ring_model;
 
 use crate::backend::Battery;
 use crate::background::{Flag, Token};
@@ -234,13 +233,7 @@ impl Controller {
                 self,
                 #[upgrade_or]
                 false,
-                move |action_id: &str, direction| {
-                    let direction = match direction {
-                        ring_model::Direction::Increase => Direction::Increase,
-                        ring_model::Direction::Decrease => Direction::Decrease,
-                    };
-                    controller.adjusted(action_id, direction)
-                }
+                move |action_id: &str, direction| controller.adjusted(action_id, direction)
             )),
         }
     }

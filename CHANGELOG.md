@@ -4,6 +4,28 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. The automated tests use a simulated mouse; the checks on a real mouse have not been repeated with this version yet.
+
+### Changed
+
+- The whole application is one native program. Python, its virtual environment and Solaar are no longer needed.
+- MX4 Linux talks HID++ to the mouse itself. One device process serves settings, battery, Easy-Switch and buttons, and restores the buttons also when the window crashes.
+- The login service runs two processes instead of three or more, and Niri's event stream is read without a helper process.
+- `install.sh` downloads a ready-made program for x86-64 and verifies its checksum. It replaces an installation of 0.2 with its login service, and a failed update leaves the installed version in place. `--ref main` and checkouts are built with Cargo.
+- `--deps` also installs `wtype`.
+- Releases contain `mx4-linux-VERSION-x86_64-linux.tar.gz` and `SHA256SUMS` instead of the wheel, source and npm archives.
+- Libadwaita 1.5 is required instead of 1.4. The oldest supported Ubuntu is 24.04.
+- Pointer steps work without building the `mx4-pointer` helper.
+
+### Removed
+
+- The npm package, `scripts/setup.sh`, `scripts/setup-font.sh` and `scripts/setup-pointer.sh`, and the environment variables `PYTHON` and `MX4_LINUX_PYTHON`.
+
+### Fixed
+
+- The app launcher works when the install path contains quotes, backslashes or dollar signs.
+- A button that another program has remapped no longer keeps the other buttons and the thumb wheel from being given back, and neither does a state folder that cannot be written.
+
 ## [0.2.1] — 2026-12-22
 
 Bug-fix release after a full audit of the application, installer and documentation.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MX4 Linux
+Comment=Control MX Master 4 scrolling, buttons and haptics
+Exec=mx4-linux
+Icon=io.github.mx4linux.Control
+Terminal=false
+Categories=Settings;HardwareSettings;
+StartupNotify=true

@@ -7,6 +7,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
+    io::Write as _,
     rc::Rc,
     sync::OnceLock,
 };
@@ -15,7 +16,6 @@ use adw::{prelude::*, subclass::prelude::*};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use glow::HasContext;
 use gtk::{gdk, gio, glib};
-use image::RgbaImage;
 use mx4_core::gltf::{
     AlphaMode, Matrix, ModelData, Primitive, Quaternion, View, clip_scale, contact_shadow, rotation,
 };
@@ -252,15 +252,34 @@ impl Textures {
     }
 }
 
-fn decode_texture(index: usize) -> Result<RgbaImage> {
-    let image = image::load_from_memory(load_model()?.image_bytes(index)?)
-        .context("Embedded material texture could not be decoded")?
-        .into_rgba8();
+/// RGBA pixels without padding between the rows.
+struct Image {
+    width: i32,
+    height: i32,
+    pixels: glib::Bytes,
+}
+
+fn decode_texture(index: usize) -> Result<Image> {
+    let data = glib::Bytes::from_static(load_model()?.image_bytes(index)?);
+    let texture = gdk::Texture::from_bytes(&data)
+        .context("Embedded material texture could not be decoded")?;
+    let (width, height) = (texture.width(), texture.height());
     ensure!(
-        image.width() <= 2048 && image.height() <= 2048,
+        width <= 2048 && height <= 2048,
         "Embedded material texture exceeds the product texture limit"
     );
-    Ok(image)
+    let mut downloader = gdk::TextureDownloader::new(&texture);
+    downloader.set_format(gdk::MemoryFormat::R8g8b8a8);
+    let (pixels, stride) = downloader.download_bytes();
+    ensure!(
+        stride == width as usize * 4 && pixels.len() == stride * height as usize,
+        "Embedded material texture has an unexpected layout"
+    );
+    Ok(Image {
+        width,
+        height,
+        pixels,
+    })
 }
 
 #[derive(Default)]
@@ -408,7 +427,7 @@ impl Resources {
         Ok(())
     }
 
-    fn upload_texture(&self, image: &RgbaImage) -> Result<glow::Texture> {
+    fn upload_texture(&self, image: &Image) -> Result<glow::Texture> {
         let gl = &self.gl;
         // SAFETY: See `Resources`; the slice holds exactly width * height RGBA pixels.
         unsafe {
@@ -419,12 +438,12 @@ impl Resources {
                 glow::TEXTURE_2D,
                 0,
                 glow::RGBA8 as i32,
-                image.width() as i32,
-                image.height() as i32,
+                image.width,
+                image.height,
                 0,
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(image.as_raw())),
+                glow::PixelUnpackData::Slice(Some(&image.pixels)),
             );
             for (name, value) in [
                 (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
@@ -813,7 +832,7 @@ mod imp {
     }
 
     impl ModelRenderer {
-        pub(super) fn upload_texture(&self, image: &RgbaImage) -> Result<glow::Texture> {
+        pub(super) fn upload_texture(&self, image: &Image) -> Result<glow::Texture> {
             let area = self.obj();
             area.make_current();
             if let Some(error) = area.error() {
@@ -841,7 +860,11 @@ mod imp {
         }
 
         pub(crate) fn fail(&self, error: String) {
-            eprintln!("Native mouse rendering unavailable: {error}");
+            // This runs in a GLib callback, where the panic of eprintln! without a reader aborts.
+            let _ = writeln!(
+                std::io::stderr(),
+                "Native mouse rendering unavailable: {error}"
+            );
             self.failure.replace(Some(error));
             self.ready.set(false);
             let callback = self.on_failure.borrow().clone();
@@ -946,8 +969,10 @@ impl ModelRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mouse_view::tests::{gui, pump};
+    use crate::mouse_view::tests::{assert_no_opengl, gui, pump};
 
+    /// `None` on a display without OpenGL.
+    #[track_caller]
     fn shown(width: i32, height: i32) -> Option<(ModelRenderer, gtk::Window)> {
         let renderer = ModelRenderer::default();
         let window = gtk::Window::builder()
@@ -958,7 +983,7 @@ mod tests {
         window.present();
         pump(|| renderer.ready() || renderer.failure().is_some());
         if let Some(failure) = renderer.failure() {
-            eprintln!("Skipped: {failure}");
+            assert_no_opengl(&failure);
             window.destroy();
             return None;
         }
@@ -988,11 +1013,20 @@ mod tests {
         pixels
     }
 
+    #[test]
+    fn every_material_texture_is_decoded_without_a_display() {
+        for index in 0..25 {
+            let image = decode_texture(index).unwrap();
+            assert_eq!(image.pixels.len() as i32, image.width * image.height * 4);
+        }
+    }
+
     fn texture_count() -> usize {
         TEXTURES.with_borrow(|textures| textures.uploaded.len())
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_textured_frame_changes_with_rotation() {
         gui(|| {
             let Some((renderer, window)) = shown(500, 420) else {
@@ -1012,6 +1046,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn projection_follows_pose_and_zoom_without_a_display() {
         gui(|| {
             let renderer = ModelRenderer::default();
@@ -1030,6 +1065,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn a_new_context_reloads_the_resources() {
         gui(|| {
             let Some((renderer, window)) = shown(300, 300) else {
@@ -1051,6 +1087,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn renderers_share_textures_until_the_last_one_releases() {
         gui(|| {
             let Some((first, window)) = shown(500, 420) else {
@@ -1073,6 +1110,39 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
+    fn a_deferred_failure_reaches_the_host() {
+        gui(|| {
+            let renderer = ModelRenderer::default();
+            let failures = Rc::new(Cell::new(0));
+            let counter = failures.clone();
+            renderer.connect_failure(move || counter.set(counter.get() + 1));
+            renderer.imp().defer_failure("Simulated".to_owned());
+            assert_eq!(failures.get(), 0);
+            pump(|| failures.get() > 0);
+            assert_eq!(renderer.failure().unwrap(), "Simulated");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_failure_without_a_reader_of_stderr_does_not_abort() {
+        let (reader, stderr) = std::io::pipe().unwrap();
+        drop(reader);
+        // The test harness captures stderr, so the test above runs in a process of its own.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg("model_renderer::tests::a_deferred_failure_reaches_the_host")
+            .stderr(stderr)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{}: {report}", output.status);
+        assert!(report.contains("1 passed"), "{report}");
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_failure_reaches_the_host_after_the_frame() {
         gui(|| {
             let Some((renderer, window)) = shown(300, 300) else {

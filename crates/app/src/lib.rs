@@ -1,5 +1,8 @@
 //! MX4 Linux: GTK window, Actions Ring, editor and command line.
 
+// `eprintln!` panics when nobody reads stderr, and a panic in a GLib callback aborts the process.
+#![cfg_attr(not(test), warn(clippy::print_stderr))]
+
 pub mod application;
 pub mod applications;
 pub mod assets;
@@ -28,9 +31,3 @@ pub mod utility_windows;
 pub mod wheel;
 pub mod widgets;
 pub mod window;
-
-/// Marks a function that other modules already call and that does nothing useful yet, so that each
-/// module can be ported and tried on its own. The port is complete when this can be deleted.
-pub(crate) fn not_ported(function: &str) {
-    eprintln!("not ported: {function}");
-}

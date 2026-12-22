@@ -1,0 +1,16 @@
+[Unit]
+Description=MX4 Linux mouse integration
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=mx4-linux gui --background
+Restart=on-failure
+RestartSec=3
+# Apps opened by Smart Actions share this cgroup; stopping the service must not kill them.
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target

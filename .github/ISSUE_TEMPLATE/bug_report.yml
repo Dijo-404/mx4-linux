@@ -5,7 +5,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: App version, distribution, Python/GTK/Libadwaita versions, desktop/compositor, and Bolt or Bluetooth.
+      description: App version, distribution, GTK/Libadwaita versions, desktop/compositor, and Bolt or Bluetooth.
     validations:
       required: true
   - type: textarea
@@ -18,5 +18,5 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics and relevant logs
-      description: Include doctor --json or a traceback when relevant. Remove device serials, usernames, and other private information.
+      description: Include doctor --json or the message of a crash when relevant. Remove device serials, usernames, and other private information.
       render: text

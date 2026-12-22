@@ -1,57 +1,68 @@
 # Architecture
 
-MX4 Linux has three boundaries: the native user interface, isolated HID++ workers, and local desktop action execution. No Logitech proprietary executable is bundled or executed. Solaar 1.1.20 is pinned because the workers use its internal APIs.
+MX4 Linux is one Rust program that runs as two processes: the window with everything of the desktop, and the device process with everything of the mouse. No Logitech proprietary executable is bundled or executed. Neither Python nor Solaar is used; where the protocol code follows Solaar, the file says so.
 
-## Components
+## Crates and modules
+
+| Crate | Holds | Must not contain |
+| :--- | :--- | :--- |
+| `crates/core` | Configuration, Smart Action execution, profiles, reporting ownership, geometry, motion, glTF loading and Niri IPC. | GTK, HID |
+| `crates/device` | hidraw transport, HID++ 1.0/2.0, Bolt receiver, settings, the listener and the loop of the device process. | GTK |
+| `crates/app` | The only binary: window, Actions Ring, editor and command line. | HID access outside the device process |
 
 | Module | Responsibility |
 | :--- | :--- |
-| `cli.py` | Argument parsing, diagnostics, hardware/profile commands and action import/export/run. |
-| `gui.py` | GTK 4 / Libadwaita settings UI, asynchronous device operations and access-change refresh. |
-| `backend.py` | JSON request/response bridge to the one-shot device worker; explicit simulated backend. |
-| `device_worker.py` | Discovery, supported setting schemas, validated writes and readback through Solaar. |
-| `profiles.py` | Manual snapshots, locked atomic saves, profile validation and sequential application. |
-| `desktop.py` | GUI desktop integration, focus capture/restore, routine lifecycle and listener events. |
-| `desktop_editor.py` | Ring assignment and Smart Actions editor. |
-| `ring.py`, `ring_model.py` | GTK icon overlay, circular pointer geometry, held eight-sector interaction and optional side menus. |
-| `ring_icons.py`, `ring_preview.py` | Step-based native icon mapping and the editor’s keyboard-accessible, animated assignment diagram. |
-| `event_session.py` | Nonblocking subprocess lifecycle and session-tagged event delivery. |
-| `event_worker.py` | Retained HID++ event handle, temporary control reporting and restoration. |
-| `actions.py` | Desktop schema, defaults, persistence, execution and input backends. |
-| `applications.py` | Read-only installed-application discovery and launch through GIO desktop entries. |
-| `gtk_support.py` | GTK/Adwaita imports and optional layer-shell loading. |
-| `gltf_model.py`, `model_renderer.py` | Offline loading of the supplied GLB, native GTK `GLArea` rendering and projection of model-space control landmarks. |
-| `model_motion.py` | Unrestricted quaternion rotation, bounded zoom and finite, interruptible page-pose transitions without GTK or GPU dependencies. |
-| `motion.py`, `mouse_motion.py`, `mouse_view.py` | Native model gestures, frame-time transitions, registered controls, baked-image fallback and finite wheel/haptic previews without hardware polling. |
-| `bin/mx4-linux.js` | Linux npm entry point, explicit per-user runtime setup, argument/signal forwarding. |
+| `app/cli.rs`, `desktop_cli.rs` | Argument parsing, diagnostics, hardware, profile and action commands. |
+| `app/application.rs`, `setup.rs` | Single instance, signals and options; the files, mouse and helpers of an instance, or those of the preview. |
+| `app/window/`, `shell/` | The selected mouse, jobs and changes; pages, workspace and inspectors. |
+| `app/controller/` | Desktop integration: ring, focus capture/restore, routine lifecycle and listener events. |
+| `app/editor/` | Ring assignment and Smart Actions editor. |
+| `app/device_process.rs`, `backend.rs`, `session.rs` | The device process as a child, typed requests to it or to the simulated mouse, and the listening session. |
+| `app/ring.rs`, `ring_position.rs`, `core/ring_model.rs` | GTK icon overlay, its place at the pointer, and circular pointer geometry with optional side menus. |
+| `app/ring_icons.rs`, `ring_preview.rs` | Step-based icon mapping and the editor’s keyboard-accessible, animated assignment diagram. |
+| `app/applications.rs` | Read-only installed-application discovery and launch through GIO desktop entries. |
+| `app/mouse_view.rs`, `model_renderer.rs`, `core/gltf.rs` | Mouse artwork: controls, baked-image fallback, native `GLArea` rendering of the supplied GLB and projection of model-space landmarks. |
+| `core/model_motion.rs`, `motion.rs`, `mouse_motion.rs` | Quaternion rotation, bounded zoom and finite, interruptible transitions without GTK or GPU. |
+| `core/config.rs`, `profiles.rs`, `storage.rs` | Desktop schema and defaults, saved and remembered settings, locked atomic files. |
+| `core/execute.rs`, `input.rs`, `pointer.rs`, `niri.rs` | Running steps: processes, wtype and uinput, the virtual pointer, and Niri's socket. |
+| `device/engine.rs`, `listener.rs` | Every request about the mouse, and temporary button reporting with its restoration. |
+| `device/hidpp.rs`, `hidraw.rs`, `receiver.rs`, `features.rs` | Messages, transport, discovery and identity, and the settings as typed functions. |
+
+[The application design](plans/2026-12-22-rust-app-design.md) describes ownership, threads and cancellation inside the window.
+
+## The device process
+
+The window starts `mx4-linux device` when it first needs the mouse. That process owns every hidraw handle for as long as it runs and serves settings, battery, Easy-Switch and the button listener from one loop. Both sides exchange JSON lines over standard input and output; a request carries an `id` that its single reply repeats, and events of the listener carry the ID of their session. The [migration plan](plans/2026-12-22-rust-migration.md#device-protocol) lists the messages. Requests run one at a time in order, and notifications that arrive in between are queued and decoded in order.
+
+The process ends when its input closes or on SIGTERM, SIGINT or SIGHUP, and restores the buttons on each of these ways. The command line commands `devices`, `set` and `profile` do the same work in their own process.
 
 ## Hardware requests
 
-The UI uses a one-shot subprocess for scans and writes. This keeps Solaar's GTK 3 imports outside the GTK 4 process and contains HID handles. The backend sends a JSON request and waits up to 90 seconds for a JSON response. Failures become visible application errors.
+Worker threads of the window send requests and wait up to 90 seconds for the reply; the GTK thread never waits for the mouse. After that time the device process is stopped and started again with the next request, and a listening session returns through the normal reconnect. Failures become visible application errors.
 
-Discovery limits itself to supported MX Master 4 settings. Controls and numeric ranges come from the device through Solaar; unreadable settings are omitted with diagnostics. The worker avoids applying Solaar's saved settings during discovery. Writes address the selected receiver slot and construct only the requested setting and any coupled wheel settings, then validate, apply and read back the result. `haptic-play` is command-only and has no readback value. The worker bounds Solaar's optional paired-node search instead of repeating its default one-second wait; HID++ reply deadlines remain intact.
+Discovery limits itself to supported MX Master 4 settings. Controls and numeric ranges come from the device; unreadable settings are omitted with diagnostics. Writes verify the identity of the mouse, address the selected receiver slot and construct only the requested setting and any coupled wheel settings, then validate, apply and read back the result. `haptic-play` is command-only and has no readback value.
 
 The GUI applies confirmed write values to existing controls instead of running another discovery scan and rebuilding the page. Coupled wheel readbacks update related controls without issuing extra writes. A failed write invalidates uncertain values and refreshes from hardware. Saving a profile uses the existing confirmed snapshot on the background executor and does not rescan the mouse.
 
-Periodic battery reads use the serialized worker without another discovery scan. They update the battery labels and preserve the footer's last operation notice. A failed read clears the previous battery value and observation time; callbacks still require the same device identity and operation epoch.
+Periodic battery reads go through the same device process without another discovery scan. They update the battery labels and preserve the footer's last operation notice. A failed read clears the previous battery value and observation time; results still require the same device identity and operation.
 
 Profile application validates a full plan before writing. It then makes sequential hardware changes, so it cannot provide a transaction across a disconnect or device failure. Errors state how many changes completed. Profiles never snapshot or replay waveform commands.
 
 ## Event listener lifecycle
 
-Mouse integration starts only when the user enables it. `EventSession` starts the event worker, sends the selected ring/button controls and relays JSON-line events to the GUI. The worker captures the existing control reporting state, temporarily enables diversion and raw XY for selected supported buttons, and retains its HID handle for input and haptic feedback.
+Mouse integration starts only when the user enables it. `Session` then asks the device process to listen with the selected ring/button controls and relays its events. The listener writes the existing control reporting state to a private journal, temporarily enables diversion and raw XY for selected supported buttons, and uses the same handle for input and haptic feedback.
 
-Opening the action editor dismisses any current ring selection while retaining enabled integration. Saving reconciles the configuration with the active worker through its existing control-release boundary; editing does not require disabling and re-enabling integration. The editor exposes the same integration status and Enable/Disable control as the main window.
+Opening the action editor dismisses any current ring selection while retaining enabled integration. Saving reconciles the configuration with the active listener through its existing control-release boundary; editing does not require disabling and re-enabling integration. The editor exposes the same integration status and Enable/Disable control as the main window.
 
 Closing the main window hides it while integration is enabled or starting, unless `background` is explicitly false. The registered GTK window keeps the application and controller alive; launcher activation reuses that window without restarting integration. Explicit Quit uses the editor's existing unsaved-changes guard, cancels pending work, waits asynchronously for the listener's stopped/restoration callback, and then releases UI resources and exits. This does not add login autostart or automatically enable integration.
 
-Only nonprimary controls are allowed. The prior reporting flags and mapping are restored on the worker's cleanup path. Stop requests, EOF and termination use this path; a disconnected mouse or forced process loss can prevent immediate hardware restoration and may require reconnecting.
+Only nonprimary controls are allowed. The prior reporting flags and mapping are restored and confirmed on every way out. A disconnected mouse or a killed device process can prevent immediate restoration; the journal then restores them at the next connection or start. A button that another program has remapped in the meantime is left alone and reported as an ownership conflict; the other buttons are still given back.
 
-The settings worker uses HID++ software ID `0xC`; the event worker uses `0xD`, distinct from Solaar's `0xB`. These IDs separate concurrent replies, but do not prevent other tools from writing conflicting settings.
+Requests of the device process carry the HID++ software ID `0xC`, those of the one-shot commands and of the hardware check `0xE`, and each ignores replies with another one; Solaar uses `0xB`. The IDs separate concurrent replies, but do not prevent other tools from writing conflicting settings.
 
-Each event session has an identity. Old readers cannot mutate a replacement session's lifecycle or emit events into it; the GUI also checks session identity for events already queued on the GTK loop. Cleanup releases are explicitly cancelled, so disconnecting or disabling while holding the panel cannot commit a ring selection. Readiness is cleared before restoration finishes, and shutdown waits off the GTK thread.
+Each listening session has an identity, and events of an earlier one are ignored. Cleanup releases are explicitly cancelled, so disconnecting or disabling while holding the panel cannot commit a ring selection. Readiness is cleared before restoration finishes, and shutdown waits off the GTK thread. If the device process does not confirm a stop within 20 seconds it receives SIGTERM, and SIGKILL 10 seconds later.
 
-An event burst schedules one GTK idle dispatch. The queue preserves each XY packet and its order relative to button releases; summing deltas would change selection because the ring clamps movement at its radius. Listener setup addresses the selected receiver slot directly.
+An event burst wakes the GTK loop once and keeps its order. Listener setup addresses the selected receiver slot directly.
 
 ## Ring and focus
 
@@ -79,22 +90,22 @@ The existing 80 ms compositor focus handoff before input execution remains. It a
 
 The whole configuration is validated before saving or executing. Routines contain explicit steps: Niri actions, installed applications, command argument arrays, keyboard chords, text or delays. Command steps start a process without a shell and do not wait for the application to close. Their processes are reaped in the background.
 
-The ring's **Add application** picker searches visible installed desktop entries, then creates a routine and assigns it to the chosen position in the editor draft. An application step stores `{"type":"application","desktop_id":"org.example.App.desktop"}`. Execution resolves that ID through `GioUnix.DesktopAppInfo` (or the legacy `Gio.DesktopAppInfo`) and calls its launch API, preserving desktop-entry semantics without parsing an `Exec` string. A removed launcher produces an actionable error. Discovery, selection, saving and dry runs do not launch applications.
+The ring's **Add application** picker searches visible installed desktop entries, then creates a routine and assigns it to the chosen position in the editor draft. An application step stores `{"type":"application","desktop_id":"org.example.App.desktop"}`. Execution resolves that ID through GIO's application list and calls its launch API, preserving desktop-entry semantics without parsing an `Exec` string. A removed launcher produces an actionable error. Discovery, selection, saving and dry runs do not launch applications.
 
 The executor checks cancellation and its two-minute deadline between steps. Delays and native text chunks bound cancellation latency. The GUI permits one active routine and rejects repeated triggers instead of accumulating a queue. Cancellation prevents later steps; completed input and launched applications remain.
 
-On Wayland, wtype handles supported chords and Unicode text. Its input reaches only the focused window, never compositor key bindings, so desktop-level chords (Super, media, volume, brightness, Print, Alt+Tab, Alt+Grave, Alt+F4) and unsupported key codes use a lazily created evdev virtual keyboard, whose held keys are released on cancellation or errors. An already attempted native chord is not replayed through another backend. Without wtype, text replaces the clipboard using `wl-copy` then triggers paste. Imports, validation and dry runs create no virtual input device.
+On Wayland, wtype handles supported chords and Unicode text. Its input reaches only the focused window, never compositor key bindings, so desktop-level chords (Super, media, volume, brightness, Print, Alt+Tab, Alt+Grave, Alt+F4) and unsupported key codes use a lazily created uinput virtual keyboard, whose held keys are released on cancellation or errors. An already attempted native chord is not replayed through another backend. Without wtype, text replaces the clipboard using `wl-copy` then triggers paste. Imports, validation and dry runs create no virtual input device.
 
 ## Persistence and installation
 
-Hardware profiles and desktop configuration are separate versioned JSON documents under the XDG configuration root. Writes take a file lock and replace a temporary file atomically. Desktop documents are limited to 1 MiB and saved with private file permissions. No backup history or daemon is installed.
+Hardware profiles and desktop configuration are separate versioned JSON documents under the XDG configuration root. Writes take a file lock and replace a temporary file atomically. Desktop documents are limited to 1 MiB and saved with private file permissions. No backup history is kept.
 
-Setup installs into a local virtual environment with system site packages for GObject. Mouse hidraw access and optional `/dev/uinput` access have separate udev installers. Each uses active-seat `uaccess`, with a dry-run mode. The desktop launcher points directly to the checkout; no compositor configuration or login autostart is changed.
+Every file the program needs, including the 3D model, pictures and style sheets, is compiled into the binary. `scripts/package.sh` builds it and lays out an installation: `bin/`, `data/`, `fonts/`, `scripts/` and `docs/`, and for a release also `lib/` with gtk4-layer-shell and `licenses/`. The binary finds that library through its run path; it must be loaded before `libwayland-client`, because it replaces some of its functions. `install.sh` gets this folder from a release archive or from a build and only swaps it in after the program started once. Mouse hidraw access and optional `/dev/uinput` access have separate udev installers. Each uses active-seat `uaccess`, with a dry-run mode. No compositor configuration is changed, and the login service is opt-in.
 
-The npm launcher is a thin distribution boundary around the same Python modules. Its tarball includes source and assets, with no npm dependencies or install hooks. Explicit setup builds a versioned environment under the user's XDG data directory with access to system GObject bindings. The launcher forwards CLI arguments and termination signals, loads its own bundled source, and leaves device access to the existing optional installers. A readiness marker prevents an interrupted setup from being selected as a completed runtime.
+The systemd unit runs `mx4-linux gui --background`; the device process belongs to the same service. `KillMode=process` leaves applications alone that Smart Actions opened, and the device process ends because its input closes.
 
-Python runtime dependencies and optional test/development tools live in `pyproject.toml`. CI installs the project and its extras directly, checks supported Python and Node versions, native GTK demo widgets, subprocess cleanup, and installation of the actual npm archive. Release workflows build Python/npm archives with checksums after CI passes and verify release tags against the package version. Publishing remains a separate maintainer action.
+CI lints and tests on Ubuntu 24.04, the oldest supported system, including the window tests on a private Broadway display and the installer tests in a throwaway home. The release workflow builds the archive there after CI passes, checks the tag, the libraries and an installation in an empty home, and attaches the archive with its checksum to a published release.
 
 ## Verification boundaries
 
-Tests simulate device schemas, writes, protocol replies and lifecycle races. Recorded live checks separately cover Bolt discovery, exact listener reporting restoration, GTK preview and controlled native input. They do not establish actual panel press/move/release, haptic feel, physical settings behavior or Bluetooth reliability. See [validation.md](validation.md) and retain this distinction when reporting new checks.
+Tests simulate the mouse at the level of its HID reports, its protocol replies and lifecycle races. The recorded live checks were made with the Python version 0.2. They do not establish how 0.3 behaves on a real mouse, nor haptic feel, physical settings behavior or Bluetooth reliability. See [validation.md](validation.md) and retain this distinction when reporting new checks.

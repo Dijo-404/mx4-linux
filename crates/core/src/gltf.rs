@@ -410,9 +410,8 @@ impl<'a> ModelData<'a> {
         model.load_geometry(anchors)?;
         for image in &model.document.images {
             ensure!(
-                image.uri.is_none()
-                    && matches!(image.mime_type.as_deref(), Some("image/png" | "image/jpeg")),
-                "Only embedded PNG/JPEG images are supported"
+                image.uri.is_none() && image.mime_type.as_deref() == Some("image/png"),
+                "Only embedded PNG images are supported"
             );
             model.buffer_view(image.buffer_view.context("Image without embedded data")?)?;
         }
@@ -601,7 +600,7 @@ impl<'a> ModelData<'a> {
         })
     }
 
-    /// The embedded PNG or JPEG file of a texture.
+    /// The embedded PNG file of a texture.
     pub fn image_bytes(&self, texture: usize) -> Result<&'a [u8]> {
         let texture = self
             .document
