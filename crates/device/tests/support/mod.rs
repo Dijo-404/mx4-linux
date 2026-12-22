@@ -785,6 +785,12 @@ impl Sim {
 
     /// A computer with this mouse and some unrelated HID devices.
     pub fn hardware(&self) -> Hardware {
+        let sim = self.clone();
+        self.hardware_with(move || Box::new(sim.clone()))
+    }
+
+    /// The same with another transport to this mouse, which `open` returns.
+    pub fn hardware_with(&self, open: impl Fn() -> Box<dyn Transport> + 'static) -> Hardware {
         let class = tempfile::tempdir().expect("temporary directory");
         let node = |name: &str, id: &str, descriptor: &[u8]| {
             let device = class.path().join(name).join("device");
@@ -828,7 +834,7 @@ impl Sim {
             }
             // A new descriptor only sees reports from now on.
             state.inbox.clear();
-            Ok(Box::new(sim.clone()))
+            Ok(open())
         })
     }
 

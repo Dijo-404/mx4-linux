@@ -792,7 +792,9 @@ mod tests {
                 ..Request::default()
             });
             // The main loop does not run meanwhile, so the request waits in the mailbox.
-            thread::sleep(Duration::from_millis(100));
+            while test.controller.mailbox.is_empty() {
+                thread::sleep(Duration::from_millis(1));
+            }
             test.controller.stop_action();
             test.settle(|| !test.controller.action_busy());
             assert!(test.controller.message().ends_with("cancelled."));

@@ -103,7 +103,7 @@ pub struct Window {
     cancel_action: gtk::Button,
     integration_warning: adw::Banner,
     spinner: gtk::Spinner,
-    status: gtk::Label,
+    pub(crate) status: gtk::Label,
     cancel_device: gtk::Button,
     toasts: adw::ToastOverlay,
 

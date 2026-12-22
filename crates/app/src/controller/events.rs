@@ -340,7 +340,7 @@ impl Controller {
     }
 
     /// Whether the mouse has confirmed the assignments of the present context.
-    pub(super) fn assignments_current(&self) -> bool {
+    pub fn assignments_current(&self) -> bool {
         self.focus.active_revision.get() == self.focus.revision.get()
     }
 }

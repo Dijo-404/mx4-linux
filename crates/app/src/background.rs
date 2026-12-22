@@ -173,6 +173,11 @@ impl<T> Mailbox<T> {
         }
     }
 
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.letters().queue.is_empty()
+    }
+
     /// All messages queued so far, waiting for the first; `None` after [`Self::close`].
     pub async fn next(&self) -> Option<Vec<T>> {
         poll_fn(|context| {

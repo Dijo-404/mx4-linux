@@ -13,6 +13,8 @@ pub mod controller;
 pub mod desktop_cli;
 pub mod device_process;
 pub mod editor;
+#[cfg(test)]
+mod end_to_end;
 pub mod model_renderer;
 pub mod mouse_view;
 pub mod preference;
