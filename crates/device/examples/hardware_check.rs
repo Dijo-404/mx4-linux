@@ -24,12 +24,15 @@ use mx4_core::reporting::{self, OWNED_BITS, Ownership};
 use mx4_device::{
     engine::{self, Engine},
     features::{self, Capability, Setting},
-    hidpp::{DIRECT, Device, ONE_SHOT_SOFTWARE_ID},
+    hidpp::{DIRECT, Device},
     hidraw::{Hardware, Hidraw, SYSTEM_CLASS, Transport},
     receiver, thumb_wheel,
 };
 use serde_json::{Value as Json, json};
 
+/// Its own HID++ software ID, so that a one-shot command started meanwhile cannot answer the feature
+/// lookups of this check.
+pub const SOFTWARE_ID: u8 = 0x08;
 const BUTTONS: [(u16, &str); 6] = [
     (82, "middle button (press the main wheel)"),
     (83, "back button"),
@@ -84,8 +87,7 @@ fn prepare() -> Result<Guide> {
             started,
         }))
     })
-    // One-shot commands use it too, so none of them may run meanwhile.
-    .with_software_id(ONE_SHOT_SOFTWARE_ID);
+    .with_software_id(SOFTWARE_ID);
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut guide = Guide::new(
         hardware,
@@ -277,7 +279,7 @@ impl Guide {
         } else {
             "Each setting is changed for a moment and then put back. Ctrl+C stops at any time and puts everything back."
         });
-        let result = self.steps(read_only);
+        let mut result = self.steps(read_only);
         if result.is_err() && !self.before.is_null() {
             // A mouse that does not answer makes this slow.
             self.say("Putting everything back...");
@@ -287,13 +289,12 @@ impl Guide {
         self.take_events();
         // An older journal is no reason to change anything in a run that only reads.
         if !read_only {
-            self.restore_rest();
+            let compared = self.restore_rest();
             self.restore_stored();
-        }
-        let before = self.before.clone();
-        let result = result.and_then(|()| {
-            if !read_only {
-                self.step("All settings are as before", |guide| {
+            let before = self.before.clone();
+            // Also after Ctrl+C: it says whether the mouse is as before.
+            if !before.is_null() && (compared || result.is_ok()) {
+                let checked = self.step("All settings are as before", |guide| {
                     ensure!(guide.unrestored.is_empty(), "see NOT PUT BACK");
                     let after = guide.scan()?;
                     let (mut changed, mut unread) = (Vec::new(), Vec::new());
@@ -316,10 +317,10 @@ impl Guide {
                         unread.join(", ")
                     );
                     Ok(String::new())
-                })?;
+                });
+                result = result.and(checked.map(drop));
             }
-            Ok(())
-        });
+        }
         if let Err(error) = &result {
             self.failed += 1;
             self.summary.push(format!("STOPPED: {error}"));
@@ -381,7 +382,8 @@ impl Guide {
 
     /// Run one step and note how it went. Only an interruption is returned as an error.
     fn step(&mut self, name: &str, body: impl FnOnce(&mut Self) -> Result<String>) -> Result<bool> {
-        let result = body(self);
+        // Many steps ask nothing, so this is where they notice Ctrl+C.
+        let result = self.wait(Duration::ZERO).and_then(|_| body(self));
         let (word, detail) = match &result {
             Ok(detail) => ("PASS", detail.clone()),
             Err(error) if error.is::<Interrupted>() => ("STOP", String::new()),
@@ -423,7 +425,7 @@ impl Guide {
 
     fn confirm(&mut self, question: &str) -> Result<()> {
         loop {
-            let answer = self.ask(&format!("{question} [y/n]"))?;
+            let answer = self.ask(&format!("{question} Type y or n, then press [Enter]."))?;
             match answer.trim().to_lowercase().chars().next() {
                 Some('y') => return Ok(()),
                 Some('n') => bail!("you answered no"),
@@ -701,8 +703,9 @@ impl Guide {
         }
     }
 
-    /// Give back the buttons and put back every setting, also those that the mouse has lost.
-    fn restore_rest(&mut self) {
+    /// Give back the buttons and put back every setting, also those that the mouse has lost. `false`
+    /// if the mouse could not be compared with the start.
+    fn restore_rest(&mut self) -> bool {
         // A Ctrl+C has done its work; the next one ends the questions below.
         if self
             .engine
@@ -717,7 +720,7 @@ impl Guide {
         let mut compared = self.before.is_null();
         for attempt in 1..=5 {
             if compared && self.unrestored.is_empty() && !self.reporting_pending() {
-                return;
+                return true;
             }
             if attempt > 1 {
                 if may_ask {
@@ -771,7 +774,10 @@ impl Guide {
                 .map_or(String::new(), |key| format!(" --key {key}"));
             let set = |setting: Setting, value: &Json| {
                 let name = setting.name();
-                format!("mx4-linux set '{}' {name} {value}{key}", self.device_id)
+                format!(
+                    "cargo run -p mx4-linux -- set '{}' {name} {value}{key}",
+                    self.device_id
+                )
             };
             let mut command = set(original.setting, &original.value);
             // The threshold is refused in free spin.
@@ -784,6 +790,13 @@ impl Guide {
                 "NOT PUT BACK  Run this when the mouse is awake: {command}"
             ));
         }
+        if !self.unrestored.is_empty() {
+            self.summary.push(
+                "      If it says to select a mouse, take the ID from `cargo run -p mx4-linux -- devices --json`."
+                    .to_owned(),
+            );
+        }
+        compared
     }
 
     // The steps
@@ -1054,6 +1067,10 @@ impl Guide {
             self.press_everything(mouse)?;
             self.panel_motion()?;
             self.thumb_wheel()?;
+            // Before the next steps hide or excuse a setting that changed by itself.
+            if let Ok(now) = self.scan() {
+                self.find_lost(&now);
+            }
             self.step("Change a setting while listening", |guide| {
                 guide.request(json!({"op": "battery"}))?;
                 guide.change(mouse, Setting::Dpi)
@@ -1076,8 +1093,13 @@ impl Guide {
         self.step("The buttons are native again", |guide| {
             let now = guide.owned_reporting()?;
             let before = native.context("the state before is unknown")?;
+            // Switching off also clears a diversion that another program had left behind.
+            let given_back = now
+                .iter()
+                .zip(&before)
+                .all(|((_, now), (_, before))| now & !before == 0);
             ensure!(
-                now == before,
+                given_back,
                 "before {before:x?}, now {now:x?} (control or 0 for the thumb wheel, flags)"
             );
             let journal = Ownership::acquire(&guide.identity, &guide.journals)?;

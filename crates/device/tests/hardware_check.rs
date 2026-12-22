@@ -13,7 +13,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
     time::Duration,
@@ -22,13 +22,17 @@ use std::{
 use anyhow::Result;
 use hardware_check::Guide;
 use mx4_core::reporting::Ownership;
-use mx4_device::hidraw::Connection::{Bluetooth, Bolt};
+use mx4_device::{
+    hidpp::{ONE_SHOT_SOFTWARE_ID, SOFTWARE_ID},
+    hidraw::Connection::{Bluetooth, Bolt},
+};
 use serde_json::Value as Json;
 use support::{Fault, IDENTITY, Sim, Sleep, State};
 
 /// What was printed, and the keyboard of a user who presses Enter once more after every step.
+/// The number counts the bytes that the user has read and reacted to.
 #[derive(Clone)]
-struct Screen(Arc<Mutex<String>>, Arc<PipeWriter>);
+struct Screen(Arc<Mutex<String>>, Arc<PipeWriter>, Arc<AtomicUsize>);
 
 impl Screen {
     fn text(&self) -> String {
@@ -50,14 +54,22 @@ impl Write for Screen {
         Ok(bytes.len())
     }
 
+    /// Go on when the user has reacted, so that no test depends on who is faster.
     fn flush(&mut self) -> io::Result<()> {
+        let length = self.text().len();
+        for _ in 0..5000 {
+            if self.2.load(Ordering::Acquire) >= length {
+                break;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
         Ok(())
     }
 }
 
 /// Do what a line on the screen asks for.
 fn obey(line: &str, sim: &Sim, keyboard: &mut PipeWriter) -> io::Result<()> {
-    if line.contains("[y/n]") {
+    if line.contains("Type y or n") {
         return keyboard.write_all(b"y\n");
     }
     if line.starts_with("Switch the mouse ON") {
@@ -151,7 +163,11 @@ fn check_in(
     let before = sim.lock().mouse.to_recording();
     let (input, mut keyboard) = io::pipe()?;
     let (signals, mut signal) = io::pipe()?;
-    let screen = Screen(Arc::default(), Arc::new(keyboard.try_clone()?));
+    let screen = Screen(
+        Arc::default(),
+        Arc::new(keyboard.try_clone()?),
+        Arc::default(),
+    );
     let done = AtomicBool::new(false);
     let passed = thread::scope(|scope| {
         let user = || -> io::Result<()> {
@@ -172,6 +188,7 @@ fn check_in(
                         }
                         None => obey(line, sim, &mut keyboard)?,
                     }
+                    screen.2.store(read, Ordering::Release);
                 }
                 thread::sleep(Duration::from_millis(1));
             }
@@ -263,8 +280,25 @@ fn ctrl_c_puts_everything_back() -> Result<()> {
         assert!(outcome.screen.contains("STOPPED: Interrupted"), "{line}");
         assert_eq!(outcome.after, outcome.before, "{line}: {}", outcome.screen);
         assert!(!outcome.journal_left, "{line}");
+        let restored = "PASS  All settings are as before";
+        assert!(outcome.screen.contains(restored), "{}", outcome.screen);
+        if line.starts_with("PASS") {
+            let next = "STOP  SmartShift is refused in free spin";
+            assert!(outcome.screen.contains(next), "{}", outcome.screen);
+            assert!(!outcome.screen.contains("PASS  dpi"), "{}", outcome.screen);
+        }
     }
     Ok(())
+}
+
+#[test]
+fn the_check_has_a_software_id_of_its_own() {
+    let own = hardware_check::SOFTWARE_ID;
+    assert!(![SOFTWARE_ID, ONE_SHOT_SOFTWARE_ID].contains(&own));
+    assert!(
+        (8..16).contains(&own),
+        "without the high bit it is a notification"
+    );
 }
 
 #[test]
@@ -284,8 +318,10 @@ fn a_setting_that_does_not_go_back_is_tried_again_and_then_named() -> Result<()>
     let sim = Sim::new(Bolt);
     sim.lock().fail(0x2201, 0x30, 1, 99, Fault::LoseRequest);
     let outcome = check(&sim, false, None)?;
-    let command = r#"mx4-linux set '["/dev/hidraw7",2]' dpi 1000"#;
+    let command = r#"cargo run -p mx4-linux -- set '["/dev/hidraw7",2]' dpi 1000"#;
     assert!(outcome.screen.contains(command), "{}", outcome.screen);
+    let hint = "take the ID from `cargo run -p mx4-linux -- devices --json`";
+    assert_eq!(outcome.screen.matches(hint).count(), 1);
     Ok(())
 }
 
@@ -368,7 +404,7 @@ fn a_threshold_is_put_back_although_the_wheel_is_in_free_spin() -> Result<()> {
         let screen = &outcome.screen;
         assert!(!outcome.passed);
         assert_eq!(outcome.after == outcome.before, lost == 1, "{screen}");
-        let set = r#"mx4-linux set '["/dev/hidraw7",2]'"#;
+        let set = r#"cargo run -p mx4-linux -- set '["/dev/hidraw7",2]'"#;
         let command =
             format!("{set} scroll-ratchet 2 && {set} smart-shift 18 && {set} scroll-ratchet 1");
         assert_eq!(screen.matches(&command).count(), commands, "{screen}");
@@ -420,6 +456,26 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     let line = "FAIL  dpi changed from 1000 to 3000";
     assert!(outcome.screen.contains(line), "{}", outcome.screen);
     assert_eq!(outcome.after, outcome.before);
+
+    // Also in a complete run, where a later step writes the resolution and the mouse is switched off.
+    let sim = Sim::new(Bolt);
+    let twist = answer("PASS  force-sensing", |state| state.mouse.dpi = 2000, "");
+    let outcome = check(&sim, false, [twist])?;
+    let screen = &outcome.screen;
+    let line = "FAIL  dpi changed from 1000 to 2000";
+    assert!(screen.contains(line), "{screen}");
+    assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+    assert_eq!(outcome.after, outcome.before, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_diversion_left_by_another_program_may_be_gone_afterwards() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.control(82).reporting = 1;
+    let outcome = check(&sim, false, None)?;
+    assert!(outcome.passed, "{}", outcome.screen);
+    assert_eq!(sim.lock().mouse.control(82).reporting, 0);
     Ok(())
 }
 
