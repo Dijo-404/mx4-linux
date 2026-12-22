@@ -331,8 +331,18 @@ impl Controller {
     }
 
     /// The session ended with this outcome.
-    pub(super) fn stop_finished(&self, restored: Option<bool>) {
+    pub(super) fn stopped(&self, restored: Option<bool>) {
+        self.abandon_input();
+        self.stop_context();
+        // Before the message: the window shows both together.
         self.integration.restoration_confirmed.set(restored);
+        self.notify(if restored == Some(true) {
+            self.error().unwrap_or_else(|| {
+                "Mouse integration disabled. Previous button behavior restored.".to_owned()
+            })
+        } else {
+            "Mouse integration stopped; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.".to_owned()
+        });
         for (_, stopped) in self.integration.waiters.take() {
             stopped(restored);
         }
