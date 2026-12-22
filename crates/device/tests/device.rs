@@ -890,6 +890,10 @@ fn easy_switch_reads_names_and_never_writes_them() -> Result<()> {
         (0, "   ".into()),
     ];
     let mut dev = sim.device();
+    // Invisible tag characters.
+    let tagged = std::mem::replace(&mut sim.lock().mouse.hosts[0].1, "PC\u{E0041}".into());
+    assert_eq!(features::easy_switch(&mut dev)?.hosts[0].name, "Computer 1");
+    sim.lock().mouse.hosts[0].1 = tagged;
     let channels = features::easy_switch(&mut dev)?;
     assert_eq!(
         (channels.supported, channels.count, channels.current),
