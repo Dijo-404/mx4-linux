@@ -23,6 +23,8 @@ use mx4_device::{
 };
 use serde_json::{Value as Json, json};
 
+use crate::application::{self, Options};
+
 const DOCS_URL: &str =
     "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
 /// Solaar's distribution package ships the second one; either grants hidraw access at every boot.
@@ -43,6 +45,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the native GTK 4 control panel (default)
+    Gui {
+        /// Preview without accessing hardware
+        #[arg(long)]
+        demo: bool,
+        /// Start hidden and resume integration saved by Enable (for login autostart)
+        #[arg(long)]
+        background: bool,
+    },
     /// Read MX Master 4 devices and supported settings
     Devices {
         /// Machine-readable output
@@ -74,7 +85,20 @@ enum Command {
 }
 
 pub fn main() -> ExitCode {
-    match run(Cli::parse().command) {
+    let command = Cli::parse().command;
+    if let Some(Command::Gui {
+        demo: true,
+        background,
+    }) = command
+    {
+        return application::run(Options {
+            demo: true,
+            background,
+            ..Options::default()
+        })
+        .into();
+    }
+    match run(command) {
         Ok(output) => match io::stdout().write_all(output.as_bytes()) {
             Ok(()) => ExitCode::SUCCESS,
             // For example `mx4-linux devices | head -1`.
@@ -92,9 +116,11 @@ fn run(command: Option<Command>) -> Result<String> {
     // For these commands this process is the device process.
     let engine = || Engine::new(Hardware::system(), reporting::reporting_dir(), io::sink());
     match command {
-        // CONNECTION POINT: `gui` (also without a command), `ring`, `actions` and `profile` belong to
-        // the window and the desktop configuration.
-        None => bail!("The Rust version of the window is not ready yet."),
+        // CONNECTION POINT: only the preview runs until the window can use the mouse. `gui` without
+        // --demo (also without a command), `ring`, `actions` and `profile` are still missing.
+        None | Some(Command::Gui { .. }) => {
+            bail!("The Rust version of the window is not ready yet.")
+        }
         Some(Command::Device) => {
             engine::serve()?;
             Ok(String::new())
