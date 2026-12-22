@@ -1,5 +1,3 @@
-//! The edited routines as text, without any widget.
-
 use std::collections::HashSet;
 
 use anyhow::{Context, Result, anyhow};
@@ -9,7 +7,6 @@ use mx4_core::config::{
 };
 use serde_json::{Value, json};
 
-/// The step kinds that the builder can edit. Others need the JSON view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StepKind {
     Shortcut,
@@ -21,7 +18,6 @@ pub(super) enum StepKind {
 }
 
 impl StepKind {
-    /// In the order of the list that adds a step.
     pub const ALL: [Self; 6] = [
         Self::Shortcut,
         Self::Command,
@@ -42,7 +38,6 @@ impl StepKind {
         }
     }
 
-    /// What a new step holds; `None` if the user has to choose an application first.
     pub fn example(self) -> Option<StepForm> {
         let value = match self {
             Self::Shortcut => "CTRL + C".to_owned(),
@@ -59,12 +54,10 @@ impl StepKind {
     }
 }
 
-/// One step as the user types it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StepForm {
     pub kind: StepKind,
     pub value: String,
-    /// The arguments of a niri action.
     pub extra: String,
 }
 
@@ -74,7 +67,6 @@ impl StepForm {
         Self { kind, value, extra }
     }
 
-    /// One line for the closed row.
     pub fn summary(&self) -> String {
         let mut text = self.value.replace('\n', " ↵ ");
         if self.kind == StepKind::Delay {
@@ -87,7 +79,6 @@ impl StepForm {
     }
 }
 
-/// How the steps of a draft are edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Steps {
     Form(Vec<StepForm>),
@@ -95,7 +86,6 @@ pub(super) enum Steps {
 }
 
 impl Steps {
-    /// Fields for the builder, or JSON if it does not know one of the steps.
     pub fn of(steps: &[Step]) -> Result<Self> {
         Ok(match steps.iter().map(step_form).collect() {
             Some(forms) => Self::Form(forms),
@@ -103,7 +93,6 @@ impl Steps {
         })
     }
 
-    /// The steps as raw JSON, not validated yet.
     pub fn value(&self) -> Result<Value> {
         match self {
             Self::Json(text) => Ok(serde_json::from_str(text)?),
@@ -123,7 +112,6 @@ impl Steps {
 pub(super) struct Draft {
     pub id: String,
     pub label: String,
-    /// Empty for every application.
     pub app_id: String,
     pub steps: Steps,
 }
@@ -138,7 +126,6 @@ impl Draft {
         })
     }
 
-    /// For the lists of routines.
     pub fn title(&self) -> &str {
         if self.label.is_empty() {
             "Untitled routine"
@@ -148,19 +135,15 @@ impl Draft {
     }
 }
 
-/// The drafts by the action IDs that the edited document uses, which has an action for each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Drafts(pub IndexMap<String, Draft>);
 
-/// A draft that cannot be saved, so that the editor can show it.
 #[derive(Debug)]
 pub(super) struct DraftError {
-    /// The key of the draft.
     pub action_id: String,
     pub message: String,
 }
 
-/// Where the user has to correct a draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Field {
     Name,
@@ -177,18 +160,15 @@ impl Drafts {
             .map(Self)
     }
 
-    /// The key of the first draft.
     pub fn first(&self) -> Option<&str> {
         self.0.keys().next().map(String::as_str)
     }
 
-    /// The routine that takes over the ring positions of a deleted one.
     pub fn fallback(&self, action_id: &str) -> Option<&str> {
         let mut keys = self.0.keys().map(String::as_str);
         keys.find(|key| *key != action_id)
     }
 
-    /// Add a routine under the first free `prefix-NUMBER`, also to the document, and return its key.
     pub fn add(
         &mut self,
         config: &mut Config,
@@ -215,7 +195,6 @@ impl Drafts {
         Ok(id)
     }
 
-    /// What is wrong with a draft, for the message next to the field.
     pub fn check(&self, config: &Config, key: &str) -> Result<(), (Field, String)> {
         let Some(draft) = self.0.get(key) else {
             return Ok(());
@@ -247,7 +226,6 @@ impl Drafts {
         Err((field, message.to_owned()))
     }
 
-    /// The document with all drafts, their renames followed in every assignment and profile.
     pub fn candidate(&self, config: &Config) -> Result<Config, DraftError> {
         let mut candidate = config.clone();
         candidate.actions.clear();
@@ -282,7 +260,6 @@ impl Drafts {
     }
 }
 
-/// The message without the introduction that only makes sense for a whole file.
 pub(super) fn reason(error: &anyhow::Error) -> String {
     let text = error.to_string();
     match text.strip_prefix("Invalid desktop configuration: ") {
@@ -291,8 +268,6 @@ pub(super) fn reason(error: &anyhow::Error) -> String {
     }
 }
 
-/// Steps that were not edited stay exactly as the file has them: the form would add an empty list
-/// of niri arguments, for example, and saving would then replace what others changed meanwhile.
 fn steps_value(config: &Config, key: &str, draft: &Draft) -> Result<Value> {
     if let Some(action) = config.actions.get(key)
         && Steps::of(&action.steps)? == draft.steps
@@ -302,8 +277,6 @@ fn steps_value(config: &Config, key: &str, draft: &Draft) -> Result<Value> {
     draft.steps.value()
 }
 
-/// Validate a draft as the only action of the document, so that neither the unfinished renames of
-/// others nor the limit of actions interfere. Its icon, adjustment and toggle steps are kept.
 fn finish(config: &Config, key: &str, draft: &Draft, steps: Value) -> Result<Action> {
     let action = config.actions.get(key);
     let mut action = action.cloned().context("The routine no longer exists.")?;
@@ -326,7 +299,6 @@ fn finish(config: &Config, key: &str, draft: &Draft, steps: Value) -> Result<Act
     action.context("The routine no longer exists.")
 }
 
-/// Change the assignments of the document and of every profile.
 fn each_assignment(
     config: &mut Config,
     mut change: impl FnMut(&mut Vec<String>, &mut ButtonBindings, &mut Option<RingGroups>),
@@ -346,8 +318,7 @@ fn each_assignment(
     }
 }
 
-/// Represent a step as editable text without changing its data; `None` if the builder cannot.
-pub(super) fn step_form(step: &Step) -> Option<StepForm> {
+fn step_form(step: &Step) -> Option<StepForm> {
     let (kind, value) = match step {
         Step::Shortcut { keys } => (StepKind::Shortcut, keys.join(" + ")),
         Step::Command { argv } => (StepKind::Command, join_command(argv)),
@@ -366,9 +337,7 @@ pub(super) fn step_form(step: &Step) -> Option<StepForm> {
     Some(StepForm::new(kind, value))
 }
 
-/// Parse a form. Command text becomes literal arguments, never a shell command. The result is raw
-/// JSON, so that `Config::from_value` reports its mistakes as before.
-pub(super) fn form_step(form: &StepForm) -> Result<Value> {
+fn form_step(form: &StepForm) -> Result<Value> {
     let value = &form.value;
     Ok(match form.kind {
         StepKind::Shortcut => {
@@ -392,7 +361,6 @@ pub(super) fn form_step(form: &StepForm) -> Result<Value> {
     })
 }
 
-/// The inverse of [`split_command`].
 fn join_command(arguments: &[String]) -> String {
     let safe = |byte: u8| byte.is_ascii_alphanumeric() || b"_@%+=:,./-".contains(&byte);
     let quote = |argument: &String| {
@@ -406,7 +374,6 @@ fn join_command(arguments: &[String]) -> String {
     arguments.join(" ")
 }
 
-/// The starting points for a new routine.
 pub(super) const TEMPLATES: [&str; 4] = [
     "Keyboard shortcut",
     "Open application",
@@ -414,7 +381,6 @@ pub(super) const TEMPLATES: [&str; 4] = [
     "Multiple steps",
 ];
 
-/// The ID prefix, name and steps of a template; `None` if the user has to choose an application.
 pub(super) fn template(index: usize) -> Option<(&'static str, &'static str, Vec<Step>)> {
     let control = |key: &str| Step::Shortcut {
         keys: vec!["CTRL".to_owned(), key.to_owned()],
@@ -435,7 +401,6 @@ pub(super) fn template(index: usize) -> Option<(&'static str, &'static str, Vec<
     })
 }
 
-/// Remove a routine: ring positions fall back to `fallback`, bindings and group entries go away.
 pub(super) fn remove_action(config: &mut Config, action_id: &str, fallback: &str) {
     config.actions.shift_remove(action_id);
     each_assignment(config, |ring, bindings, groups| {
@@ -452,15 +417,13 @@ pub(super) fn remove_action(config: &mut Config, action_id: &str, fallback: &str
     });
 }
 
-/// Apply only the fields edited here onto the latest file: bound routines and the command line may
-/// have changed others since the editor opened. The caller validates the result.
 pub(super) fn merge(document: &mut Config, candidate: &Config, opened: &Config) -> Result<()> {
     let (Value::Object(mut latest), Value::Object(candidate), Value::Object(opened)) = (
         serde_json::to_value(&*document)?,
         serde_json::to_value(candidate)?,
         serde_json::to_value(opened)?,
     ) else {
-        return Ok(()); // A `Config` is always an object.
+        return Ok(());
     };
     for key in opened.keys().filter(|key| !candidate.contains_key(*key)) {
         latest.shift_remove(key);
@@ -661,7 +624,6 @@ mod tests {
             "label": "Work", "app_id": "*", "ring": default_config().ring,
             "button_bindings": {}, "ring_button": null,
         }}}));
-        // Python wrote an empty list as soon as such a routine was selected.
         config.actions["overview"].steps = vec![Step::Niri {
             action: "toggle-overview".to_owned(),
             args: None,

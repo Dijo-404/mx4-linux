@@ -1,5 +1,3 @@
-//! The editor as a user operates it, on a private display. `draft.rs` tests the document itself.
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -38,7 +36,6 @@ impl std::ops::Deref for Opened {
     }
 }
 
-/// An editor for the default document with some other `fields`.
 fn open(fields: Value) -> Opened {
     let directory = tempfile::tempdir().unwrap();
     let store = DesktopConfigStore::new(directory.path().join("desktop.json"));
@@ -88,7 +85,6 @@ impl Opened {
         self.saved() == self.opened
     }
 
-    /// What Save would write.
     fn result(&self) -> Config {
         let candidate = self.drafts.borrow().candidate(&self.config.borrow());
         let candidate = candidate.map_err(|error| error.message).unwrap();
@@ -96,7 +92,6 @@ impl Opened {
         candidate
     }
 
-    /// Choose a routine in a list as the user does. `special` entries come first in it.
     fn choose(&self, dropdown: &gtk::DropDown, special: usize, action_id: &str) {
         select(dropdown, Some(self.position(action_id).unwrap() + special));
     }
@@ -149,7 +144,6 @@ impl Opened {
     }
 }
 
-/// The first widget of a type below `widget` that matches.
 fn find<T: IsA<gtk::Widget>>(widget: &gtk::Widget, matches: &dyn Fn(&T) -> bool) -> Option<T> {
     let mut child = widget.first_child();
     while let Some(widget) = child {
@@ -162,7 +156,6 @@ fn find<T: IsA<gtk::Widget>>(widget: &gtk::Widget, matches: &dyn Fn(&T) -> bool)
     None
 }
 
-/// Click the button with this label or tooltip.
 #[track_caller]
 fn click(widget: &gtk::Widget, name: &str) {
     let named = |button: &gtk::Button| {
@@ -357,7 +350,6 @@ fn names_reach_the_preview_and_the_lists_without_losing_a_selection() {
             (label(0).as_str(), ring.preview.selected()),
             ("My shortcut", Some(0))
         );
-        // It can be assigned before the first save.
         editor.choose(editor.button(86), 2, &added);
         let result = editor.result();
         assert_eq!(result.button_bindings[&86], added);
@@ -560,7 +552,6 @@ fn a_failed_save_keeps_the_drafts_and_can_be_repeated() {
         assert_eq!(*editor.drafts.borrow(), drafts);
         assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
 
-        // Meanwhile a routine or the command line changed another field.
         let mut latest = default_config();
         latest.adapt_to_app = Some(false);
         fs::write(&path, serde_json::to_string(&latest).unwrap()).unwrap();
@@ -583,7 +574,6 @@ fn unsaved_changes_are_only_discarded_after_a_question() {
         click(question.upcast_ref(), "Keep editing");
         pump(|| editor.close_question().is_none());
         assert!(editor.visible() && editor.dirty());
-        // Closing again answers an open question like Escape does.
         editor.close();
         editor.close();
         pump(|| editor.close_question().is_none());
@@ -612,7 +602,6 @@ fn applications_are_found_by_name_id_and_description() {
         ring.add_application.emit_clicked();
         assert!(row.get_visible());
         let list = applications(&ring.application_box);
-        // The dropdown of positions has a search entry too.
         let search = find(
             ring.application_box.upcast_ref(),
             &|entry: &gtk::SearchEntry| {
@@ -639,7 +628,6 @@ fn applications_are_found_by_name_id_and_description() {
 
         activate(&list, 1);
         assert_eq!(editor.config.borrow().ring[2], "application-1");
-        // The position runs the application, not the group that it had.
         let groups = json!(editor.config.borrow().ring_groups);
         assert_eq!(groups, json!({"5": ["paste"]}));
         assert_eq!(
@@ -730,7 +718,6 @@ fn a_late_choice_of_an_application_is_ignored() {
         ];
         for (number, leave) in leaves.into_iter().enumerate() {
             editor.select("terminal");
-            // The last one is inside the step that goes away.
             editor.click(if number == 2 {
                 "Choose application"
             } else {
@@ -774,7 +761,6 @@ fn it_opens_at_the_button_or_at_the_routine_that_it_runs() {
     });
 }
 
-/// GTK draws an icon button square and a window with its background only by their own classes.
 #[test]
 #[ignore = "needs a display"]
 fn styled_widgets_keep_the_classes_of_gtk() {
@@ -880,7 +866,6 @@ fn the_window_owns_one_editor_and_forgets_it_when_it_closes() {
         window.open_editor(Some(83), EditorPage::Actions).unwrap();
         assert_eq!(editors().len(), 1);
         let editor = editors().remove(0);
-        // The preview has no integration to enable.
         let enable = find(editor.upcast_ref(), &|button: &gtk::Button| {
             button.label().is_some_and(|label| label == "Enable")
         });
@@ -900,8 +885,6 @@ fn the_window_owns_one_editor_and_forgets_it_when_it_closes() {
     });
 }
 
-/// After an error, while busy and while reconnecting. A pending reconnect is still enabled, so
-/// Disable must stay possible to cancel it.
 #[test]
 fn integration_can_be_retried_and_disabled_when_that_is_possible() {
     for ((active, starting, stopping, can_enable), (label, sensitive)) in [

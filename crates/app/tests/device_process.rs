@@ -1,5 +1,3 @@
-//! The real device process, with requests that never look for a mouse.
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc;
@@ -9,7 +7,6 @@ use mx4_core::storage::file_lock;
 use mx4_linux::device_process::{DeviceMessage, DeviceProcess};
 use serde_json::json;
 
-/// A state directory of this test in place of the user's.
 const STATE: &str = concat!(env!("CARGO_TARGET_TMPDIR"), "/device-process");
 
 fn command() -> Command {
@@ -33,7 +30,6 @@ fn it_answers_restarts_and_ends_when_told() {
         assert_eq!(process.request(json!({"op": "stop"})).unwrap()["ok"], true);
         let error = process.request(json!({"op": "configure"})).unwrap_err();
         assert_eq!(error.to_string(), "Mouse integration is not running.");
-        // Refused before the mouse is looked for.
         let id = process.send(json!({"op": "listen"})).unwrap();
         let refused = messages.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(matches!(refused, DeviceMessage::Refused { id: refused, .. } if refused == id));
@@ -42,7 +38,6 @@ fn it_answers_restarts_and_ends_when_told() {
     }
     process.request(json!({"op": "stop"})).unwrap();
 
-    // Its lock is taken now, but a command in the terminal still gets its answer.
     let lock = Path::new(STATE).join("mx4-linux/reporting/device.lock");
     assert!(file_lock(&lock, false).is_err());
     let one_shot = || {

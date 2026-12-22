@@ -1,5 +1,3 @@
-//! The command line: the window by default, and commands for scripts and diagnosis.
-
 use std::{
     env,
     ffi::{CString, OsStr},
@@ -38,7 +36,6 @@ use crate::{
 
 const DOCS_URL: &str =
     "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
-/// Solaar's distribution package ships the second one; either grants hidraw access at every boot.
 const UDEV_RULES: [&str; 4] = [
     "etc/udev/rules.d/70-mx4-linux.rules",
     "etc/udev/rules.d/42-logitech-unify-permissions.rules",
@@ -46,12 +43,10 @@ const UDEV_RULES: [&str; 4] = [
     "usr/lib/udev/rules.d/42-logitech-unify-permissions.rules",
 ];
 
-/// Held by commands that talk to the mouse next to the window; see [`process_lock`].
 const ONE_SHOT_LOCK: &str = "one-shot.lock";
 
-/// MX Master 4 controls for Linux
 #[derive(Parser)]
-#[command(name = "mx4-linux", version)]
+#[command(name = "mx4-linux", version, about = "MX Master 4 controls for Linux")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -59,84 +54,91 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open the native GTK 4 control panel (default)
+    #[command(about = "Open the native GTK 4 control panel (default)")]
     Gui {
-        /// Preview without accessing hardware
-        #[arg(long)]
+        #[arg(long, help = "Preview without accessing hardware")]
         demo: bool,
-        /// Start hidden and resume integration saved by Enable (for login autostart)
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Start hidden and resume integration saved by Enable (for login autostart)"
+        )]
         background: bool,
     },
-    /// Open Actions Ring for the focused application (also usable in a desktop key binding)
+    #[command(
+        about = "Open Actions Ring for the focused application (also usable in a desktop key binding)"
+    )]
     Ring {
-        /// Select actions without executing them
-        #[arg(long)]
+        #[arg(long, help = "Select actions without executing them")]
         preview: bool,
     },
-    /// Configure, inspect and run Smart Actions
+    #[command(about = "Configure, inspect and run Smart Actions")]
     Actions {
         #[command(subcommand)]
         command: Actions,
     },
-    /// Read MX Master 4 devices and supported settings
+    #[command(about = "Read MX Master 4 devices and supported settings")]
     Devices {
-        /// Machine-readable output
-        #[arg(long)]
+        #[arg(long, help = "Machine-readable output")]
         json: bool,
     },
-    /// Check Logitech device access
+    #[command(about = "Check Logitech device access")]
     Doctor {
-        /// Machine-readable output
-        #[arg(long)]
+        #[arg(long, help = "Machine-readable output")]
         json: bool,
     },
-    /// Apply one setting to a selected mouse
+    #[command(about = "Apply one setting to a selected mouse")]
     Set {
-        /// Device ID from devices --json
+        #[arg(help = "Device ID from devices --json")]
         device: String,
-        /// Setting name from devices --json
+        #[arg(help = "Setting name from devices --json")]
         setting: String,
-        /// JSON boolean/integer, e.g. true or 1600; choice IDs are numeric
-        #[arg(allow_negative_numbers = true)]
+        #[arg(
+            allow_negative_numbers = true,
+            help = "JSON boolean/integer, e.g. true or 1600; choice IDs are numeric"
+        )]
         value: String,
-        /// Button ID for a button assignment
-        #[arg(long, allow_negative_numbers = true)]
+        #[arg(
+            long,
+            allow_negative_numbers = true,
+            help = "Button ID for a button assignment"
+        )]
         key: Option<i64>,
     },
-    /// Save, list, or apply local profiles
+    #[command(about = "Save, list, or apply local profiles")]
     Profile {
         action: ProfileAction,
         name: Option<String>,
-        /// Select device ID; optional when one mouse is online
-        #[arg(long)]
+        #[arg(long, help = "Select device ID; optional when one mouse is online")]
         device: Option<String>,
     },
-    /// Serve the mouse to the window over standard input and output
-    #[command(hide = true)]
+    #[command(
+        hide = true,
+        about = "Serve the mouse to the window over standard input and output"
+    )]
     Device {
-        /// Serve a single command, maybe next to the device process of the window
-        #[arg(long)]
+        #[arg(
+            long,
+            help = "Serve a single command, maybe next to the device process of the window"
+        )]
         one_shot: bool,
     },
 }
 
 #[derive(Subcommand)]
 enum Actions {
-    /// List available action IDs
+    #[command(about = "List available action IDs")]
     List,
-    /// Print the configuration or one action
+    #[command(about = "Print the configuration or one action")]
     Show { id: Option<String> },
-    /// Execute a routine in the focused application
+    #[command(about = "Execute a routine in the focused application")]
     Run {
         id: String,
-        /// Validate and print steps without running them
-        #[arg(long)]
+        #[arg(long, help = "Validate and print steps without running them")]
         dry_run: bool,
     },
-    /// Import a desktop configuration JSON file
+    #[command(about = "Import a desktop configuration JSON file")]
     Import { path: PathBuf },
-    /// Validate a desktop configuration JSON file
+    #[command(about = "Validate a desktop configuration JSON file")]
     Validate { path: PathBuf },
 }
 
@@ -147,7 +149,6 @@ enum ProfileAction {
     Apply,
 }
 
-/// The options for the window or the ring, or the command to run in the terminal.
 fn window_options(command: Option<Command>) -> Result<Options, Command> {
     match command {
         None => Ok(Options::default()),
@@ -173,7 +174,6 @@ pub fn main() -> ExitCode {
     match run(command) {
         Ok(output) => match io::stdout().write_all(output.as_bytes()) {
             Ok(()) => ExitCode::SUCCESS,
-            // For example `mx4-linux devices | head -1`.
             Err(_) => ExitCode::FAILURE,
         },
         Err(error) => {
@@ -183,9 +183,7 @@ pub fn main() -> ExitCode {
     }
 }
 
-/// Execute a command and return what to print.
 fn run(command: Command) -> Result<String> {
-    // These commands talk to the mouse themselves, maybe next to a running device process.
     let engine = || {
         let directory = reporting::reporting_dir();
         let lock = process_lock(&directory, ONE_SHOT_LOCK);
@@ -206,8 +204,7 @@ fn run(command: Command) -> Result<String> {
             } else {
                 ("device.lock", SOFTWARE_ID)
             };
-            // The process of a window that has just closed may still finish a scan. Wait before
-            // `serve` blocks SIGTERM, so that the new window can still end this process.
+            // Before `serve` blocks SIGTERM, so that a waiting process can still be ended.
             let _lock = process_lock(&reporting::reporting_dir(), lock);
             engine::serve(software_id)?;
             Ok(String::new())
@@ -267,8 +264,6 @@ fn actions(store: &DesktopConfigStore, command: &Actions) -> Result<Json> {
 
 fn profile(action: ProfileAction, name: Option<&str>, device: Option<&str>) -> Result<Json> {
     let store = ProfileStore::default();
-    // Not the engine of this process: only a process of its own can be given up when it hangs.
-    // The window keeps `device.lock` as long as it runs, so this must be a one-shot process.
     let backend = Backend::new(
         Arc::new(DeviceProcess::one_shot()),
         RememberedSettingsStore::default(),
@@ -281,10 +276,8 @@ fn profile(action: ProfileAction, name: Option<&str>, device: Option<&str>) -> R
     }
 }
 
-/// Wait for other processes of the same kind: they share a software ID, so one could take the reply to
-/// another one's feature lookup for its own and then write to the wrong feature.
+// Processes with the same software ID would take each other's replies from the mouse.
 fn process_lock(directory: &Path, name: &str) -> Option<FileLock> {
-    // Talking to the mouse needs no writable state, so go on without the lock.
     storage::private_dir(directory).ok()?;
     storage::file_lock(&directory.join(name), true).ok()
 }
@@ -338,7 +331,6 @@ fn set(
         let key = key.and_then(|key| u16::try_from(key).ok());
         let confirmed = serde_json::from_value::<WriteReply>(reply.clone())?.confirmed(setting);
         if let Err(error) = remembered.update_confirmed(identity, confirmed, key) {
-            // The mouse did change, so this is only a side note.
             reply["remember_error"] = error.to_string().into();
         }
     }
@@ -384,7 +376,6 @@ fn describe_devices(scan: &Json) -> String {
     text
 }
 
-/// A value as 0.2 printed it, for scripts that read this output.
 fn plain(value: &Json) -> String {
     match value {
         Json::Null => "None".to_owned(),
@@ -402,7 +393,6 @@ fn plain(value: &Json) -> String {
     }
 }
 
-/// Check the access to the mouse without opening it. `root` is the file system root.
 fn doctor(root: &Path, exe: &Path) -> Json {
     let mut names: Vec<_> = fs::read_dir(root.join("sys/class/hidraw"))
         .into_iter()
@@ -435,7 +425,6 @@ fn doctor(root: &Path, exe: &Path) -> Json {
         })
         .collect();
     let rule = UDEV_RULES.iter().find(|rule| root.join(rule).exists());
-    // Beside the program in a source checkout and in an installed release.
     let script = exe
         .ancestors()
         .map(|directory| directory.join("scripts/install-udev-rule.sh"))
@@ -471,7 +460,6 @@ fn is_solaar_running(proc: &Path) -> bool {
         })
         .filter_map(|entry| fs::read(entry.path().join("cmdline")).ok())
         .any(|cmdline| {
-            // Covers /usr/bin/solaar and python3 /usr/bin/solaar.
             let mut arguments = cmdline.split(|byte| *byte == 0).take(2);
             arguments.any(|argument| {
                 Path::new(OsStr::from_bytes(argument)).file_name() == Some(OsStr::new("solaar"))
@@ -536,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn arguments_are_those_of_the_python_version() {
+    fn arguments_are_parsed_or_refused() {
         let parse = |line: &str| Cli::try_parse_from(line.split(' '));
         assert!(matches!(
             parse("mx4-linux set [1] reprogrammable-keys 86 --key 83").map(|cli| cli.command),
@@ -657,7 +645,6 @@ mod tests {
             });
             assert!(receiver.recv()?);
         }
-        // Without a usable state directory the process still runs.
         assert!(process_lock(Path::new("/dev/null/state"), "device.lock").is_none());
         Ok(())
     }
@@ -756,7 +743,7 @@ mod tests {
         )?;
         file(
             &root.join("proc/10/cmdline"),
-            b"python3\0-m\0mx4_linux.event_worker\0solaar\0",
+            b"python3\0-m\0editor\0solaar\0",
         )?;
         assert!(!is_solaar_running(&root.join("proc")));
         file(

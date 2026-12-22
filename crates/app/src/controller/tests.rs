@@ -1,6 +1,3 @@
-//! The controller with a recorded device, a fake niri and virtual time: the cases of
-//! `test_desktop_controller.py`. No action types: every one launches a fake application.
-
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -11,6 +8,7 @@ use mx4_core::profiles::read_integration_intent;
 use serde_json::{Value, json};
 
 use super::fake::{Fixture, fixture};
+use super::integration::Waiter;
 use super::*;
 use crate::background::Flag;
 use crate::device_process::{Event, Reason};
@@ -29,7 +27,6 @@ fn launch(id: &str) -> Step {
 }
 
 fn slow(id: &str) -> Vec<Step> {
-    // Longer than a test: only a cancellation ends it.
     vec![
         Step::Delay {
             milliseconds: 20_000,
@@ -53,7 +50,6 @@ fn profile(app_id: &str, config: &Config, bindings: &[(u16, &str)]) -> Profile {
     }
 }
 
-/// General: middle copies. Editor: back pastes. "copy" and "undo" can be adjusted.
 fn document() -> Config {
     let mut config = default_config();
     for (id, action) in &mut config.actions {
@@ -141,7 +137,6 @@ impl Fixture<'_> {
         self.controller.receive(Message::Device(message));
     }
 
-    /// A focus event of the integration's observer, handled at once.
     fn focus(&self, event: ContextEvent) {
         let token = self.controller.focus.token.get();
         self.controller.receive(Message::Focus { token, event });
@@ -152,13 +147,11 @@ impl Fixture<'_> {
         self.focus(ContextEvent::Focus(Some(window(id, app_id))));
     }
 
-    /// Confirm the latest request for controls.
     fn confirm(&self) {
         let id = self.controller.focus.pending.borrow().as_ref().unwrap().0;
         self.event(Event::Configured { config_id: id });
     }
 
-    /// Wait until everything given to the worker so far has reported back.
     #[track_caller]
     fn finish_work(&self) {
         let done = Rc::new(Cell::new(false));
@@ -169,7 +162,6 @@ impl Fixture<'_> {
         self.settle(|| done.get());
     }
 
-    /// Start, answer `ready`, and let the observer report its first window.
     #[track_caller]
     fn listen(&self) {
         self.controller.start(false);
@@ -194,7 +186,6 @@ impl Fixture<'_> {
             .collect()
     }
 
-    /// The operations sent to the device since the last look, with their controls.
     fn sent(&self) -> Vec<String> {
         let describe = |request: Value| match (&request["op"], request.get("controls")) {
             (Value::String(op), Some(controls)) => format!("{op} {controls}"),
@@ -204,7 +195,6 @@ impl Fixture<'_> {
         self.process.sent().into_iter().map(describe).collect()
     }
 
-    /// What the window reads from the controller at every change of the status.
     fn watch<T: 'static>(&self, read: fn(&Controller) -> T) -> Rc<RefCell<Vec<T>>> {
         let seen = Rc::<RefCell<Vec<T>>>::default();
         let (controller, log) = (Rc::downgrade(&self.controller), seen.clone());
@@ -223,7 +213,6 @@ impl Fixture<'_> {
         read_integration_intent(&self.controller.intent_path)
     }
 
-    /// The next reconnect job comes after exactly this time.
     #[track_caller]
     fn reconnects_after(&self, delay: Duration) {
         let moment = Duration::from_millis(1);
@@ -245,7 +234,6 @@ impl Fixture<'_> {
         self.host.current.replace(Some(Arc::new(device)));
     }
 
-    /// Answer the reconnect jobs with this mouse, and record their operations.
     fn mouse(&self, connection: &str) -> Arc<Mouse> {
         let backend = self.host.backend();
         let mut scan = backend.request(json!({"op": "scan"})).unwrap();
@@ -268,9 +256,7 @@ impl Fixture<'_> {
 struct Mouse {
     scan: Mutex<Value>,
     operations: Mutex<Vec<String>>,
-    /// The operation that fails.
     broken: Mutex<Option<&'static str>>,
-    /// The user changes their mind during this operation.
     cancel: Mutex<Option<(&'static str, Flag)>>,
 }
 
@@ -307,7 +293,6 @@ impl Mouse {
         std::mem::take(&mut self.operations.lock().unwrap())
     }
 
-    /// Another mouse is awake in its place, or nothing is.
     fn replace(&self, devices: &[&str]) {
         let mut scan = self.scan.lock().unwrap();
         let device = scan["devices"][0].clone();
@@ -322,7 +307,6 @@ impl Mouse {
     }
 }
 
-/// With the document above, and the integration off.
 fn configured(test: impl FnOnce(&Fixture)) {
     fixture(|fixture| {
         fixture.save(&document());
@@ -331,7 +315,6 @@ fn configured(test: impl FnOnce(&Fixture)) {
     });
 }
 
-/// Listening while the editor has the focus.
 fn listening(test: impl FnOnce(&Fixture)) {
     configured(|fixture| {
         fixture.listen();
@@ -339,13 +322,10 @@ fn listening(test: impl FnOnce(&Fixture)) {
     });
 }
 
-// The ring and its button.
-
 #[test]
 fn one_press_opens_a_latched_ring_and_the_next_closes_it() {
     listening(|test| {
         test.event(press(PANEL));
-        // The release arrives while niri is still asked for the window.
         test.event(release(PANEL));
         test.settle(|| test.ring.visible());
         assert_eq!(
@@ -354,7 +334,7 @@ fn one_press_opens_a_latched_ring_and_the_next_closes_it() {
         );
         test.event(press(PANEL));
         assert!(!test.ring.visible());
-        test.event(press(PANEL)); // A repeated packet of the same press.
+        test.event(press(PANEL));
         test.event(release(PANEL));
         test.finish_work();
         assert!(!test.ring.visible() && !test.controller.ring_in_use());
@@ -495,7 +475,6 @@ fn a_choice_from_a_changed_definition_does_not_advance_the_toggle() {
         };
         test.edit(|config| config.actions["copy"] = original.clone());
         test.show_ring();
-        // Changed and changed back: equal, but not the definition that the user saw.
         test.edit(|config| config.actions["copy"].label = "Changed".to_owned());
         test.controller.reconcile_config();
         test.edit(|config| config.actions["copy"] = original.clone());
@@ -509,7 +488,6 @@ fn a_choice_from_a_changed_definition_does_not_advance_the_toggle() {
             test.settle(|| !test.controller.ring_in_use());
             assert_eq!(test.launched(), [expected]);
         }
-        // A changed document starts it again, without cancelling anything.
         let dispatch = test.controller.running.dispatch.flag();
         test.edit(|config| config.actions["copy"].label = "Changed".to_owned());
         test.controller.reconcile_config();
@@ -536,7 +514,7 @@ fn a_ring_without_integration_watches_the_focus_itself() {
         first.set();
         test.controller.receive(Message::RingFocus { token });
         assert!(test.ring.visible(), "an event for the first ring");
-        test.niri.focus(None); // The ring itself has the keyboard.
+        test.niri.focus(None);
         test.niri.focus(Some(7));
         test.niri.focus(Some(8));
         test.settle(|| !test.ring.visible());
@@ -559,7 +537,6 @@ fn any_other_window_closes_the_ring_and_no_window_does_not() {
         test.focus(ContextEvent::Focus(None));
         test.focus(ContextEvent::Focus(Some(window(7, "editor"))));
         assert!(test.ring.visible());
-        // Our own window is no exception.
         let settings = window(99, "io.github.mx4linux.Control");
         test.focus(ContextEvent::Focus(Some(settings.clone())));
         assert!(!test.ring.visible());
@@ -567,7 +544,6 @@ fn any_other_window_closes_the_ring_and_no_window_does_not() {
     });
 }
 
-/// The panel opens A's ring; `trigger` opens B's, whose ring is in reverse order.
 fn two_applications(trigger: Option<u16>) -> Config {
     let mut config = document();
     let mut a = profile("editor", &config, &[]);
@@ -599,7 +575,6 @@ fn the_ring_belongs_to_the_window_that_has_the_focus_when_it_opens() {
             let document = two_applications(trigger);
             test.save(&document);
             test.listen();
-            // The answer to the query is newer than the last event.
             test.controller.focus.observer.take();
             test.niri.focus(Some(8));
             test.event(press(PANEL));
@@ -613,7 +588,6 @@ fn the_ring_belongs_to_the_window_that_has_the_focus_when_it_opens() {
                 let reversed: Vec<_> = document.ring.iter().rev().cloned().collect();
                 assert_eq!(test.ring.config.borrow().as_ref().unwrap().ring, reversed);
             } else {
-                // The mouse has to report B's buttons first.
                 assert_eq!(test.sent().len(), 1);
                 assert!(test.controller.message().contains("assignments changed"));
                 test.event(release(PANEL));
@@ -700,14 +674,11 @@ fn a_press_waits_for_a_file_that_changed_before_it() {
     });
 }
 
-// Assignments for the focused application.
-
 #[test]
 fn assignments_apply_once_the_mouse_has_confirmed_them() {
     listening(|test| {
         test.focus_on(8, "browser");
         assert_eq!(test.sent(), ["configure [82,416]"]);
-        // The panel is ignored meanwhile, and "back" means nothing in the browser.
         test.event(press(PANEL));
         assert!(
             !test.controller.ring.opening.get() && test.controller.ring.held_button.get().is_none()
@@ -718,7 +689,6 @@ fn assignments_apply_once_the_mouse_has_confirmed_them() {
         test.event(press(MIDDLE));
         test.settle(|| !test.controller.action_busy());
         assert_eq!(test.launched(), ["copy"]);
-        // A button acts on the present focus and never moves it.
         assert!(test.niri.actions().is_empty());
         test.event(press(PANEL));
         test.settle(|| test.ring.visible());
@@ -754,7 +724,6 @@ fn only_the_latest_request_can_be_confirmed() {
     listening(|test| {
         test.focus_on(8, "browser");
         let first = test.controller.focus.pending.borrow().as_ref().unwrap().0;
-        // These are the assignments before, but the mouse is changing them already.
         test.focus_on(7, "editor");
         assert_eq!(test.sent(), ["configure [82,416]", "configure [83,416]"]);
         test.event(Event::Configured { config_id: first });
@@ -929,7 +898,6 @@ fn a_new_start_forgets_that_the_last_observer_was_dead() {
 #[test]
 fn the_observer_is_restarted_with_a_backoff_until_the_integration_stops() {
     listening(|test| {
-        // Nobody can connect to niri any more.
         let directory = test.controller.intent_path.parent().unwrap();
         std::fs::remove_file(directory.join("niri.sock")).unwrap();
         test.focus(ContextEvent::Unavailable);
@@ -948,8 +916,6 @@ fn the_observer_is_restarted_with_a_backoff_until_the_integration_stops() {
     });
 }
 
-// Haptic feedback.
-
 #[test]
 fn feedback_follows_the_sources_and_waveforms_of_the_document() {
     use HapticSource::{Complete, Hover, Open, Select};
@@ -965,11 +931,46 @@ fn feedback_follows_the_sources_and_waveforms_of_the_document() {
             let mut config = document();
             config.haptic_events = events.map(|event| [event].into_iter().collect());
             config.haptic_waveforms = Some([(source, 3)].into_iter().collect());
-            test.controller.feedback(source, &config, false);
+            test.controller.feedback(source, None, &config, false);
             let sent = test.process.sent();
             assert_eq!(!sent.is_empty(), expected, "{source:?}");
             assert!(sent.iter().all(|request| request["waveform"] == 3));
             test.time.advance(SECOND);
+        }
+    });
+}
+
+#[test]
+fn pulses_never_stack() {
+    use HapticSource::{Complete, Hover, Open, Select};
+    listening(|test| {
+        let mut config = document();
+        let events = [Open, Hover, Select, Complete].map(|source| (source, true));
+        config.haptic_events = Some(events.into_iter().collect());
+        for (step, (waited, source, action_id, plays)) in [
+            (0, Hover, None, true),
+            (0, Open, None, true),
+            (149, Hover, None, false),
+            (1, Hover, None, true),
+            (149, Hover, None, false),
+            (1, Hover, None, true),
+            (0, Select, Some("copy"), true),
+            (149, Hover, None, false),
+            (250, Complete, Some("copy"), false),
+            (0, Complete, Some("undo"), true),
+            (149, Hover, None, false),
+            (0, Complete, Some("copy"), true),
+            (0, Select, Some("copy"), true),
+            (0, Select, Some("undo"), true),
+            (0, Complete, Some("undo"), false),
+            (0, Open, None, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            test.time.advance(Duration::from_millis(waited));
+            test.controller.feedback(source, action_id, &config, false);
+            assert_eq!(test.sent().len(), usize::from(plays), "{step}: {source:?}");
         }
     });
 }
@@ -984,6 +985,7 @@ fn the_ring_is_felt_when_it_opens_moves_and_is_left() {
         for preview in [false, true] {
             test.controller.open_ring(preview, false);
             test.settle(|| test.ring.visible());
+            test.time.advance(Duration::from_millis(150));
             test.ring.hover();
             test.ring.choose("copy");
             let pulses = if preview { 0 } else { 3 };
@@ -1013,7 +1015,6 @@ fn feedback_needs_the_ready_mouse_and_a_real_invocation() {
         ("another device", false, false, |test, _| {
             test.change_device(|device| device.unit.id = "replacement".to_owned());
         }),
-        // A scan is running or has failed; the listener still owns its mouse.
         ("no device", false, true, |test, _| {
             drop(test.host.current.take())
         }),
@@ -1027,13 +1028,12 @@ fn feedback_needs_the_ready_mouse_and_a_real_invocation() {
             let mut config = document();
             change(test, &mut config);
             test.controller
-                .feedback(HapticSource::Hover, &config, preview);
+                .feedback(HapticSource::Hover, None, &config, preview);
             assert_eq!(!test.sent().is_empty(), expected, "{name}");
         });
     }
 }
 
-/// Read so many seconds ago.
 fn battery(percent: Option<f64>, age: f64) -> crate::backend::Battery {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     crate::backend::Battery {
@@ -1066,8 +1066,6 @@ fn only_a_recent_known_low_battery_saves_power() {
     };
     assert!(!ring::battery_low(&unknown));
 }
-
-// Adjustments with the wheel.
 
 #[test]
 fn a_burst_of_wheel_steps_is_bounded_and_returns_the_keyboard() {
@@ -1142,7 +1140,6 @@ fn a_choice_waits_for_the_cancelled_adjustment_and_for_the_unmapped_ring() {
             }
             test.settle(|| !controller.ring_in_use());
             assert_eq!(test.launched(), ["copy"]);
-            // The keyboard belongs to the application now.
             assert!(test.ring.yielded.get());
         });
     }
@@ -1178,7 +1175,6 @@ fn another_window_ends_adjustments_but_the_pinned_one_does_not() {
         test.time.advance(UNMAP);
         assert!(!test.controller.action_busy());
     });
-    // The action itself notices it first, because its ring has no event yet.
     configured(|test| {
         test.show_ring();
         test.controller.ring.observer.take();
@@ -1221,8 +1217,6 @@ fn a_refused_adjustment_does_not_block_later_choices() {
     });
 }
 
-// Enabling and disabling.
-
 #[test]
 fn listening_starts_with_the_assignments_of_the_focused_application() {
     for (focused, controls) in [(Some(7), "[83,416]"), (None, "[82,416]")] {
@@ -1243,7 +1237,6 @@ fn listening_starts_with_the_assignments_of_the_focused_application() {
                     .message()
                     .starts_with("Enabled · press the haptic panel once")
             );
-            // The first press does not wait for a second, redundant request.
             assert!(test.sent().is_empty() && test.controller.assignments_current());
         });
     }
@@ -1336,7 +1329,7 @@ fn only_an_automatic_start_that_cannot_run_is_repeated() {
 fn a_start_that_the_mouse_or_a_job_interrupts_is_repeated() {
     type State = fn(&Fixture);
     let states: [State; 3] = [
-        |test| test.host.busy.set(true), // A battery poll, for example.
+        |test| test.host.busy.set(true),
         |test| drop(test.host.current.take()),
         |test| test.change_device(|device| device.unit.id = "reconnected".to_owned()),
     ];
@@ -1370,7 +1363,6 @@ fn only_enable_and_disable_are_remembered_for_the_next_login() {
 #[test]
 fn a_failure_to_remember_is_shown_after_the_messages_of_the_start() {
     configured(|test| {
-        // A directory in its place cannot be replaced.
         std::fs::create_dir(&test.controller.intent_path).unwrap();
         test.listen();
         let message = test.controller.message();
@@ -1448,7 +1440,6 @@ fn a_waiter_gets_the_final_outcome_once() {
             test.time.advance(40 * SECOND);
             assert_eq!(outcomes.borrow().len(), 1);
 
-            // Later the same outcome counts at once, until a recovery has confirmed more.
             test.controller.wait_stopped(false, waiter(&outcomes));
             assert_eq!(outcomes.borrow()[1..], [restored]);
             test.controller.recovered();
@@ -1519,8 +1510,6 @@ fn only_a_warning_about_a_reconnected_mouse_asks_for_a_replay() {
     });
 }
 
-// Reconnecting.
-
 #[test]
 fn the_same_mouse_is_recovered_and_replayed_before_listening_again() {
     for restored in [Some(true), Some(false), None] {
@@ -1529,7 +1518,6 @@ fn the_same_mouse_is_recovered_and_replayed_before_listening_again() {
             let mut backend = test.host.backend();
             let device = backend.scan().unwrap().devices.remove(0);
             backend.remembered.set_enabled(&device.unit, true).unwrap();
-            // The mouse has lost a setting while it was off.
             mx4_core::profiles::Backend::write(
                 &mut backend,
                 &device.unit,
@@ -1677,13 +1665,11 @@ fn the_wait_for_the_original_mouse_never_ends_and_shows_only_changes() {
                 .all(|operation| operation == "scan")
         );
         assert_eq!(test.controller.target_identity().as_deref(), Some(MOUSE));
-        // Lost access changes only the diagnostics.
         mouse.scan.lock().unwrap()["diagnostics"] =
             json!([{"message": "No access", "permission_denied": true}]);
         test.reconnects_after(30 * SECOND);
         test.host.run_job();
         assert_eq!(test.called("show_scan"), 2);
-        // The first delay is short again after the mouse was there.
         mouse.replace(&[MOUSE]);
         test.reconnects_after(30 * SECOND);
         test.host.run_job();
@@ -1741,7 +1727,6 @@ fn a_conflict_leaves_the_buttons_to_the_other_application_for_good() {
         test.event(failure(Some(Reason::OwnershipConflict)));
         test.event(STOPPED);
         assert!(test.controller.reacquire_blocked());
-        // The window offers Enable, and the next login does not take the buttons back either.
         assert!(!test.controller.requested() && !test.controller.integration_active());
         assert_eq!(test.intent(), None);
         assert!(!test.controller.restore_intent());
@@ -1776,15 +1761,13 @@ fn the_integration_of_the_last_login_is_resumed() {
     });
 }
 
-// A broken desktop.json.
-
 #[test]
 fn an_automatic_start_polls_a_broken_file_and_not_the_mouse() {
     configured(|test| {
         let controller = &test.controller;
         test.mouse("mouse");
         std::fs::write(&controller.store.path, "{\"version\": 1,").unwrap();
-        controller.config.take(); // It was broken from the beginning.
+        controller.config.take();
         controller.start(false);
         assert!(!controller.reconnect_scheduled() && !controller.requested());
         assert_eq!(controller.error(), Some(controller.message()));
@@ -1827,7 +1810,7 @@ fn a_repaired_file_replaces_its_error_and_resumes_the_integration() {
         assert_eq!(controller.message(), "Local action configuration loaded.");
         assert!(!controller.reconnect_scheduled());
 
-        controller.config.take(); // As if it had been broken from the beginning.
+        controller.config.take();
         controller.reconcile_config();
         assert_eq!(test.called("config_loaded"), 1);
         let revision = controller.focus.revision.get();
@@ -1842,8 +1825,6 @@ fn a_repaired_file_replaces_its_error_and_resumes_the_integration() {
         assert!(controller.reconnect_scheduled());
     });
 }
-
-// Requests of a running action and of the window.
 
 #[test]
 fn a_late_request_for_a_window_shows_nothing() {
@@ -1885,23 +1866,13 @@ fn changes_of_actions_and_jobs_are_passed_on() {
     });
 }
 
-// With the real window and ring, by scripts/test-gui.sh.
-
 #[test]
 #[ignore = "needs a display"]
 fn the_preview_shows_the_real_ring_and_never_the_mouse() {
-    use crate::testing::{gui, pump};
-    use gtk::{gio, prelude::*};
+    use crate::testing::{application, gui, pump};
     gui(|| {
-        // GTK keeps an application that never ran, so it must not share the anonymous name with
-        // those of other tests.
-        let application = adw::Application::builder()
-            .application_id("io.github.mx4linux.ControllerTest")
-            .flags(gio::ApplicationFlags::NON_UNIQUE)
-            .build();
-        application.register(gio::Cancellable::NONE).unwrap();
         let setup = crate::setup::Setup::demo().unwrap();
-        let window = crate::window::Window::new(&application, setup).unwrap();
+        let window = crate::window::Window::new(&application(), setup).unwrap();
         pump(|| !window.busy());
         let controller = Rc::downgrade(&window.controller);
         window.controller.start(false);

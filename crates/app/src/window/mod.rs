@@ -1,8 +1,3 @@
-//! The control window: the selected mouse, navigation and the life of the application.
-//!
-//! `Window` is a plain struct behind an `Rc`, owned by `application.rs`. It owns the widgets, the
-//! shell, the controller and the editor; all of them, and every signal handler, refer to it weakly.
-
 mod device;
 mod jobs;
 mod profiles;
@@ -14,6 +9,7 @@ mod wake;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
+use std::os::fd::AsRawFd;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -41,7 +37,6 @@ use crate::utility_windows::UtilityWindows;
 use device::text_row;
 pub use jobs::Job;
 
-/// Gets whether the scan confirmed the mouse of the hardware job.
 type Resume = Box<dyn FnOnce(bool)>;
 
 pub struct Window {
@@ -53,35 +48,23 @@ pub struct Window {
     pub profiles: ProfileStore,
     backend: Backend,
     process: Arc<DeviceProcess>,
-    /// Runs everything about the mouse and local files, one job at a time.
     worker: Worker,
     directory: RefCell<Option<TempDir>>,
 
-    // The mouse. A device is replaced as a whole or changed through `Arc::make_mut`.
     devices: RefCell<Vec<Arc<Device>>>,
-    /// Those of the last scan.
     diagnostics: RefCell<Vec<Diagnostic>>,
-    /// Index of the shown device. `None` while its values are unknown, as after a failed write.
     current: Cell<Option<usize>>,
     selected_id: RefCell<Option<String>>,
-    /// The user chose it, so it stays selected when it goes offline.
     selected_explicitly: Cell<bool>,
-    /// Awake connections of the last scan, as stable ID and device ID.
     observed_online: RefCell<HashSet<(String, String)>>,
 
-    // Jobs, see `jobs.rs`.
     busy: Cell<bool>,
-    /// A quiet background read is running.
     polling: Cell<bool>,
-    /// The hardware job that waits for the listener to stop.
     pending_hardware: Cell<Option<u64>>,
     hardware_token: Token,
-    /// Renewed by a cancel, another selection and the end: older device jobs are stale.
     operation: Epoch,
-    /// Resumes the listener after the next scan, with whether that scan confirmed the mouse.
     hardware_resume: RefCell<Option<Resume>>,
 
-    // Replays of remembered settings, see `wake.rs`.
     replay_suppressed: RefCell<Option<String>>,
     wake_replaying: Cell<bool>,
     resynced_at: Cell<Option<Instant>>,
@@ -89,14 +72,12 @@ pub struct Window {
     battery_timer: Timer,
     wake_timer: Timer,
     refresh_timer: Timer,
-    monitor: RefCell<Option<gio::FileMonitor>>,
+    monitor: RefCell<Option<glib::SourceId>>,
 
-    // Navigation.
     route: Cell<Route>,
     history: RefCell<Vec<(Route, Option<Target>)>>,
     selected_target: Cell<Option<Target>>,
 
-    // Widgets that this module fills.
     setting_widgets: RefCell<HashMap<settings::Key, Rc<settings::SettingWidget>>>,
     profile_name: RefCell<Option<gtk::Entry>>,
     refresh: gtk::Button,
@@ -112,11 +93,9 @@ pub struct Window {
 
     closed: Cell<bool>,
     quitting: Cell<bool>,
-    /// The editor's question about unsaved changes decides about a requested Quit.
     quit_asked: Cell<bool>,
 }
 
-/// Lets `glib::clone!` capture `self` weakly in methods that take `&self`.
 impl glib::clone::Downgrade for Window {
     type Weak = Weak<Self>;
 
@@ -126,7 +105,6 @@ impl glib::clone::Downgrade for Window {
 }
 
 impl Window {
-    /// Build the window and read the mouse. It is not shown yet.
     pub fn new(application: &impl IsA<gtk::Application>, setup: Setup) -> Result<Rc<Self>> {
         let widget = adw::ApplicationWindow::builder()
             .application(application)
@@ -136,7 +114,6 @@ impl Window {
             .build();
         let (worker, action_worker) = (Worker::new()?, Worker::new()?);
         let window = Rc::new_cyclic(|this: &Weak<Self>| {
-            // The window does not exist yet: neither constructor may call it.
             let controller = Controller::new(
                 this.clone(),
                 Parts {
@@ -201,7 +178,6 @@ impl Window {
                     .valign(gtk::Align::Center)
                     .build(),
                 integration_warning: adw::Banner::builder()
-                    // Messages contain paths and parts of broken files.
                     .use_markup(false)
                     .button_label("Review integration")
                     .build(),
@@ -215,7 +191,6 @@ impl Window {
                     .wrap(true)
                     .selectable(true)
                     .hexpand(true)
-                    // Selectable for copying errors, but never a focus stop.
                     .focusable(false)
                     .css_classes(["dim-label"])
                     .build(),
@@ -237,7 +212,6 @@ impl Window {
         Ok(window)
     }
 
-    /// Put the parts together and connect the signals. Handlers capture the window weakly.
     fn build(&self) {
         self.refresh.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
@@ -279,7 +253,6 @@ impl Window {
             glib::Propagation::Proceed,
             move |_| window.close_requested()
         ));
-        // Native dropdowns and text editors get the first chance to use Escape.
         let keys = gtk::EventControllerKey::builder()
             .propagation_phase(gtk::PropagationPhase::Bubble)
             .build();
@@ -293,7 +266,6 @@ impl Window {
         self.widget.add_controller(keys);
     }
 
-    /// The first read, the timers and the device monitor.
     fn start(&self) {
         self.reload();
         if !self.demo {
@@ -325,20 +297,24 @@ impl Window {
     }
 
     fn monitor_devices(&self) {
-        let directory = gio::File::for_path("/dev");
-        let flags = gio::FileMonitorFlags::NONE;
-        // Without it, Refresh and the reconnect still find the mouse.
-        if let Ok(monitor) = directory.monitor_directory(flags, gio::Cancellable::NONE) {
-            monitor.connect_changed(glib::clone!(
+        let Ok(mut events) = device::watch_nodes(c"/dev") else {
+            return;
+        };
+        let source = glib_unix::unix_fd_add_local(
+            events.as_raw_fd(),
+            glib::IOCondition::IN,
+            glib::clone!(
                 #[weak(rename_to = window)]
                 self,
-                move |_, file, _, event| {
-                    let name = file.basename().unwrap_or_default();
-                    window.node_changed(&name.to_string_lossy(), event);
+                #[upgrade_or]
+                glib::ControlFlow::Break,
+                move |_, _| {
+                    window.nodes_changed(&mut events);
+                    glib::ControlFlow::Continue
                 }
-            ));
-            self.monitor.replace(Some(monitor));
-        }
+            ),
+        );
+        self.monitor.replace(Some(source));
     }
 
     pub fn backend(&self) -> Backend {
@@ -353,12 +329,10 @@ impl Window {
         self.quitting.get()
     }
 
-    /// The shown device. It is a snapshot: a later change replaces the one in the window.
     pub fn current(&self) -> Option<Arc<Device>> {
         self.devices.borrow().get(self.current.get()?).cloned()
     }
 
-    /// The shown device, if it is awake.
     pub fn awake(&self) -> Option<Arc<Device>> {
         self.current().filter(|device| device.unit.online)
     }
@@ -379,7 +353,6 @@ impl Window {
         self.selected_target.get()
     }
 
-    /// Show a page, remembering the present one for Back.
     pub fn navigate(&self, route: Route) {
         let present = self.route.replace(route);
         let target = self.selected_target.take();
@@ -396,7 +369,6 @@ impl Window {
         }
     }
 
-    /// Open the inspector of a control, if the mouse is awake and has it.
     pub fn select_target(&self, target: Target) {
         if self.available(target) {
             self.selected_target.set(Some(target));
@@ -411,7 +383,6 @@ impl Window {
 
     pub fn close_inspector(&self) {
         self.selected_target.set(None);
-        // The inspector of the settings page is the page.
         if self.route.get() == Route::Settings {
             self.go_back();
         } else {
@@ -424,7 +395,6 @@ impl Window {
             self.close_inspector();
             return;
         }
-        // Only Home has no history.
         let previous = self.history.borrow_mut().pop();
         let Some((route, target)) = previous else {
             return;
@@ -435,13 +405,11 @@ impl Window {
         self.shell.update_route();
     }
 
-    /// Escape goes back, unless something that it closes is open above the page.
     fn key_pressed(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
         let modified = state.intersects(gtk::accelerator_get_default_mod_mask());
         if key != gdk::Key::Escape || modified {
             return glib::Propagation::Proceed;
         }
-        // A dialog owns its own dismissal and any question about unsaved changes.
         let own: &gtk::Window = self.widget.upcast_ref();
         let dialog = self.widget.visible_dialog().is_some()
             || gtk::Window::list_toplevels()
@@ -452,7 +420,7 @@ impl Window {
                         && window.is_modal()
                         && window.transient_for().as_ref() == Some(own)
                 });
-        let focus = gtk::prelude::GtkWindowExt::focus(&self.widget);
+        let focus = GtkWindowExt::focus(&self.widget);
         let popover = focus.is_some_and(|focus| {
             let popover = focus.ancestor(gtk::Popover::static_type());
             popover.is_some_and(|popover| popover.is_mapped())
@@ -465,7 +433,6 @@ impl Window {
         glib::Propagation::Stop
     }
 
-    /// The readme of the project, in the browser.
     pub fn open_support(&self) {
         gtk::UriLauncher::new("https://github.com/Dijo-404/mx4-linux#readme").launch(
             Some(&self.widget),
@@ -478,7 +445,6 @@ impl Window {
         self.status.set_text(text);
     }
 
-    /// A short confirmation above the page.
     pub(super) fn toast(&self, text: &str) {
         let toast = adw::Toast::builder()
             .use_markup(false)
@@ -488,7 +454,6 @@ impl Window {
         self.toasts.add_toast(toast);
     }
 
-    /// The rows about the ring, the editor and the running routine on the actions page.
     fn add_desktop_controls(&self) {
         let group = adw::PreferencesGroup::builder()
             .title("Actions Ring and Smart Actions")
@@ -522,7 +487,6 @@ impl Window {
             .label("Edit actions")
             .valign(gtk::Align::Center)
             .build();
-        // Not `css_classes`, which would replace `text-button` of GTK.
         edit.add_css_class("suggested-action");
         edit.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
@@ -561,7 +525,6 @@ impl Window {
         self.update_desktop_status();
     }
 
-    /// Follow the controller's state in the banner, Home, the editor and the Stop button.
     fn update_desktop_status(&self) {
         self.shell.update_home();
         let (controller, session) = (&self.controller, &self.controller.session);
@@ -583,8 +546,6 @@ impl Window {
         editor.filter(|editor| editor.visible())
     }
 
-    /// Save one preference. During a device job it is saved right after it, because the
-    /// application settings stay usable then.
     pub fn save_local_preference(&self, preference: Preference) {
         if self.controller.config().is_none() {
             self.report_missing_config();
@@ -621,8 +582,6 @@ impl Window {
         );
     }
 
-    /// Show the document as it is on disk after a local save, whether it succeeded or not: the
-    /// file may be replaced already when the save reports an error.
     fn local_config_finished(&self, message: &str) {
         self.controller.reconcile_config();
         self.show_config();
@@ -633,14 +592,12 @@ impl Window {
         self.set_status(error.as_deref().unwrap_or(message));
     }
 
-    /// Unlock and fill the preferences, which may be from when the document was unreadable.
     fn show_config(&self) {
         if self.controller.config().is_some() {
             self.shell.config_loaded();
         }
     }
 
-    /// Closing keeps an enabled integration running in the hidden window; otherwise it quits.
     fn close_requested(&self) -> glib::Propagation {
         if self.closed.get() {
             return glib::Propagation::Proceed;
@@ -651,8 +608,6 @@ impl Window {
         let config = self.controller.config();
         let background = config.and_then(|config| config.background).unwrap_or(true);
         if background && self.controller.integration_active() {
-            // The hidden window stays registered, and with it the process, the listener and every
-            // draft in its controls.
             self.widget.set_visible(false);
         } else {
             self.request_quit(false);
@@ -660,8 +615,6 @@ impl Window {
         glib::Propagation::Stop
     }
 
-    /// Quit after the original buttons are confirmed. Without `force`, unsaved changes in the
-    /// editor are asked about first.
     pub fn request_quit(&self, force: bool) {
         if self.closed.get() || self.quitting.get() {
             return;
@@ -686,11 +639,8 @@ impl Window {
         );
     }
 
-    /// Returns whether the editor has closed. Otherwise it asks, and the answer may repeat the
-    /// Quit; a cancelled Quit does not stay armed for a later close.
     fn close_editor(&self, editor: &Editor) -> bool {
         if editor.saving() {
-            // It refuses to close until the save has finished.
             timer::after(
                 Duration::from_millis(100),
                 glib::clone!(
@@ -702,7 +652,7 @@ impl Window {
             return false;
         }
         if editor.close_question().is_none() {
-            editor.close(); // With an open question this would answer it.
+            editor.close();
         }
         if !editor.visible() {
             return true;
@@ -710,7 +660,6 @@ impl Window {
         if let Some(question) = editor.close_question()
             && !self.quit_asked.replace(true)
         {
-            // The editor's own handler was connected first, so it has closed by then.
             question.connect_response(
                 None,
                 glib::clone!(
@@ -738,7 +687,6 @@ impl Window {
         }
     }
 
-    /// Release everything once, also when the application ends without a Quit.
     pub fn shutdown(&self) {
         if self.closed.replace(true) {
             return;
@@ -750,7 +698,7 @@ impl Window {
         self.wake_timer.cancel();
         self.refresh_timer.cancel();
         if let Some(monitor) = self.monitor.take() {
-            monitor.cancel();
+            monitor.remove();
         }
         if let Some(editor) = self.editor.take() {
             editor.widget.destroy();
@@ -795,8 +743,6 @@ impl Host for Window {
     }
 
     fn shows(&self, scan: &Scan) -> bool {
-        // Every scan has a new battery reading. It must not count, or the retries for a mouse that
-        // is away would rebuild the page of another one, with its drafts.
         let same = |(shown, new): (&Arc<Device>, &Device)| {
             let shown = Device {
                 battery: new.battery.clone(),
@@ -857,7 +803,6 @@ impl Host for Window {
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
         let context_app = self.shell.context_app();
-        // The ring can ask for the editor while it is open; its drafts must stay.
         let open = self.editor.borrow().clone();
         if let Some(editor) = open.filter(|editor| editor.visible()) {
             editor.show(page, cid, context_app.as_deref());
@@ -881,7 +826,6 @@ impl Host for Window {
             )),
             applications: crate::applications::installed,
         })?;
-        // `close` destroys the widget without notifying `visible`.
         editor.widget.connect_unmap(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -895,7 +839,6 @@ impl Host for Window {
     }
 }
 
-/// Whether the device for shortcuts outside applications may be opened. It is not opened here.
 fn virtual_keyboard_allowed() -> bool {
     const READ: &str = "access::can-read";
     const WRITE: &str = "access::can-write";

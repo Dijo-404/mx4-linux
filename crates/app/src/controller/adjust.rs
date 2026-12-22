@@ -1,5 +1,3 @@
-//! Wheel adjustments in the open ring: at most four coalesced steps behind the running one.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,27 +14,21 @@ const MAX_PENDING: i32 = 4;
 
 #[derive(Default)]
 pub(super) struct Adjusting {
-    /// Renewed to forget everything that is in progress.
     pub token: Token,
     pub pending: RefCell<Option<Pending>>,
-    /// The ring has given the keyboard away for adjustments.
     pub active: Cell<bool>,
-    /// An adjustment action is running.
     pub running: Cell<bool>,
 }
 
 pub(super) struct Pending {
     pub action_id: String,
     pub invocation: Rc<Invocation>,
-    /// The ring opening it belongs to, with the session.
     pub open_token: u64,
     pub session: u64,
-    /// Positive to increase; -4 to 4, never 0.
     pub count: i32,
 }
 
 impl Controller {
-    /// One wheel step on an action. Returns whether it was accepted.
     pub(super) fn adjusted(&self, action_id: &str, direction: Direction) -> bool {
         let adjusting = &self.adjusting;
         let Some(view) = self.visible_ring() else {
@@ -91,7 +83,6 @@ impl Controller {
         true
     }
 
-    /// Run the next pending step, or return the keyboard to the ring after the last one.
     fn drain_adjustment(&self, token: u64) {
         let adjusting = &self.adjusting;
         if token != adjusting.token.get() || !adjusting.active.get() {
@@ -143,8 +134,6 @@ impl Controller {
         adjusting.running.set(true);
         self.execute(request);
         if !self.action_busy() {
-            // It was refused, for example because desktop.json broke meanwhile, so nothing will
-            // call back. The ring must not wait for it.
             self.adjustment_finished(token, false);
         }
     }
@@ -164,7 +153,6 @@ impl Controller {
         self.dispatch_selection();
     }
 
-    /// Forget pending steps and the pending choice, and stop a running adjustment.
     pub(super) fn cancel_adjustments(&self) {
         self.adjusting.token.renew();
         self.adjusting.pending.take();

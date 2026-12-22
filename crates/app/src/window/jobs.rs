@@ -1,13 +1,3 @@
-//! Jobs: work about the mouse or local files, off the main thread and one at a time.
-//!
-//! | 0.2 | Here |
-//! | :--- | :--- |
-//! | `job`, `background` | the same; `done(&Window, Result<T>)` replaces `done` and `failed` |
-//! | `busy`, `polling` | cells, changed on the main thread only |
-//! | `operation_epoch`, `hardware_cancelled` | [`Epoch`](crate::background::Epoch) `operation`: a job captures its flag |
-//! | `pending_hardware` | the token of the hardware job that waits for a stopped listener |
-//! | `_intent_generation` | [`Controller::intent`](crate::controller::Controller::intent) |
-
 use anyhow::Result;
 use gtk::prelude::*;
 
@@ -15,6 +5,7 @@ use crate::backend::Device;
 use crate::background::Flag;
 
 use super::Window;
+use super::device::READING;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -23,7 +14,6 @@ enum Kind {
     Files,
 }
 
-/// How a job appears and what its cancellation means.
 pub struct Job<T> {
     message: String,
     kind: Kind,
@@ -39,22 +29,18 @@ impl<T> Job<T> {
         }
     }
 
-    /// Changes the mouse. After a cancel its result is reported, but never applied.
     pub fn device(message: &str) -> Self {
         Self::new(Kind::Device, message)
     }
 
-    /// Only reads the mouse. After a cancel it must not start itself again.
     pub fn scan(message: &str) -> Self {
         Self::new(Kind::Scan, message)
     }
 
-    /// Only changes local files, so a cancelled device operation does not make it stale.
     pub fn files(message: &str) -> Self {
         Self::new(Kind::Files, message)
     }
 
-    /// How many confirmed changes a result contains, for the report after a cancel.
     pub fn counting(mut self, changes: fn(&T) -> Option<usize>) -> Self {
         self.changes = changes;
         self
@@ -62,11 +48,6 @@ impl<T> Job<T> {
 }
 
 impl Window {
-    /// Run a job with the controls disabled. Without a result `false` is returned, and nothing
-    /// is called: another job runs or waits, or the window is quitting.
-    ///
-    /// `done` runs later on the main thread, with the window no longer busy, so it may start the
-    /// next job. It is not called if the window closed, or if a device job became stale.
     pub fn job<T: Send + 'static>(
         &self,
         job: Job<T>,
@@ -104,8 +85,6 @@ impl Window {
         true
     }
 
-    /// Always consume a late completion, including confirmed partial counts, while refusing to
-    /// apply an old readback.
     fn report_stale<T>(&self, job: &Job<T>, result: Result<T>) {
         let message = match result {
             Err(error) => {
@@ -120,18 +99,11 @@ impl Window {
             }
         };
         self.set_status(&format!("{message} Refresh to read current settings."));
-        // A cancelled read must not start itself again, nor may its reread repeat cancelled work.
         if job.kind != Kind::Scan {
-            self.reload_with(
-                Some(message),
-                "Reading connected devices… Wake the mouse if it is asleep.",
-                false,
-            );
+            self.reload_with(Some(message), READING, false);
         }
     }
 
-    /// Queue work behind any job, without blocking the controls. `done` is not called if the
-    /// window closed.
     pub fn background<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> Result<T> + Send + 'static,
@@ -157,16 +129,10 @@ impl Window {
         self.refresh.set_sensitive(enabled);
     }
 
-    /// A job runs, or waits for the listener to stop.
     pub(super) fn occupied(&self) -> bool {
         self.busy.get() || self.pending_hardware.get().is_some()
     }
 
-    /// Stop the listener with a confirmed restoration, run a device job, and resume the listener.
-    ///
-    /// It resumes after the scan that `done` starts, or right after `done` if it starts none; an
-    /// unconfirmed scan resumes through a reconnect. `aborted` runs instead of the job if the
-    /// restoration was not confirmed or the user changed their mind.
     pub fn hardware_job<T: Send + 'static>(
         &self,
         job: Job<T>,
@@ -205,7 +171,6 @@ impl Window {
                 aborted(&window);
                 window.controller.set_paused(false);
                 if resumption.wanted {
-                    // The reconnect recovers this unit before it listens again.
                     window.controller.schedule_reconnect(true);
                 }
                 window.set_status(
@@ -214,9 +179,6 @@ impl Window {
                 return;
             }
             window.job(job, work, move |window, result| {
-                // `done` may ask for a fresh scan, as after a whole profile. Keep the pause until
-                // that readback resolves it. A failure resumes like a success: a reconnect job
-                // here would replace its error text.
                 let this = window.this.clone();
                 window
                     .hardware_resume
@@ -234,7 +196,6 @@ impl Window {
         self.controller.wait_stopped(true, Box::new(stopped));
     }
 
-    /// End the pause of the last hardware job, if it is still there.
     pub(super) fn resume_hardware(&self, confirmed: bool) {
         let resume = self.hardware_resume.take();
         if let Some(resume) = resume {
@@ -244,7 +205,7 @@ impl Window {
 
     fn resume(&self, resumption: &Resumption, confirmed: bool) {
         if resumption.stale() {
-            return; // Whoever changed that has ended the pause.
+            return;
         }
         self.controller.set_paused(false);
         if !resumption.wanted || self.closed.get() || !self.controller.requested() {
@@ -254,7 +215,6 @@ impl Window {
         if confirmed && !self.busy.get() && self.awake().is_some_and(|device| same(&device)) {
             self.controller.start(true);
         } else {
-            // The reconnect scans, recovers and verifies this unit before it listens again.
             self.controller.schedule_reconnect(true);
         }
     }
@@ -267,17 +227,13 @@ impl Window {
         self.update_desktop_status();
     }
 
-    /// The user's Cancel. The running request to the mouse ends by itself; its result is stale.
     pub(super) fn cancel_hardware(&self) {
         self.hardware_resume.take();
         self.set_hardware_wait(None);
         self.operation.renew();
         if self.controller.reconnect_busy() {
-            // This ends the retries too, also for the next login.
             self.controller.disable();
         } else {
-            // Cancelling a device operation must not revoke the requested integration, but its
-            // reconnect must not repeat a replay that was just cancelled.
             self.controller.set_paused(false);
             self.controller
                 .schedule_reconnect(!self.wake_replaying.get());
@@ -288,7 +244,6 @@ impl Window {
     }
 }
 
-/// What has to be unchanged for the listener to resume after a hardware job.
 struct Resumption {
     operation: Flag,
     intent: Flag,
@@ -297,7 +252,6 @@ struct Resumption {
 }
 
 impl Resumption {
-    /// The operation was cancelled, or the user enabled or disabled the integration.
     fn stale(&self) -> bool {
         self.operation.is_set() || self.intent.is_set()
     }

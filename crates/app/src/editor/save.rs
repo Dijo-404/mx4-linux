@@ -1,5 +1,3 @@
-//! Saving in the background and closing with unsaved changes.
-
 use adw::prelude::*;
 use anyhow::Result;
 use gtk::glib;
@@ -40,7 +38,6 @@ impl Editor {
         );
     }
 
-    /// The document to save. A routine that prevents it is shown.
     fn candidate(&self) -> Result<Config, String> {
         let result = self.drafts.borrow().candidate(&self.config.borrow());
         let candidate = result.map_err(|error| {
@@ -72,7 +69,6 @@ impl Editor {
         self.close();
     }
 
-    /// Keep the window open while saving, and ask about unsaved changes.
     pub(super) fn close_requested(&self) -> glib::Propagation {
         if self.saving.get() {
             return glib::Propagation::Stop;

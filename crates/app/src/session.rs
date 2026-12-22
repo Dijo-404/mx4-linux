@@ -1,28 +1,20 @@
-//! The opt-in listening session: diverted buttons, haptic pulses and their restoration.
-//!
-//! It lives on the main thread. Its state changes only in its own functions and when the
-//! controller passes it a message, so it always matches the events the controller has handled.
-
 use std::cell::{Cell, RefCell};
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Result, ensure};
 use mx4_core::config::Config;
 use serde_json::{Value, json};
 
 use crate::device_process::{DeviceMessage, DeviceProcess, Event};
-use crate::timer::{self, Timer};
+use crate::timer::Timer;
 
-/// What the mouse has to report for a configuration. Everything else stays on this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reporting {
-    /// Sorted.
     pub controls: Vec<u16>,
     pub ring_button: Option<u16>,
-    pub raw_xy: bool,
 }
 
 impl Reporting {
@@ -39,7 +31,6 @@ impl Reporting {
         Self {
             controls,
             ring_button,
-            raw_xy: ring_button.is_some(),
         }
     }
 
@@ -48,7 +39,7 @@ impl Reporting {
             "op": op,
             "controls": self.controls,
             "ring_button": self.ring_button,
-            "raw_xy": self.raw_xy,
+            "raw_xy": self.ring_button.is_some(),
         })
     }
 }
@@ -65,16 +56,11 @@ enum Phase {
 pub struct Session {
     process: Arc<DeviceProcess>,
     phase: Cell<Phase>,
-    /// The ID of the latest `listen` request, 0 before the first.
     id: Cell<u64>,
     device_id: RefCell<String>,
     restored: Cell<Option<bool>>,
     config_id: Cell<u64>,
-    /// The last unforced pulse.
-    pulsed_at: Cell<Option<Instant>>,
-    /// Escalates a stop that the device does not answer: SIGTERM, then SIGKILL.
     impatience: Timer,
-    /// It came to SIGTERM, so the session ends with the process and not before.
     terminated: Rc<Cell<bool>>,
 }
 
@@ -87,18 +73,15 @@ impl Session {
             device_id: RefCell::default(),
             restored: Cell::default(),
             config_id: Cell::default(),
-            pulsed_at: Cell::default(),
             impatience: Timer::default(),
             terminated: Rc::default(),
         }
     }
 
-    /// From `start` until the device confirmed the end, including while stopping.
     pub fn running(&self) -> bool {
         self.phase.get() != Phase::Off
     }
 
-    /// The buttons are diverted and events count.
     pub fn ready(&self) -> bool {
         self.phase.get() == Phase::Ready
     }
@@ -107,7 +90,6 @@ impl Session {
         self.phase.get() == Phase::Stopping
     }
 
-    /// Whether a session was started at all (`process is not None` in 0.2).
     pub fn used(&self) -> bool {
         self.id.get() != 0
     }
@@ -120,12 +102,10 @@ impl Session {
         self.device_id.borrow().clone()
     }
 
-    /// The outcome of the last session that ended.
     pub fn restored(&self) -> Option<bool> {
         self.restored.get()
     }
 
-    /// Send the `listen` request for this mouse; the `ready` event follows.
     pub fn start(&self, device_id: &str, config: &Config, identity: &str) -> Result<()> {
         ensure!(!self.running(), "Mouse integration is already running.");
         let mut request = Reporting::of(config).request("listen");
@@ -136,12 +116,10 @@ impl Session {
         self.device_id.replace(device_id.to_owned());
         self.restored.set(None);
         self.config_id.set(0);
-        self.pulsed_at.set(None);
         self.terminated.set(false);
         Ok(())
     }
 
-    /// Request another control set. A `configured` event with the returned number confirms it.
     pub fn configure(&self, config: &Config) -> Option<u64> {
         if !self.ready() {
             return None;
@@ -157,32 +135,17 @@ impl Session {
         Some(config_id)
     }
 
-    /// Send a pulse; only repeated unforced (hover) pulses throttle each other.
-    pub fn feedback(&self, waveform: u8, force: bool) {
-        if !self.ready() {
-            return;
-        }
-        if !force {
-            let now = timer::now();
-            let last = self.pulsed_at.get();
-            if last.is_some_and(|last| now - last < Duration::from_millis(75)) {
-                return;
-            }
-            self.pulsed_at.set(Some(now));
-        }
-        // A dead process reports its end itself.
+    pub fn feedback(&self, waveform: u8) {
         let _ = self
             .process
             .send(json!({"op": "haptic", "waveform": waveform}));
     }
 
-    /// Ask for restoration. `stopped` follows, after 30 seconds at the latest.
     pub fn stop(&self) {
         if !self.running() || self.stopping() {
             return;
         }
         self.phase.set(Phase::Stopping);
-        // A dead process reports its end itself.
         let _ = self.process.send(json!({"op": "stop"}));
         let (process, terminated) = (self.process.clone(), self.terminated.clone());
         let session = self.id.get();
@@ -205,8 +168,6 @@ impl Session {
                             reason: None,
                         },
                     });
-                    // A wedged request ignores SIGTERM. Its journal survives a kill, so the next
-                    // reconnect recovers the mouse before starting again.
                     process.kill();
                     return ControlFlow::Break(());
                 }
@@ -216,11 +177,6 @@ impl Session {
         });
     }
 
-    /// Follow a message and return the events that the controller has to handle, in order.
-    ///
-    /// Events of an earlier session are dropped. A refused `listen` and a process that ends without
-    /// a `stopped` event give `Error` and `Stopped { restored: None }`; the error is left out if
-    /// the session was stopping anyway.
     pub fn receive(&self, message: DeviceMessage) -> Vec<Event> {
         if !self.running() {
             return Vec::new();
@@ -235,7 +191,6 @@ impl Session {
                 Event::Stopped { restored } => {
                     self.restored.set(restored);
                     if self.terminated.get() {
-                        // The next session needs a new process, and this one still has to end.
                         return Vec::new();
                     }
                     self.end(None)
@@ -243,7 +198,6 @@ impl Session {
                 event => vec![event],
             },
             DeviceMessage::Refused { id, error } if id == self.id() => self.end(Some(error)),
-            // Otherwise it was an earlier process.
             DeviceMessage::Exited { detail } if !self.process.serves(self.id()) => {
                 let error = format!("Mouse listener exited unexpectedly. {detail}");
                 self.end((!self.stopping()).then_some(error))
@@ -278,7 +232,6 @@ mod tests {
     struct Test {
         session: Session,
         process: Arc<DeviceProcess>,
-        /// What was reported in place of the device.
         reported: Arc<Mutex<Vec<DeviceMessage>>>,
         time: VirtualTime,
     }
@@ -323,7 +276,6 @@ mod tests {
         }
     }
 
-    /// The default ring button with these bindings.
     fn config(bindings: &[u16]) -> Config {
         let mut config = mx4_core::config::default_config();
         config.button_bindings = bindings
@@ -390,27 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn hover_pulses_throttle_each_other_and_nothing_else() {
-        let test = Test::started();
-        test.session.feedback(9, true);
-        test.event(Event::Ready);
-        test.process.sent();
-        test.session.feedback(1, false);
-        test.session.feedback(2, false);
-        test.session.feedback(7, true);
-        test.time.advance(Duration::from_millis(75));
-        test.session.feedback(8, true);
-        test.session.feedback(3, false);
-        test.session.stop();
-        test.session.feedback(4, false);
-        test.session.feedback(4, true);
-        let sent = test.process.sent();
-        let waveforms: Vec<_> = sent.iter().map(|item| item["waveform"].as_u64()).collect();
-        assert_eq!(waveforms, [Some(1), Some(7), Some(8), Some(3), None]);
-        assert_eq!(sent[4], json!({"op": "stop"}));
-    }
-
-    #[test]
     fn a_stop_is_sent_once_and_ends_with_the_outcome_of_this_session() {
         for restored in [Some(true), Some(false), None] {
             let test = Test::ready();
@@ -422,7 +353,6 @@ mod tests {
             assert!(!test.session.running() && !test.session.stopping());
             assert_eq!(test.session.restored(), restored);
             assert_eq!(test.event(stopped(restored)), []);
-            // Nothing escalates any more, and a new session knows no outcome.
             test.time.advance(Duration::from_secs(60));
             test.session.start("mouse", &config(&[]), MOUSE).unwrap();
             assert_eq!(test.session.restored(), None);
@@ -506,7 +436,6 @@ mod tests {
         }
         assert!(test.session.running() && !test.session.ready());
         assert_eq!(test.session.device_id(), "new");
-        // A late `ready` does not revive a session that is stopping.
         test.session.stop();
         assert_eq!(test.event(Event::Ready), []);
         assert!(!test.session.ready());

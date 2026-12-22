@@ -1,5 +1,3 @@
-//! An inline, searchable list of installed applications. Choosing one only changes the draft.
-
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -14,13 +12,13 @@ use super::Editor;
 const NO_APPLICATIONS: &str =
     "No installed applications found. You can add a Run command step instead.";
 
-pub(super) struct ApplicationPicker {
-    pub widget: gtk::Box,
-    pub search: gtk::SearchEntry,
+struct ApplicationPicker {
+    widget: gtk::Box,
+    search: gtk::SearchEntry,
 }
 
 impl ApplicationPicker {
-    pub fn new(
+    fn new(
         applications: Vec<Application>,
         chosen: impl Fn(&Application) + 'static,
         cancelled: impl Fn() + 'static,
@@ -134,16 +132,12 @@ fn row(application: &Application) -> adw::ActionRow {
 }
 
 impl Editor {
-    /// Ask for an application inside `container`, which hides itself after the answer.
-    ///
-    /// Whatever makes the question stale hides the container (another routine, the JSON view) or
-    /// removes it (another order of the steps); a late answer is then ignored.
     pub(super) fn show_application_picker(
         &self,
         container: &gtk::Box,
         chosen: impl Fn(&Self, &Application) + 'static,
     ) {
-        let previous_focus = gtk::prelude::GtkWindowExt::focus(&self.widget);
+        let previous_focus = GtkWindowExt::focus(&self.widget);
         if let Some((other, _)) = self.picker.take() {
             other.set_visible(false);
         }
@@ -177,7 +171,6 @@ impl Editor {
         picker.search.grab_focus();
     }
 
-    /// Close an open application list and return the focus. Returns whether there was one.
     pub(super) fn close_picker(&self) -> bool {
         let Some((container, previous_focus)) = self.picker.take() else {
             return false;

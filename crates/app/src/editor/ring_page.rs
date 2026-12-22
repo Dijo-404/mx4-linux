@@ -1,5 +1,3 @@
-//! The page of ring positions, groups and button shortcuts.
-
 use std::rc::Weak;
 
 use adw::prelude::*;
@@ -30,7 +28,6 @@ const POSITIONS: [&str; 8] = [
 pub(super) struct RingPage {
     pub page: gtk::Box,
     pub scroll: gtk::ScrolledWindow,
-    /// How the ring opens at present.
     pub intro: gtk::Label,
     pub status: adw::ActionRow,
     pub toggle: gtk::Button,
@@ -39,7 +36,6 @@ pub(super) struct RingPage {
     pub application_box: gtk::Box,
     pub application_notice: gtk::Label,
     pub positions: Vec<Choice>,
-    /// For each position.
     pub groups: Vec<(adw::ExpanderRow, Vec<Choice>)>,
     pub trigger: adw::ActionRow,
     pub haptics: gtk::Switch,
@@ -48,7 +44,6 @@ pub(super) struct RingPage {
 }
 
 impl RingPage {
-    /// The handlers follow in [`Editor::connect_ring_page`].
     pub fn new(editor: Weak<Editor>, config: &Config, lists: &Lists) -> Self {
         let (page, scroll) = page();
         let (heading, intro) = intro("Your shortcuts, one gesture away", "");
@@ -190,7 +185,6 @@ impl RingPage {
         self.positions.iter().chain(grouped).chain(buttons)
     }
 
-    /// Focus the assignment of a mouse button.
     pub fn focus_button(&self, cid: u16) {
         let button = self.buttons.iter().find(|(button, _)| *button == cid);
         match button {
@@ -215,8 +209,6 @@ impl RingPage {
     }
 }
 
-/// The list of applications and the notice appear as the first row of the positions, right under
-/// the button that opens them.
 fn application_row(picker: &gtk::Box, notice: &gtk::Label) -> adw::PreferencesRow {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -267,7 +259,6 @@ fn ring_group(name: &str, lists: &Lists) -> (adw::ExpanderRow, Vec<Choice>) {
     (row, choices)
 }
 
-/// Whether the assignments edited here are in use.
 fn general_description(config: &Config) -> &'static str {
     let active = config.active_profiles.iter().flatten();
     let mut description = "Used in every app.";
@@ -281,8 +272,6 @@ fn general_description(config: &Config) -> &'static str {
     description
 }
 
-/// Label, tooltip and sensitivity of the integration button. A pending reconnect is active too:
-/// Disable must stay possible to cancel it.
 pub(super) fn integration_button(
     active: bool,
     starting: bool,
@@ -345,7 +334,6 @@ impl Editor {
         ));
     }
 
-    /// Follow the controller's state.
     pub fn update_integration_status(&self) {
         let Some(controller) = self.controller.upgrade() else {
             return;
@@ -375,7 +363,6 @@ impl Editor {
         self.update_integration_status();
     }
 
-    /// Show the document in all dropdowns. The caller holds back their handlers.
     pub(super) fn show_assignments(&self) {
         let config = self.config.borrow().clone();
         let page = &self.ring_page;
@@ -409,13 +396,11 @@ impl Editor {
         });
     }
 
-    /// The positions of a group's routines in the lists.
     fn group_positions(&self, config: &Config, index: usize) -> Vec<Option<usize>> {
         let children = group(config, index);
         children.iter().map(|id| self.position(id)).collect()
     }
 
-    /// Draw the document with the names of the drafts.
     pub(super) fn refresh_ring_preview(&self) {
         let mut config = self.config.borrow().clone();
         for (key, draft) in &self.drafts.borrow().0 {
@@ -426,7 +411,6 @@ impl Editor {
         self.ring_page.preview.update_config(&config);
     }
 
-    /// The user chose a routine for a ring position.
     fn position_changed(&self, index: usize, routine: Option<usize>) {
         if self.loading.get() {
             return;
@@ -489,7 +473,6 @@ impl Editor {
                 groups.insert(index as u8, children);
             }
         }
-        // Also closes the gap of a cleared entry, or restores the last valid choice.
         let positions = self.group_positions(&self.config.borrow(), index);
         self.quietly(|| self.ring_page.show_group(index, &positions));
         if repeated {
@@ -519,7 +502,6 @@ impl Editor {
         page.application_box.prepend(&target);
     }
 
-    /// Create a routine that opens an application, and put it on a ring position.
     pub(super) fn add_application(&self, application: &Application, ring_index: Option<usize>) {
         let steps = vec![Step::Application {
             desktop_id: application.desktop_id.clone(),
@@ -551,7 +533,6 @@ impl Editor {
         }
     }
 
-    /// Enable what the number of routines allows.
     pub(super) fn update_limits(&self, routines: usize) {
         self.actions_page.delete.set_sensitive(routines > 1);
         self.actions_page

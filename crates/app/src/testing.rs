@@ -1,12 +1,7 @@
-//! Helpers for unit tests of this crate.
-//!
-//! Three kinds of tests, from cheap to dear: plain ones; [`main_loop`] for timers, workers and
-//! the controller with a fake host; [`gui`] for widgets, which `scripts/test-gui.sh` runs on a
-//! private display.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -17,7 +12,6 @@ use serde_json::{Value, json};
 
 pub(crate) use crate::mouse_view::tests::{gui, pump};
 
-/// Run a test on a main loop of its own, so that tests stay parallel and need no display.
 pub fn main_loop(test: impl FnOnce(&glib::MainContext)) {
     let context = glib::MainContext::new();
     context
@@ -25,20 +19,18 @@ pub fn main_loop(test: impl FnOnce(&glib::MainContext)) {
         .expect("a new main context has no other owner");
 }
 
-/// An application for windows of [`gui`] tests, independent of a running one.
+// GTK keeps an application that never ran, so each one needs a name of its own.
 pub fn application() -> adw::Application {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     let application = adw::Application::builder()
+        .application_id(format!("io.github.mx4linux.Test{number}"))
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    application
-        .register(gio::Cancellable::NONE)
-        .expect("an application without an ID needs no bus");
+    application.register(gio::Cancellable::NONE).unwrap();
     application
 }
 
-/// A niri that knows a few windows, on a socket of its own.
-///
-/// It answers the focused window, moves the focus when asked, and streams every change.
 #[derive(Clone)]
 pub struct FakeNiri {
     pub niri: Niri,
@@ -47,7 +39,6 @@ pub struct FakeNiri {
 
 #[derive(Default)]
 struct FakeDesktop {
-    /// Window IDs and app IDs.
     windows: Vec<(u64, String)>,
     focused: Option<u64>,
     observers: Vec<UnixStream>,
@@ -55,7 +46,6 @@ struct FakeDesktop {
 }
 
 impl FakeNiri {
-    /// The first window has the focus. The socket is created in `directory`.
     pub fn new(directory: &Path, windows: &[(u64, &str)]) -> Self {
         let socket = directory.join("niri.sock");
         let listener = UnixListener::bind(&socket).unwrap();
@@ -68,7 +58,6 @@ impl FakeNiri {
             ..FakeDesktop::default()
         }));
         let served = desktop.clone();
-        // The thread ends with the test process.
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let desktop = served.clone();
@@ -85,7 +74,6 @@ impl FakeNiri {
         self.desktop.lock().unwrap().focus(window);
     }
 
-    /// The actions requested so far.
     pub fn actions(&self) -> Vec<Value> {
         self.desktop.lock().unwrap().actions.clone()
     }
@@ -121,7 +109,6 @@ fn serve(mut stream: UnixStream, desktop: &Mutex<FakeDesktop>) {
             json!({"Ok": {"FocusedWindow": focused}})
         } else if request == "EventStream" {
             let first = json!({"WindowsChanged": {"windows": desktop.windows()}});
-            // The test may have ended.
             let _ = writeln!(stream, "{}\n{first}", json!({"Ok": "Handled"}));
             desktop.observers.push(stream);
             return;

@@ -1,6 +1,3 @@
-//! Desktop entries of a private directory. Alone in its program, because GIO reads the
-//! environment once.
-
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};

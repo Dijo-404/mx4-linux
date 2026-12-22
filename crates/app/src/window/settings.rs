@@ -1,5 +1,3 @@
-//! The controls of the mouse's own settings and the change of one setting.
-
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -24,21 +22,16 @@ use super::{Job, Window};
 const MAPPINGS: &str = "reprogrammable-keys";
 const PLAYBACK: &str = "haptic-play";
 
-/// The setting, and the button for a button mapping.
 pub(super) type Key = (String, Option<u16>);
 
-/// A control that shows a confirmed value.
 pub(super) struct SettingWidget {
     pub widget: gtk::Widget,
-    /// Its change handler, blocked while a confirmed value is shown.
     pub handler: Option<glib::SignalHandlerId>,
     pub show: Box<dyn Fn(&Value)>,
-    /// The editor of a range, which can hold a draft.
     pub draft: Option<gtk::SpinButton>,
 }
 
 impl Window {
-    /// Add the control for a setting to a group. For button mappings it adds the listed keys.
     pub fn add_setting(&self, group: &adw::PreferencesGroup, setting: &Setting) {
         match &setting.domain {
             Domain::Toggle => group.add(&self.toggle_row(setting)),
@@ -104,8 +97,6 @@ impl Window {
         row
     }
 
-    /// A range is a draft until Apply. The inspector takes about a third of the window, so the
-    /// texts are above the editor instead of squeezed beside it.
     fn range_row(&self, setting: &Setting, minimum: i64, maximum: i64) -> adw::PreferencesRow {
         let confirmed = Rc::new(Cell::new(setting.value.as_i64()));
         let known = confirmed.get().is_some();
@@ -182,7 +173,7 @@ impl Window {
             #[strong]
             setting,
             move || {
-                spin.update(); // Commit typed text before reading it.
+                spin.update();
                 window.change(&setting, spin.value_as_int().into(), None);
             }
         );
@@ -190,7 +181,6 @@ impl Window {
             let write = write.clone();
             move |_| write()
         });
-        // SpinButton::activate needs GTK 4.14.
         if let Some(text) = spin.delegate().and_downcast::<gtk::Text>() {
             text.connect_activate(move |_| write());
         }
@@ -269,7 +259,6 @@ impl Window {
         dropdown
     }
 
-    /// A command: choosing only prepares it.
     fn playback(&self, setting: &Setting, choices: &[Choice]) -> gtk::Box {
         let dropdown = choice_dropdown(setting, choices, &setting.label);
         let play = gtk::Button::builder()
@@ -298,12 +287,9 @@ impl Window {
         control
     }
 
-    /// Write a value to the mouse and show what it confirms. A button mapping first clears the
-    /// local assignment of that button and pauses the listener.
     pub fn change(&self, setting: &Setting, value: Value, key: Option<u16>) {
         let name = setting.name.clone();
         let range = matches!(setting.domain, Domain::Range { .. });
-        // Nothing was written: show the confirmed value again, but keep the draft of a range.
         let revert = {
             let name = name.clone();
             move |window: &Self| {
@@ -332,8 +318,6 @@ impl Window {
                 local.ring_button == Some(cid) || local.button_bindings.contains_key(&cid)
             })
         });
-        // A range changes only on an explicit Apply, which must also correct a displayed value
-        // that is out of date.
         let explicit = range || name == PLAYBACK || masked;
         if !explicit && self.confirmed_value(&name, key).as_ref() == Some(&value) {
             return;
@@ -413,7 +397,6 @@ impl Window {
         self.toast(text);
     }
 
-    /// The value of the shown mouse, or its mapping of one button.
     fn confirmed_value(&self, name: &str, key: Option<u16>) -> Option<Value> {
         let device = self.current()?;
         let value = &device.setting(name)?.value;
@@ -423,7 +406,6 @@ impl Window {
         })
     }
 
-    /// Take over a value that the mouse has confirmed, and show it.
     pub(super) fn confirm_value(&self, name: &str, key: Option<u16>, value: Value) {
         self.update_current(|device| {
             let mut settings = device.unit.settings.iter_mut();
@@ -442,8 +424,7 @@ impl Window {
         self.sync_setting(name, key);
     }
 
-    /// Show the present value in its control without triggering a change.
-    pub(super) fn sync_setting(&self, name: &str, key: Option<u16>) {
+    fn sync_setting(&self, name: &str, key: Option<u16>) {
         let widgets = self.setting_widgets.borrow();
         let control = widgets.get(&(name.to_owned(), key)).cloned();
         drop(widgets);
@@ -460,7 +441,6 @@ impl Window {
         }
     }
 
-    /// Whether a range control holds an unsaved or half-typed value.
     pub(super) fn range_draft(&self) -> bool {
         let widgets = self.setting_widgets.borrow();
         widgets.iter().any(|((name, key), control)| {
@@ -475,7 +455,6 @@ impl Window {
 }
 
 fn choice_dropdown(setting: &Setting, choices: &[Choice], name: &str) -> gtk::DropDown {
-    // A mapping without a name of the mouse is only a number.
     let named = |choice: &Choice| {
         let button = BUTTONS
             .iter()
@@ -492,8 +471,6 @@ fn choice_dropdown(setting: &Setting, choices: &[Choice], name: &str) -> gtk::Dr
     dropdown
 }
 
-/// Remove what a button does for this application (`None` for General), and return whether there
-/// was anything to remove.
 pub(super) fn clear_assignment(
     document: &mut Config,
     app_id: Option<&str>,

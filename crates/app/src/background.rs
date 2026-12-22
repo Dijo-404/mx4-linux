@@ -1,8 +1,3 @@
-//! How work leaves the main thread and how its results come back.
-//!
-//! Everything of GTK, the window and the controller lives on the main thread. Three things cross
-//! threads, and only these: a [`Flag`] to cancel work, a [`Worker`] job, and [`Mailbox`] messages.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::future::poll_fn;
@@ -14,10 +9,6 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gtk::glib;
 
-/// A cancellation shared with a worker thread. It is set once and never cleared.
-///
-/// It replaces the counters of 0.2: where Python did `epoch += 1; event.set()` and later compared
-/// a captured epoch, the owner cancels its flag and installs a fresh one ([`Epoch::renew`]).
 #[derive(Clone, Default)]
 pub struct Flag(Arc<AtomicBool>);
 
@@ -30,55 +21,40 @@ impl Flag {
         self.0.load(Ordering::SeqCst)
     }
 
-    /// Whether both are the same cancellation, not only in the same state.
     pub fn same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-/// The owner's side of a [`Flag`]: everything started before [`Self::renew`] is stale after it.
 #[derive(Default)]
 pub struct Epoch(std::cell::RefCell<Flag>);
 
 impl Epoch {
-    /// The flag to capture in work that belongs to the present state.
     pub fn flag(&self) -> Flag {
         self.0.borrow().clone()
     }
 
-    /// Cancel everything that captured the present flag.
     pub fn renew(&self) {
         self.0.take().set();
     }
 }
 
-/// The threads that wait for the jobs of dropped workers.
 static ENDING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
-/// Wait for the jobs of all dropped workers, so that the exit of the process loses no save.
-///
-/// Call it when the application has given up its name: a hung job must not hold up its successor.
 pub fn finish() {
     let ending = std::mem::take(&mut *ENDING.lock().unwrap_or_else(PoisonError::into_inner));
     for thread in ending {
-        // It only drops a pool, whose jobs catch their own panics.
         let _ = thread.join();
     }
 }
 
-/// One background thread that runs its jobs in order.
-///
-/// Dropping it does not wait. Jobs that still run or wait are completed, see [`finish`], unless
-/// the worker was closed.
 pub struct Worker {
-    /// `None` only while it is dropped.
     pool: Option<glib::ThreadPool>,
     closed: Flag,
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        // The pool joins its thread when it is dropped, which may take as long as a hung mouse.
         let pool = self.pool.take();
         if let Ok(thread) = thread::Builder::new().spawn(move || drop(pool)) {
             let mut ending = ENDING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -96,16 +72,10 @@ impl Worker {
         })
     }
 
-    /// Let the running job end, but fail every job that has not started.
     pub fn close(&self) {
         self.closed.set();
     }
 
-    /// Run `work` after all earlier jobs, then `done` on the main thread.
-    ///
-    /// `done` is called exactly once and never from inside this function, also when the thread
-    /// could not start or `work` panicked, so no caller can stay busy forever. It must check for
-    /// itself whether its owner still exists.
     pub fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> Result<T> + Send + 'static,
@@ -131,9 +101,6 @@ impl Worker {
     }
 }
 
-/// A queue from any thread to one task on the main thread, which gets everything queued at once.
-///
-/// A burst of mouse motion therefore costs one wakeup, and messages keep their order.
 pub struct Mailbox<T>(Mutex<Letters<T>>);
 
 struct Letters<T> {
@@ -154,11 +121,9 @@ impl<T> Default for Mailbox<T> {
 
 impl<T> Mailbox<T> {
     fn letters(&self) -> MutexGuard<'_, Letters<T>> {
-        // No code of ours runs under this lock, so a poisoned queue is still consistent.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Queue a message; after [`Self::close`] it is dropped.
     pub fn push(&self, message: T) {
         let waker = {
             let mut letters = self.letters();
@@ -178,7 +143,6 @@ impl<T> Mailbox<T> {
         self.letters().queue.is_empty()
     }
 
-    /// All messages queued so far, waiting for the first; `None` after [`Self::close`].
     pub async fn next(&self) -> Option<Vec<T>> {
         poll_fn(|context| {
             let mut letters = self.letters();
@@ -194,7 +158,6 @@ impl<T> Mailbox<T> {
         .await
     }
 
-    /// Drop everything queued and end the task that reads.
     pub fn close(&self) {
         let waker = {
             let mut letters = self.letters();
@@ -208,7 +171,6 @@ impl<T> Mailbox<T> {
     }
 }
 
-/// A counter whose captured values become stale, for callbacks that stay on the main thread.
 #[derive(Default)]
 pub struct Token(Cell<u64>);
 
@@ -217,7 +179,6 @@ impl Token {
         self.0.get()
     }
 
-    /// Make every captured value stale and return the new one.
     pub fn renew(&self) -> u64 {
         self.0.set(self.0.get() + 1);
         self.0.get()
@@ -298,7 +259,6 @@ mod tests {
                 if closed {
                     worker.close();
                 }
-                // It would never return if it waited for the running job.
                 drop(worker);
                 release.send(()).unwrap();
                 finish();

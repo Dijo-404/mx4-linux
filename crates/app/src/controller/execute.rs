@@ -1,5 +1,3 @@
-//! Running one Smart Action on the worker, with its focus guards and local steps.
-
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -20,34 +18,24 @@ use crate::background::{Epoch, Flag, Mailbox};
 
 use super::{Controller, Message};
 
-/// The app IDs of all our windows start with it.
 const OWN_WINDOWS: &str = "io.github.mx4linux";
 
-/// One trigger of an action.
 #[derive(Default)]
-pub struct Request {
+pub(super) struct Request {
     pub action_id: String,
-    /// The document of the trigger; the present assignments if there is none.
     pub config: Option<Arc<Config>>,
-    /// The window to act on. Without it, the focused one.
     pub target: Option<FocusedWindow>,
     pub preview: bool,
     pub adjustment: Option<Direction>,
-    /// From when the user saw the action, so that a changed toggle does not advance.
     pub cycle: Option<CycleToken>,
-    /// A mouse button: it needs no focused window, but never types into our own.
     pub binding: bool,
-    /// Called with the success when the action ended. Not called if it was never started.
     pub completed: Option<Box<dyn FnOnce(bool)>>,
 }
 
 #[derive(Default)]
 pub(super) struct Running {
     pub busy: Cell<bool>,
-    /// The cancellation of the running action (`cancelled` in 0.2), fresh for every one.
     pub cancel: RefCell<Flag>,
-    /// Renewed when choices made so far must not run any more (`_dispatch_token`). Both flags stop
-    /// an action; only this one also stops a choice that has not started.
     pub dispatch: Epoch,
 }
 
@@ -56,12 +44,10 @@ impl Controller {
         self.running.busy.get()
     }
 
-    /// The user's Stop: later steps do not run, and held keys are released.
     pub fn stop_action(&self) {
         self.running.cancel.borrow().set();
     }
 
-    /// Start an action, or say why it was skipped.
     pub(super) fn execute(&self, request: Request) {
         if self.closed.get() {
             return;
@@ -132,7 +118,12 @@ impl Controller {
                     && !dispatch.is_set()
                     && session == controller.session.id()
                 {
-                    controller.feedback(HapticSource::Complete, &config, false);
+                    controller.feedback(
+                        HapticSource::Complete,
+                        Some(&request.action_id),
+                        &config,
+                        false,
+                    );
                 }
                 if let Some(completed) = completed {
                     completed(success);
@@ -142,7 +133,6 @@ impl Controller {
         self.worker.run(move || run.perform(), finished);
     }
 
-    /// Show how an action ended. Returns whether it did what it was asked for.
     fn report(&self, result: &Result<Outcome>) -> bool {
         let outcome = match result {
             Ok(outcome) => outcome,
@@ -176,10 +166,8 @@ impl Controller {
     }
 }
 
-/// JSON in one line that can wrap at its spaces.
 fn one_line(steps: &[serde_json::Value]) -> String {
     let text = serde_json::to_string_pretty(steps).unwrap_or_default();
-    // Strings end with a quote, so a comma at the end of a line always separates.
     text.lines()
         .flat_map(|line| {
             [
@@ -190,7 +178,6 @@ fn one_line(steps: &[serde_json::Value]) -> String {
         .collect()
 }
 
-/// One run on the worker's thread, detached from the controller.
 struct Run {
     executor: Arc<Executor>,
     toggles: Arc<ToggleState>,
@@ -203,7 +190,6 @@ struct Run {
     binding: bool,
     cancel: Flag,
     dispatch: Flag,
-    /// Of the ring that it was chosen in.
     focus_lost: Flag,
 }
 
@@ -229,7 +215,6 @@ impl Run {
             .execute(&self.selection, &self.toggles, &cancelled, Some(&local))
     }
 
-    /// Focus the window to act on, and refuse to type into the wrong one.
     fn focus(&self) -> Result<Option<FocusedWindow>> {
         let niri = &self.executor.niri;
         let origin = match &self.target {
@@ -254,8 +239,6 @@ impl Run {
                 .as_ref()
                 .is_some_and(|window| window.app_id.starts_with(OWN_WINDOWS));
             if self.binding {
-                // Without a focused window (an empty workspace, or niri unreachable) a button may
-                // still type.
                 ensure!(
                     !own,
                     "Focus another application first: MX4 Linux windows do not receive button \
@@ -272,18 +255,14 @@ impl Run {
         Ok(origin)
     }
 
-    /// Asked at every step, delay and input boundary.
     fn cancelled(&self, completed: usize, origin: Option<&FocusedWindow>) -> bool {
         if self.stopped() || (self.adjusting && self.focus_lost.is_set()) {
             return true;
         }
         let niri = &self.executor.niri;
-        // Date and clipboard steps stop when the focus leaves their application; the steps after
-        // the last of them may move it.
         let mut left = self.selection.steps().iter().skip(completed);
         if left.any(needs_origin) {
             let now = niri.focused_window();
-            // `None` is a failed query, not a change of the focus.
             if now.is_some() && now.as_ref() != origin {
                 return true;
             }
@@ -300,16 +279,13 @@ fn needs_origin(step: &Step) -> bool {
     matches!(step, Step::Date { .. } | Step::Clipboard { .. })
 }
 
-/// The local steps of one run.
 struct Local<'a> {
-    /// The application that had the focus when the action started.
     app_id: Option<&'a str>,
     store: &'a DesktopConfigStore,
     mailbox: &'a Mailbox<Message>,
 }
 
 impl LocalUtilities for Local<'_> {
-    /// Check every change of assignments before the first step has an effect.
     fn preflight(&self, steps: &[Step]) -> Result<()> {
         let mut changes = steps
             .iter()
@@ -331,7 +307,7 @@ impl LocalUtilities for Local<'_> {
         guard.check()?;
         if changes_assignments(step) {
             self.store.update(|document| {
-                guard.check()?; // Waiting for the lock may have taken a while.
+                guard.check()?;
                 apply_local_assignment(document, step, self.app_id)
             })?;
             self.mailbox.push(Message::ConfigSaved);
@@ -412,7 +388,6 @@ mod tests {
         })
     }
 
-    /// The defaults with these steps for "copy".
     fn document(steps: Vec<Step>) -> Config {
         let mut config = default_config();
         config.actions["copy"].steps = steps;
@@ -426,7 +401,6 @@ mod tests {
         }
     }
 
-    /// A run that is only asked for its decisions: its steps would type for real.
     fn decisions(niri: &FakeNiri, steps: Vec<Step>, target: Option<FocusedWindow>) -> Run {
         let toggles = Arc::new(ToggleState::default());
         let selection = toggles.select(&document(steps), "copy", None, None);
@@ -458,7 +432,6 @@ mod tests {
         let own = 9;
         let (button, wheel) = ((true, false), (false, true));
         let ring = (false, false);
-        // The focused window, the target, how it was triggered, a step, and why it is refused.
         for (focused, target, (binding, adjusting), step, refusal) in [
             (Some(7), None, button, keys(), None),
             (None, None, button, keys(), None),
@@ -496,7 +469,6 @@ mod tests {
                 Some(LOST),
             ),
             (Some(own), Some(window(own, OWN)), wheel, keys(), Some(RING)),
-            // Nobody knows where the wheel was turned, so it must not type into what comes later.
             (Some(7), None, wheel, keys(), Some(RING)),
             (None, None, wheel, launch("a"), None),
         ] {
@@ -539,12 +511,10 @@ mod tests {
         let cancelled = |completed| run.cancelled(completed, Some(&editor));
         assert!(!cancelled(0) && !cancelled(4));
         niri.focus(Some(8));
-        // The steps after the last date or clipboard step may move the focus.
         assert_eq!(
             [0, 1, 2, 3, 4].map(cancelled),
             [true, true, true, false, false]
         );
-        // No answer is not another window.
         niri.focus(None);
         assert!(!cancelled(0));
         run.dispatch.set();
@@ -556,14 +526,12 @@ mod tests {
         assert!(!run.cancelled(0, Some(&editor)));
         niri.focus(Some(8));
         assert!(run.cancelled(0, Some(&editor)) && run.focus_lost.is_set());
-        // The ring closes, so coming back does not revive the adjustment.
         niri.focus(Some(7));
         assert!(run.cancelled(0, Some(&editor)));
         assert!(!run.cancel.is_set());
     }
 
     impl Fixture<'_> {
-        /// Run "copy" of this document to its end and return whether it succeeded.
         fn copy(&self, config: &Config, request: Request) -> bool {
             let success = Rc::new(Cell::new(None));
             let result = success.clone();
@@ -632,13 +600,11 @@ mod tests {
                 test.controller.message(),
                 "Requires focused app_id 'editor'."
             );
-            // The saved document does not have this profile.
             let failing = profiles(vec![switch("new")]);
             assert!(!test.copy(&failing, Request::default()));
             assert!(test.controller.message().contains("no longer exists"));
             assert!(test.launches().is_empty() && test.process.sent().is_empty());
 
-            // A second trigger is skipped and does not disturb the first.
             config.actions["copy"].steps = vec![Step::Delay {
                 milliseconds: 20_000,
             }];
@@ -655,7 +621,6 @@ mod tests {
             );
             test.controller.stop_action();
             test.settle(|| !test.controller.action_busy());
-            // It may not have begun yet.
             assert!(test.controller.message().contains("cancelled"));
             assert_eq!(test.process.sent(), [] as [Value; 0]);
             test.controller.execute(Request {
@@ -690,13 +655,11 @@ mod tests {
                 let message = test.controller.message();
                 assert_eq!(message, "Action cancelled before dispatch.");
                 assert!(test.launches().is_empty() && test.niri.actions().is_empty());
-                // The next action is not affected.
                 assert!(test.copy(&document(vec![launch("b")]), Request::default()));
             });
         }
     }
 
-    /// Two assignment profiles for "editor" and one for "browser".
     fn profiles(steps: Vec<Step>) -> Config {
         let mut config = document(steps);
         let profile = |app_id: &str| Profile {
@@ -773,7 +736,6 @@ mod tests {
                 test.controller.message(),
                 "Completed Copy · 1 steps. System bell requested; the desktop may suppress sound."
             );
-            // The fake window refuses this one.
             assert!(!test.copy(&local(LocalStep::TapTempo), Request::default()));
             let message = test.controller.message();
             assert!(
@@ -791,7 +753,6 @@ mod tests {
                 config: Some(Arc::new(document(vec![Step::Local(LocalStep::Stopwatch)]))),
                 ..Request::default()
             });
-            // The main loop does not run meanwhile, so the request waits in the mailbox.
             while test.controller.mailbox.is_empty() {
                 thread::sleep(Duration::from_millis(1));
             }

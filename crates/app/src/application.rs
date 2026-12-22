@@ -1,5 +1,3 @@
-//! The GTK application: one instance per user, its command line, signals and its one window.
-
 use std::cell::RefCell;
 use std::io::Write as _;
 use std::ops::ControlFlow;
@@ -18,24 +16,18 @@ use crate::window::Window;
 
 const ID: &str = "io.github.mx4linux.Control";
 
-/// What the command line asks for. The first instance gets it from every later one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Options {
-    /// A preview, which is an application of its own.
     pub demo: bool,
-    /// Open the ring instead of the window.
     pub ring: bool,
     pub preview: bool,
-    /// Stay hidden, for the login autostart.
     pub background: bool,
 }
 
 struct Instance {
     demo: bool,
-    /// The only strong reference to the window.
     window: RefCell<Option<Rc<Window>>>,
     ring_timer: Timer,
-    /// Holds the application icon where it is not installed.
     icons: RefCell<Option<TempDir>>,
 }
 
@@ -49,7 +41,6 @@ impl Instance {
         })
     }
 
-    /// The window that is not closed yet.
     fn window(&self) -> Option<Rc<Window>> {
         self.window
             .borrow()
@@ -57,7 +48,6 @@ impl Instance {
             .filter(|window| !window.is_closed())
     }
 
-    /// The window, built when it is needed first, and whether that was now.
     fn ensure_window(&self, application: &adw::Application) -> anyhow::Result<(Rc<Window>, bool)> {
         if let Some(window) = self.window() {
             return Ok((window, false));
@@ -72,7 +62,6 @@ impl Instance {
         Ok((window, true))
     }
 
-    /// Do what the first or a later command line asks for.
     fn open(&self, application: &adw::Application, options: Options) -> anyhow::Result<()> {
         let (window, created) = self.ensure_window(application)?;
         if window.is_quitting() {
@@ -84,7 +73,6 @@ impl Instance {
                 self.quit_after_ring(&window);
             }
         } else if !options.background {
-            // A repeated --background stays hidden: the hidden window keeps the integration alive.
             if !window.busy()
                 && !window.controller.requested()
                 && !window.controller.session.running()
@@ -96,7 +84,6 @@ impl Instance {
         Ok(())
     }
 
-    /// `systemctl stop` and logout: restore the buttons like Quit, but keep the saved intent.
     fn terminate(&self, application: &adw::Application) {
         match self.window() {
             Some(window) => window.request_quit(true),
@@ -104,7 +91,6 @@ impl Instance {
         }
     }
 
-    /// Exit a process that `mx4-linux ring` started once its ring and action have finished.
     fn quit_after_ring(&self, window: &Rc<Window>) {
         let window = Rc::downgrade(window);
         self.ring_timer.repeat(Duration::from_millis(500), move || {
@@ -112,7 +98,6 @@ impl Instance {
                 return ControlFlow::Break(());
             };
             let over = window.is_closed() || window.is_quitting();
-            // It is an ordinary instance now if it was shown or listens.
             if over || window.widget.is_visible() || window.controller.integration_active() {
                 return ControlFlow::Break(());
             }
@@ -125,7 +110,6 @@ impl Instance {
     }
 }
 
-/// The application with its handlers. They only know the instance, so that it can be dropped.
 fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
     let id = if demo {
         format!("{ID}.Demo")
@@ -186,7 +170,6 @@ fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
             match instance.open(application, options) {
                 Ok(()) => glib::ExitCode::SUCCESS,
                 Err(error) => {
-                    // Only the first instance builds a window, so this is the terminal of the user.
                     let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
                     glib::ExitCode::FAILURE
                 }
@@ -215,7 +198,6 @@ fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
     (application, instance)
 }
 
-/// Run the application until it quits. Options given to a second instance reach the first one.
 pub fn run(options: Options) -> glib::ExitCode {
     let (application, instance) = build(options.demo);
     for signal in [libc::SIGTERM, libc::SIGINT] {
@@ -233,21 +215,17 @@ pub fn run(options: Options) -> glib::ExitCode {
     arguments.extend(options.preview.then_some("--preview-ring"));
     arguments.extend(options.background.then_some("--background"));
     let code = application.run_with_args(&arguments);
-    // Normally `shutdown` took the window already.
     drop(instance);
     crate::background::finish();
     code
 }
 
-/// Offer the embedded application icon to this process, unless the installer has put it into the
-/// icon theme. The returned directory holds it.
 fn install_icon() -> Option<TempDir> {
     gtk::Window::set_default_icon_name(ID);
     let theme = gtk::IconTheme::for_display(&gdk::Display::default()?);
     if theme.has_icon(ID) {
         return None;
     }
-    // Without the icon everything still works.
     let directory = tempfile::Builder::new()
         .prefix("mx4-linux-icons-")
         .tempdir()
@@ -270,7 +248,6 @@ mod tests {
         gui(|| {
             let application = application();
             let instance = Instance::new(true);
-            // Without a window there is nothing to restore.
             instance.terminate(&application);
             let background = Options {
                 background: true,
@@ -304,14 +281,13 @@ mod tests {
                 instance.open(&application, ring).unwrap();
                 let window = instance.window().unwrap();
                 pump(|| window.controller.ring_visible());
-                // Longer than the interval of the timer.
                 let opened = Instant::now();
                 pump(|| opened.elapsed() > Duration::from_millis(700));
                 assert!(instance.ring_timer.is_set() && !window.is_closed());
                 if shown {
                     instance.open(&application, Options::default()).unwrap();
                 }
-                instance.open(&application, ring).unwrap(); // Closes the open ring.
+                instance.open(&application, ring).unwrap();
                 pump(|| !instance.ring_timer.is_set());
                 assert_eq!(window.is_closed(), !shown);
                 window.request_quit(true);
@@ -319,7 +295,6 @@ mod tests {
         }
     }
 
-    /// On a session bus the application outlives `run`, so its handlers must not keep the files.
     #[test]
     #[ignore = "needs a display"]
     fn the_handlers_do_not_keep_the_instance() {
@@ -342,7 +317,6 @@ mod tests {
         });
     }
 
-    /// Any strong reference cycle between window, shell, controller and handlers fails this.
     #[test]
     #[ignore = "needs a display"]
     fn the_preview_opens_reads_its_mouse_and_leaves_nothing_behind() {
