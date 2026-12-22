@@ -843,7 +843,12 @@ impl Host for Window {
     }
 
     fn show_utility(&self, operation: &LocalStep) -> Result<()> {
-        todo!("agent runtime: UtilityWindows::new(&self.widget) once, then show")
+        let utilities = self
+            .utilities
+            .borrow_mut()
+            .get_or_insert_with(|| Rc::new(UtilityWindows::new(self.widget.upcast_ref())))
+            .clone();
+        utilities.show(operation)
     }
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
