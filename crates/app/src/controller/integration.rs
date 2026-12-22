@@ -36,28 +36,28 @@ pub struct Reconnected {
 #[derive(Default)]
 pub(super) struct Integration {
     /// The user wants it, also while the mouse is away. Changes together with `intent`.
-    requested: Cell<bool>,
+    pub requested: Cell<bool>,
     /// The unit it was requested for.
-    target: RefCell<Option<String>>,
+    pub target: RefCell<Option<String>>,
     /// Renewed by every explicit change of what the user wants (`_intent_generation`): a renewed
     /// flag cancels a reconnect job and the resumption after a hardware job.
-    intent: Epoch,
+    pub intent: Epoch,
     /// A hardware job of the window has stopped the listener and will resume it.
-    paused: Cell<bool>,
+    pub paused: Cell<bool>,
     /// From `start` until its Niri query has answered.
-    starting: Cell<bool>,
-    restoration_confirmed: Cell<Option<bool>>,
+    pub starting: Cell<bool>,
+    pub restoration_confirmed: Cell<Option<bool>>,
     /// Another application owns the buttons; only an explicit Enable or Recover may continue.
-    reacquire_blocked: Cell<bool>,
-    reconnect: Timer,
-    attempt: Cell<usize>,
-    reconnect_busy: Cell<bool>,
+    pub reacquire_blocked: Cell<bool>,
+    pub reconnect: Timer,
+    pub attempt: Cell<usize>,
+    pub reconnect_busy: Cell<bool>,
     /// With an ID, so that the 31 second timeout finds its own.
-    waiters: RefCell<Vec<(u64, Waiter)>>,
-    waiter_id: Token,
+    pub waiters: RefCell<Vec<(u64, Waiter)>>,
+    pub waiter_id: Token,
     /// What went wrong before the listener started. It is shown again with the news that the
     /// listener runs, which would otherwise replace it within a moment.
-    note: RefCell<Option<String>>,
+    pub note: RefCell<Option<String>>,
 }
 
 impl Controller {

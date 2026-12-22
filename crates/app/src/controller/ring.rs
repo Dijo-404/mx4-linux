@@ -395,7 +395,7 @@ struct Opening {
 }
 
 /// Whether the battery was read as low within the last minute. An unknown state is not low.
-fn battery_low(battery: &Battery) -> bool {
+pub(super) fn battery_low(battery: &Battery) -> bool {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let age = now.ok().zip(battery.battery_observed_at);
     let recent = age.is_some_and(|(now, at)| (0.0..=60.0).contains(&(now.as_secs_f64() - at)));

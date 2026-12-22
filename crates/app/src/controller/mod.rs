@@ -14,6 +14,8 @@ mod execute;
 mod fake;
 mod integration;
 mod ring;
+#[cfg(test)]
+mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
