@@ -84,6 +84,7 @@ fn prepare() -> Result<Guide> {
             started,
         }))
     })
+    // One-shot commands use it too, so none of them may run meanwhile.
     .with_software_id(ONE_SHOT_SOFTWARE_ID);
     let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
     let mut guide = Guide::new(
@@ -187,11 +188,24 @@ struct Original {
 }
 
 /// What ended a wait for events.
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Waited {
     Done,
     Skipped,
     TimedOut,
+}
+
+impl Waited {
+    /// Fail with the problem, and say whether the user gave up or the time did.
+    fn done(self, problem: impl fmt::Display) -> Result<()> {
+        match self {
+            Self::Done => Ok(()),
+            Self::Skipped => bail!("{problem} (you skipped it)"),
+            Self::TimedOut => bail!(
+                "{problem} (nothing more within {} seconds)",
+                PATIENCE.as_secs()
+            ),
+        }
+    }
 }
 
 pub struct Guide {
@@ -330,6 +344,7 @@ impl Guide {
         self.ask(
             "Next: every setting is changed and put back. You may feel the wheel change or the panel vibrate. Press [Enter] to start.",
         )?;
+        self.awake()?;
         // Button assignments are refused while this is pending.
         if self.reporting_pending() {
             self.step("Give back buttons from an earlier run", |guide| {
@@ -403,12 +418,14 @@ impl Guide {
     }
 
     fn confirm(&mut self, question: &str) -> Result<()> {
-        let answer = self.ask(&format!("{question} [y/n]"))?;
-        ensure!(
-            answer.trim().to_lowercase().starts_with('y'),
-            "you answered no"
-        );
-        Ok(())
+        loop {
+            let answer = self.ask(&format!("{question} [y/n]"))?;
+            match answer.trim().to_lowercase().chars().next() {
+                Some('y') => return Ok(()),
+                Some('n') => bail!("you answered no"),
+                _ => {}
+            }
+        }
     }
 
     fn wait(&self, limit: Duration) -> Result<[bool; 2]> {
@@ -689,7 +706,7 @@ impl Guide {
             if attempt > 1 {
                 if may_ask {
                     may_ask = self
-                        .ask("Not everything is back yet. Move the mouse to wake it, then press [Enter].")
+                        .ask("Not everything is back yet. Move the mouse to wake it (switch it on if it is off), then press [Enter].")
                         .is_ok();
                 } else {
                     thread::sleep(Duration::from_secs(1));
@@ -781,17 +798,25 @@ impl Guide {
         Ok(())
     }
 
-    fn find_mouse(&mut self) -> Result<Json> {
-        self.say("\nLooking for the mouse. This only reads.");
+    /// Scan, and ask to wake the mouse if it does not answer.
+    fn awake(&mut self) -> Result<Json> {
         let mut result = self.scan();
         for _ in 0..2 {
             let Err(error) = &result else {
                 break;
             };
-            let question = format!("{error}.\nMove the mouse to wake it, then press [Enter].");
+            let question = format!(
+                "{error}.\nMove the mouse to wake it (switch it on if it is off), then press [Enter]."
+            );
             self.ask(&question)?;
             result = self.scan();
         }
+        result
+    }
+
+    fn find_mouse(&mut self) -> Result<Json> {
+        self.say("\nLooking for the mouse. This only reads.");
+        let result = self.awake();
         let started = Instant::now();
         let result = result.and_then(|_| self.scan());
         let elapsed = started.elapsed().as_millis();
@@ -992,6 +1017,7 @@ impl Guide {
         self.ask(
             "Next: the buttons report to this program for a while instead of doing their normal work. They are given back afterwards. Press [Enter] to start.",
         )?;
+        self.awake()?;
         let mut native = None;
         let ready = self.step("Listen to the buttons", |guide| {
             native = Some(guide.owned_reporting()?);
@@ -1033,7 +1059,7 @@ impl Guide {
                 "the ownership record was not cleared"
             );
             guide.confirm(
-                "Try the back and forward buttons and the thumb wheel in a browser or file manager. Do they work as usual?",
+                "In a browser or file manager, try the back and forward buttons and the thumb wheel. Do they do their normal work again? (Actions that you assigned in MX4 Linux do not run while it is stopped; a function assigned in the mouse itself stays.)",
             )?;
             Ok(String::new())
         })?;
@@ -1075,7 +1101,7 @@ impl Guide {
 
     fn press_everything(&mut self) -> Result<()> {
         self.instruct(
-            "Press and release each of these once, in any order ([Enter] skips the rest):",
+            "Press and release each of these once, in any order. You have 60 seconds ([Enter] skips the rest):",
         )?;
         for (_, name) in BUTTONS {
             self.say(&format!("    - {name}"));
@@ -1103,9 +1129,8 @@ impl Guide {
             missing.is_empty()
         });
         self.step("Every button reports", |_| {
-            result?;
             let names: Vec<_> = missing.iter().map(|(_, name)| *name).collect();
-            ensure!(names.is_empty(), "not seen: {}", names.join(", "));
+            result?.done(format_args!("not seen: {}", names.join(", ")))?;
             Ok(String::new())
         })?;
         Ok(())
@@ -1113,7 +1138,7 @@ impl Guide {
 
     fn panel_motion(&mut self) -> Result<()> {
         self.instruct(
-            "Hold the haptic panel down, move the mouse a little, then let go ([Enter] skips).",
+            "Hold the haptic panel down, move the mouse a little, then let go. You have 60 seconds ([Enter] skips).",
         )?;
         let (mut held, mut steps) = (false, 0);
         let result = self.wait_for(|_, event| {
@@ -1125,14 +1150,14 @@ impl Guide {
             !held && steps > 0
         });
         self.step("Movement while the panel is held", |_| {
-            ensure!(result? == Waited::Done, "no movement was reported");
+            result?.done("no movement was reported")?;
             Ok(format!("{steps} steps"))
         })?;
         Ok(())
     }
 
     fn thumb_wheel(&mut self) -> Result<()> {
-        self.instruct("Turn the thumb wheel a little forward, then backward ([Enter] skips).")?;
+        self.instruct("Turn the thumb wheel a little forward, then backward. You have 60 seconds ([Enter] skips).")?;
         let (mut up, mut down) = (false, false);
         let result = self.wait_for(|_, event| {
             if event["type"] == "thumb" {
@@ -1143,48 +1168,68 @@ impl Guide {
             up && down
         });
         self.step("Thumb wheel in both directions", |_| {
-            ensure!(
-                result? == Waited::Done,
-                "seen: one way {up}, other way {down}"
-            );
+            result?.done(format_args!("seen: one way {up}, other way {down}"))?;
             Ok(String::new())
         })?;
         Ok(())
     }
 
     fn off_and_on(&mut self) -> Result<()> {
-        self.instruct("Switch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds ([Enter] skips).")?;
-        let mut disconnected = false;
+        self.instruct("Switch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds. You have 60 seconds ([Enter] skips).")?;
+        let (mut disconnected, mut back) = (false, false);
         let result = self.wait_for(|_, event| {
             // Over Bluetooth the whole device disappears, which ends the session.
             disconnected = event["type"] == "stopped";
+            // Switched on again before the listener looked.
+            back = event["reconnected"] == true;
             disconnected || event["type"] == "warning" && event["source"].is_null()
         });
+        // Also after a skip: it may be off without being noticed yet.
+        self.was_off = true;
         let noticed = self.step("Switching off is noticed", |_| {
-            ensure!(result? == Waited::Done, "nothing was noticed");
-            Ok(String::new())
+            result?.done("nothing was noticed")?;
+            let detail = if back {
+                "it was back before the check"
+            } else {
+                ""
+            };
+            Ok(detail.to_owned())
         })?;
         if !noticed {
+            self.ask("Make sure the mouse is switched ON and move it, then press [Enter].")?;
+            // Over Bluetooth the session ends once the program notices.
+            self.engine.tick();
+            self.take_events();
+            if self.stopped.is_some() {
+                self.step("Listen to the buttons again", |guide| {
+                    guide.awake()?;
+                    guide.listen()
+                })?;
+            }
             return Ok(());
         }
-        self.was_off = true;
         self.step("The buttons come back after switching on", |guide| {
             if disconnected {
                 guide.ask(
                     "Switch the mouse ON, wait until the pointer moves, then press [Enter].",
                 )?;
-                guide.scan()?;
+                guide.awake()?;
                 guide.listen()?;
-            } else {
-                guide.instruct("Switch the mouse ON again and move it ([Enter] skips).")?;
-                let back = guide.wait_for(|_, event| event["reconnected"] == true)?;
-                ensure!(back == Waited::Done, "the mouse did not come back");
+            } else if !back {
+                guide.instruct(
+                    "Switch the mouse ON again and move it. You have 60 seconds ([Enter] skips).",
+                )?;
+                guide
+                    .wait_for(|_, event| event["reconnected"] == true)?
+                    .done("the mouse did not come back")?;
             }
-            guide.instruct("Press and release the back button once more ([Enter] skips).")?;
+            guide.instruct(
+                "Press and release the back button once more. You have 60 seconds ([Enter] skips).",
+            )?;
             let pressed = guide.wait_for(|_, event| {
                 event["type"] == "button" && event["control"] == 83 && event["pressed"] == false
             })?;
-            ensure!(pressed == Waited::Done, "the back button did not report");
+            pressed.done("the back button did not report")?;
             Ok(String::new())
         })?;
         Ok(())

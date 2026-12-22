@@ -22,7 +22,7 @@ use std::{
 use anyhow::Result;
 use hardware_check::Guide;
 use mx4_core::reporting::Ownership;
-use mx4_device::hidraw::Connection::Bolt;
+use mx4_device::hidraw::Connection::{Bluetooth, Bolt};
 use serde_json::Value as Json;
 use support::{Fault, IDENTITY, Sim, Sleep, State};
 
@@ -60,6 +60,9 @@ fn obey(line: &str, sim: &Sim, keyboard: &mut PipeWriter) -> io::Result<()> {
     if line.contains("[y/n]") {
         return keyboard.write_all(b"y\n");
     }
+    if line.starts_with("Switch the mouse ON") {
+        wake(&mut sim.lock());
+    }
     if line.contains("press [Enter]") || line.contains("Press [Enter]") {
         return keyboard.write_all(b"\n");
     }
@@ -80,13 +83,20 @@ fn obey(line: &str, sim: &Sim, keyboard: &mut PipeWriter) -> io::Result<()> {
         state.turn_thumb_wheel(4, 1, 1, 0);
         state.turn_thumb_wheel(-4, 2, 2, 0);
     } else if line.starts_with("Switch the mouse OFF") {
-        state.sleep(Sleep::Refused(8));
-        state.link(true); // Virtual time stands still here, so the next heartbeat has to be triggered.
-    } else if line.starts_with("Switch the mouse ON") {
-        state.wake();
-        state.link(true);
+        if state.connection == Bluetooth {
+            state.unplugged = true;
+        } else {
+            state.sleep(Sleep::Refused(8));
+            state.link(true); // Virtual time stands still here, so the next heartbeat has to be triggered.
+        }
     }
     Ok(())
+}
+
+fn wake(state: &mut State) {
+    state.unplugged = false;
+    state.wake();
+    state.link(true);
 }
 
 struct Outcome {
@@ -97,10 +107,12 @@ struct Outcome {
     journal_left: bool,
 }
 
-/// What happens at the line that contains the text, instead of what the line asks for.
+/// What happens once, at the first line that contains the text, instead of what the line asks for.
 struct Twist {
     line: &'static str,
     action: fn(&mut State),
+    /// Typed after that.
+    keys: &'static str,
     ctrl_c: bool,
 }
 
@@ -108,16 +120,32 @@ fn ctrl_c(line: &'static str) -> Option<Twist> {
     Some(Twist {
         line,
         action: |_| {},
+        keys: "",
         ctrl_c: true,
     })
 }
 
-fn check(sim: &Sim, read_only: bool, twist: Option<Twist>) -> Result<Outcome> {
-    check_in(tempfile::tempdir()?.path(), sim, read_only, twist)
+fn answer(line: &'static str, action: fn(&mut State), keys: &'static str) -> Twist {
+    Twist {
+        line,
+        action,
+        keys,
+        ctrl_c: false,
+    }
+}
+
+fn check(sim: &Sim, read_only: bool, twists: impl IntoIterator<Item = Twist>) -> Result<Outcome> {
+    check_in(tempfile::tempdir()?.path(), sim, read_only, twists)
 }
 
 /// Run the test.
-fn check_in(journals: &Path, sim: &Sim, read_only: bool, twist: Option<Twist>) -> Result<Outcome> {
+fn check_in(
+    journals: &Path,
+    sim: &Sim,
+    read_only: bool,
+    twists: impl IntoIterator<Item = Twist>,
+) -> Result<Outcome> {
+    let mut twists: Vec<_> = twists.into_iter().collect();
     // The back button already has its own function; putting it back writes just that.
     sim.lock().mouse.control(83).mapping = 83;
     let before = sim.lock().mouse.to_recording();
@@ -133,14 +161,16 @@ fn check_in(journals: &Path, sim: &Sim, read_only: bool, twist: Option<Twist>) -
                 while let Some(length) = text[read..].find('\n') {
                     let line = &text[read..read + length];
                     read += length + 1;
-                    match &twist {
-                        Some(twist) if line.contains(twist.line) => {
+                    match twists.iter().position(|twist| line.contains(twist.line)) {
+                        Some(at) => {
+                            let twist = twists.remove(at);
                             (twist.action)(&mut sim.lock());
+                            keyboard.write_all(twist.keys.as_bytes())?;
                             if twist.ctrl_c {
                                 signal.write_all(b"x")?;
                             }
                         }
-                        _ => obey(line, sim, &mut keyboard)?,
+                        None => obey(line, sim, &mut keyboard)?,
                     }
                 }
                 thread::sleep(Duration::from_millis(1));
@@ -290,8 +320,9 @@ fn stored_values_that_the_settings_do_not_show_are_put_back() -> Result<()> {
     let sim = Sim::new(Bolt);
     sim.lock().mouse.haptic[..2].copy_from_slice(&[0, 30]);
     let twist = Twist {
-        line: "Do they work as usual?",
+        line: "Do they do their normal work again?",
         action: |state| state.fail(0x19B0, 0x20, 0, 99, Fault::LoseRequest),
+        keys: "",
         ctrl_c: true,
     };
     let screen = check(&sim, false, Some(twist))?.screen;
@@ -316,6 +347,7 @@ fn one_lost_reply_at_the_end_is_no_changed_setting() -> Result<()> {
         let twist = Twist {
             line: "PASS  Stop listening",
             action,
+            keys: "",
             ctrl_c: false,
         };
         let outcome = check(&sim, false, Some(twist))?;
@@ -365,12 +397,12 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     }
     assert_eq!(screen.matches("NOTE").count(), 2, "{screen}");
 
-    // A lost button assignment also ends the session, because the listener takes it for a change by
-    // another program.
+    // Also a button assignment, which the listener must not take for a change by another program.
     let sim = Sim::new(Bolt);
     sim.lock().mouse.control(86).mapping = 82;
     sim.lock().forget = |mouse| mouse.control(86).mapping = 0;
     let outcome = check(&sim, false, None)?;
+    assert!(outcome.passed, "{}", outcome.screen);
     let note = "NOTE  reprogrammable-keys of button 86 changed from 82 to 86";
     assert!(outcome.screen.contains(note), "{}", outcome.screen);
     assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
@@ -380,6 +412,7 @@ fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
     let twist = Twist {
         line: "Turn the thumb wheel",
         action: |state| state.mouse.dpi = 3000,
+        keys: "",
         ctrl_c: true,
     };
     let outcome = check(&sim, false, Some(twist))?;
@@ -397,6 +430,7 @@ fn buttons_that_are_not_given_back_are_tried_again_and_then_named() -> Result<()
     let twist = Twist {
         line: "Turn the thumb wheel",
         action: |state| state.fail(0x1B04, 0x20, 0, 6, Fault::LoseRequest),
+        keys: "",
         ctrl_c: true,
     };
     let outcome = check(&sim, false, Some(twist))?;
@@ -453,6 +487,7 @@ fn a_session_that_ended_is_reported_once() -> Result<()> {
             state.mouse.control(416).reporting = 1;
             state.link(true);
         },
+        keys: "",
         ctrl_c: false,
     };
     let outcome = check(&sim, false, Some(twist))?;
@@ -461,5 +496,105 @@ fn a_session_that_ended_is_reported_once() -> Result<()> {
     let ended = "FAIL  Thumb wheel in both directions: the session has already ended";
     assert!(screen.contains(ended), "{screen}");
     assert!(screen.contains("PASS  Stop listening"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_mouse_that_was_switched_off_unnoticed_is_switched_on_again() -> Result<()> {
+    let off = "Switch the mouse OFF";
+    // Enter came too early, so the listener has not looked at the mouse yet.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.dpi = 2400;
+    sim.lock().forget = |mouse| mouse.dpi = mouse.dpi_default;
+    let twists = [
+        answer(off, |state| state.sleep(Sleep::Refused(8)), "\n"),
+        answer("Make sure the mouse is switched ON", wake, "\n"),
+    ];
+    let outcome = check(&sim, false, twists)?;
+    let screen = &outcome.screen;
+    let line = "FAIL  Switching off is noticed: nothing was noticed (you skipped it)";
+    assert!(screen.contains(line), "{screen}");
+    assert!(screen.contains("NOTE  dpi changed from 2400 to 1000"));
+    assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+    assert_eq!(outcome.after, outcome.before, "{screen}");
+
+    // Over Bluetooth that ends the session, and the mouse is slow to come back.
+    let sim = Sim::new(Bluetooth);
+    let twists = [
+        answer(off, |_| {}, "\n"),
+        answer(line, |state| state.unplugged = true, ""),
+        answer("Move the mouse to wake it", wake, "\n"),
+    ];
+    let outcome = check(&sim, false, twists)?;
+    let screen = &outcome.screen;
+    assert!(screen.contains("PASS  Listen to the buttons again"));
+    assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+    assert_eq!(outcome.after, outcome.before, "{screen}");
+    Ok(())
+}
+
+#[test]
+fn a_mouse_that_does_not_answer_yet_is_waited_for() -> Result<()> {
+    for (connection, line) in [
+        (Bolt, "Next: every setting is changed"),
+        (Bolt, "Next: the buttons report"),
+        (Bluetooth, "Next: the buttons report"),
+    ] {
+        let sim = Sim::new(connection);
+        let twists = [
+            answer(line, |state| state.sleep(Sleep::Refused(9)), "\n"),
+            answer("Move the mouse to wake it", wake, "\n"),
+        ];
+        let outcome = check(&sim, false, twists)?;
+        assert!(outcome.passed, "{line}: {}", outcome.screen);
+        assert_eq!(outcome.after, outcome.before, "{line}");
+    }
+
+    let sim = Sim::new(Bluetooth);
+    let twists = [
+        answer("Switch the mouse ON, wait", |_| {}, "\n"),
+        answer("Move the mouse to wake it", wake, "\n"),
+    ];
+    let outcome = check(&sim, false, twists)?;
+    assert!(outcome.passed, "{}", outcome.screen);
+    assert_eq!(outcome.after, outcome.before);
+    Ok(())
+}
+
+#[test]
+fn a_mouse_that_is_back_before_the_check_needs_no_second_reconnect() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    let outcome = check(&sim, false, [answer("Switch the mouse OFF", wake, "")])?;
+    let screen = &outcome.screen;
+    assert!(outcome.passed, "{screen}");
+    let line = "PASS  Switching off is noticed: it was back before the check";
+    assert!(screen.contains(line), "{screen}");
+    assert!(!screen.contains("Switch the mouse ON"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn only_a_clear_no_is_a_no() -> Result<()> {
+    for (keys, passed) in [("\n", true), ("t\n", true), ("n\n", false)] {
+        for question in ["Did you feel it?", "Do they do their normal work again?"] {
+            let sim = Sim::new(Bolt);
+            let outcome = check(&sim, false, [answer(question, |_| {}, keys)])?;
+            let screen = &outcome.screen;
+            assert_eq!(outcome.passed, passed, "{question} {keys:?}: {screen}");
+            assert_eq!(screen.contains(": you answered no"), !passed, "{screen}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_skipped_step_is_called_skipped() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    let twist = answer("Press and release each", |_| {}, "\n");
+    let screen = check(&sim, false, [twist])?.screen;
+    let (_, summary) = screen.split_once("===== Summary").expect("summary");
+    assert!(summary.contains("FAIL  Every button reports: not seen: middle button"));
+    assert!(summary.contains("(you skipped it)"), "{summary}");
+    assert!(summary.contains("RESULT: 1 failed"), "{summary}");
     Ok(())
 }
