@@ -85,11 +85,6 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
   </tr>
 </table>
 
-<p align="center">
-  <img src="docs/assets/actions-ring.png" alt="The Actions Ring open at the pointer with Screenshot selected" width="440" />
-  <br/><sub>The Actions Ring, opened with one press of the haptic panel</sub>
-</p>
-
 ## Requirements
 
 | Requirement | Details |
