@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::config::BUTTON_IDS;
@@ -44,35 +44,6 @@ pub fn valid_identity(value: &str) -> bool {
             .all(|byte| alphanumeric(byte) || matches!(byte, b'.' | b'_' | b'-'))
         && !id.bytes().all(|byte| byte == b'0')
         && !id.bytes().all(|byte| byte == b'f')
-}
-
-/// The identity of the unit ID that the mouse reports about itself.
-///
-/// Never pass a receiver slot, a path, a model ID or a pairing serial.
-pub fn stable_identity(unit: Option<[u8; 4]>) -> Option<String> {
-    let identity = format!("unit:{:08x}", u32::from_be_bytes(unit?));
-    valid_identity(&identity).then_some(identity)
-}
-
-/// The identity of the mouse, if it is still the `known` one and the `expected` one.
-///
-/// Read `fresh` from the mouse immediately before every change, so that another mouse in a reused
-/// receiver slot cannot inherit the authorization.
-pub fn require_identity(
-    known: Option<[u8; 4]>,
-    fresh: Option<[u8; 4]>,
-    expected: Option<&str>,
-) -> Result<String> {
-    match stable_identity(known) {
-        Some(identity)
-            if fresh == known && expected.is_none_or(|expected| expected == identity) =>
-        {
-            Ok(identity)
-        }
-        _ => bail!(
-            "Mouse identity is unavailable or changed; wake and refresh this mouse before continuing."
-        ),
-    }
 }
 
 /// `$XDG_STATE_HOME/mx4-linux/reporting`.

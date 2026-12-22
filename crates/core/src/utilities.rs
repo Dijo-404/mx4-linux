@@ -69,12 +69,16 @@ pub(crate) fn run(name: &str, command: &mut Command, timeout: Duration) -> Resul
     if status.success() {
         return Ok(());
     }
-    // One read: it has ended, so its message is in the pipe, and a descendant may hold that open.
+    // One read that never waits: it has ended, so its message is in the pipe, and a descendant may
+    // hold that open.
     let mut message = [0; 4096];
     let length = child
         .stderr
         .take()
-        .and_then(|mut stderr| stderr.read(&mut message).ok())
+        .and_then(|mut stderr| {
+            set_nonblocking(stderr.as_raw_fd()).ok()?;
+            stderr.read(&mut message).ok()
+        })
         .unwrap_or(0);
     let message = String::from_utf8_lossy(&message[..length]);
     let message: String = message.trim().chars().take(600).collect();
@@ -764,6 +768,10 @@ mod tests {
             "tool failed: no display"
         );
         assert_eq!(run("exit 4", 20_000), "tool failed: exit code 4");
+        // The descendant holds stderr open.
+        let start = Instant::now();
+        assert_eq!(run("sleep 8 & exit 4", 20_000), "tool failed: exit code 4");
+        assert!(start.elapsed() < Duration::from_secs(4));
         assert_eq!(
             run("sleep 30", 200),
             "tool did not respond within 0.2 seconds."

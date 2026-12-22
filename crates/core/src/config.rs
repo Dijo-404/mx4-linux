@@ -1452,7 +1452,11 @@ impl DesktopConfigStore {
     }
 
     fn write(&self, config: &Config) -> Result<()> {
-        let text = serde_json::to_string_pretty(config)?;
+        let mut text = serde_json::to_string_pretty(config)?;
+        // Validation measured the compact form; `read` limits the file with its final newline.
+        if text.len() as u64 >= MAX_CONFIG_BYTES {
+            text = serde_json::to_string(config)?;
+        }
         storage::atomic_write(&self.path, &text).map_err(|error| self.cannot_save(error))
     }
 

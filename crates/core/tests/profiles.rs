@@ -588,6 +588,16 @@ fn profile_names_are_checked_and_other_profiles_are_kept() {
     assert_eq!(store.read().unwrap().len(), 2);
     assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
 
+    // One more profile would make the file larger than the limit of `read`.
+    let full =
+        json!({"model": "MX Master 4", "settings": {}, "note": "a".repeat(1024 * 1024 - 150)});
+    let full = json!({"version": 1, "profiles": {"Old": full}}).to_string();
+    fs::write(&target, &full).unwrap();
+    let error = store.save("Work", &device).unwrap_err().to_string();
+    assert!(error.ends_with("Profile file is too large."), "{error}");
+    assert_eq!(fs::read_to_string(&target).unwrap(), full);
+    assert_eq!(store.read().unwrap().len(), 1);
+
     fs::write(&target, "broken").unwrap();
     let error = store.save("Work", &device).unwrap_err().to_string();
     assert!(error.starts_with("Cannot read "));

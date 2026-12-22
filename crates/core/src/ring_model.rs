@@ -85,12 +85,6 @@ impl RingGeometry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Direction {
-    Increase,
-    Decrease,
-}
-
 /// Logical horizontal detents, latched after 10px and spaced 12px apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorizontalDrag {
