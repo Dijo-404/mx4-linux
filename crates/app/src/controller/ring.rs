@@ -409,7 +409,7 @@ pub(super) fn battery_low(battery: &Battery) -> bool {
 
 impl RingView for ActionsRing {
     fn show(&self, config: &Config, preview: bool) -> Result<()> {
-        self.show_ring(config.clone(), false, preview)
+        self.show_ring(config.clone(), preview)
     }
 
     fn visible(&self) -> bool {

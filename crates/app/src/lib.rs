@@ -8,7 +8,7 @@
 
 mod application;
 pub mod applications;
-pub mod assets;
+mod assets;
 mod backend;
 mod background;
 pub mod cli;
@@ -21,7 +21,7 @@ mod end_to_end;
 mod model_renderer;
 mod mouse_view;
 mod preference;
-pub mod ring;
+mod ring;
 mod ring_icons;
 mod ring_position;
 mod ring_preview;

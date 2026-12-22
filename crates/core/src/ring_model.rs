@@ -1,4 +1,4 @@
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 use anyhow::{Result, ensure};
 
@@ -26,14 +26,6 @@ pub fn button_at(x: f64, y: f64) -> Option<usize> {
         let (cx, cy) = button_center(index);
         (x - cx).hypot(y - cy) <= BUTTON_RADIUS
     })
-}
-
-fn sector(x: f64, y: f64, deadzone: f64) -> Option<usize> {
-    if !x.is_finite() || !y.is_finite() || x.hypot(y) < deadzone {
-        return None;
-    }
-    let angle = (x.atan2(-y) + PI / 8.0).rem_euclid(TAU);
-    Some(((angle / (PI / 4.0)) as usize).min(7))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,92 +106,6 @@ impl HorizontalDrag {
         let delta = (steps - self.steps).clamp(-4, 4);
         self.steps = steps;
         delta
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RingState {
-    motion_gain: f64,
-    deadzone: f64,
-    pub visible: bool,
-    pub held: bool,
-    pub selected: Option<usize>,
-    x: f64,
-    y: f64,
-}
-
-impl Default for RingState {
-    fn default() -> Self {
-        Self {
-            motion_gain: 0.45,
-            deadzone: 24.0,
-            visible: false,
-            held: false,
-            selected: None,
-            x: 0.0,
-            y: 0.0,
-        }
-    }
-}
-
-impl RingState {
-    pub fn new(motion_gain: f64, deadzone: f64) -> Result<Self> {
-        ensure!(
-            (0.1..=2.0).contains(&motion_gain),
-            "Ring motion gain must be finite and between 0.1 and 2."
-        );
-        ensure!(
-            (8.0..=80.0).contains(&deadzone),
-            "Ring deadzone must be finite and between 8 and 80."
-        );
-        Ok(Self {
-            motion_gain,
-            deadzone,
-            ..Self::default()
-        })
-    }
-
-    pub fn open(&mut self, held: bool) {
-        self.visible = true;
-        self.held = held;
-        self.selected = None;
-        (self.x, self.y) = (0.0, 0.0);
-    }
-
-    pub fn motion(&mut self, dx: f64, dy: f64) {
-        if !self.visible || !self.held || !dx.is_finite() || !dy.is_finite() {
-            return;
-        }
-        self.x += dx.clamp(-1e12, 1e12) * self.motion_gain;
-        self.y += dy.clamp(-1e12, 1e12) * self.motion_gain;
-        let radius = self.x.hypot(self.y);
-        if radius > 155.0 {
-            self.x *= 155.0 / radius;
-            self.y *= 155.0 / radius;
-        }
-        self.selected = sector(self.x, self.y, self.deadzone);
-    }
-
-    pub fn release(&mut self) -> Option<usize> {
-        if !self.visible || !self.held {
-            return None;
-        }
-        self.held = false;
-        self.choose(self.selected?)
-    }
-
-    fn choose(&mut self, index: usize) -> Option<usize> {
-        if index >= 8 || !self.visible {
-            return None;
-        }
-        self.cancel();
-        Some(index)
-    }
-
-    pub fn cancel(&mut self) {
-        self.visible = false;
-        self.held = false;
-        self.selected = None;
     }
 }
 
@@ -380,10 +286,9 @@ mod tests {
     #[derive(Deserialize)]
     struct Golden {
         centers: Vec<Point>,
-        points: Vec<(f64, f64, Option<usize>, Option<usize>)>,
+        points: Vec<(f64, f64, Option<usize>)>,
         sizes: Vec<(u16, f64, i32)>,
         drags: Vec<Drag>,
-        states: Vec<Motion>,
         layouts: Vec<Layout>,
         callouts: Vec<Callout>,
     }
@@ -392,13 +297,6 @@ mod tests {
     struct Drag {
         start: Point,
         moves: Vec<(f64, f64, i32, bool)>,
-    }
-
-    #[derive(Deserialize)]
-    struct Motion {
-        gain: f64,
-        deadzone: f64,
-        moves: Vec<(f64, f64, Option<usize>, f64, f64)>,
     }
 
     #[derive(Deserialize)]
@@ -435,12 +333,6 @@ mod tests {
         close(a.0, b.0) && close(a.1, b.1)
     }
 
-    fn held(motion_gain: f64, deadzone: f64) -> RingState {
-        let mut state = RingState::new(motion_gain, deadzone).unwrap();
-        state.open(true);
-        state
-    }
-
     fn polar(radius: f64, turn: f64) -> Point {
         let angle = turn * PI / 4.0;
         (radius * angle.sin(), -radius * angle.cos())
@@ -453,9 +345,8 @@ mod tests {
         for (index, center) in golden.centers.into_iter().enumerate() {
             assert!(near(button_center(index), center));
         }
-        for (x, y, button, slice) in golden.points {
+        for (x, y, button) in golden.points {
             assert_eq!(button_at(x, y), button, "{x} {y}");
-            assert_eq!(sector(x, y, 24.0), slice, "{x} {y}");
         }
         for (percent, value, size) in golden.sizes {
             assert_eq!(RingGeometry::new(percent).unwrap().size(value), size);
@@ -465,14 +356,6 @@ mod tests {
             for (x, y, delta, recognized) in case.moves {
                 assert_eq!(drag.move_to((x, y)), delta);
                 assert_eq!(drag.recognized(), recognized);
-            }
-        }
-        for case in golden.states {
-            let mut state = held(case.gain, case.deadzone);
-            for (dx, dy, selected, x, y) in case.moves {
-                state.motion(dx, dy);
-                assert_eq!(state.selected, selected);
-                assert!(near((state.x, state.y), (x, y)));
             }
         }
         for case in golden.layouts {
@@ -489,34 +372,6 @@ mod tests {
             assert!(near((place.left, place.top), (left, top)), "{face:?}");
             assert_eq!(place.side, (side_x, side_y), "{face:?}");
         }
-    }
-
-    #[test]
-    fn sectors_start_at_the_top_run_clockwise_and_meet_halfway() {
-        for index in 0..8 {
-            let turn = index as f64;
-            let at = |turn| {
-                let (x, y) = polar(100.0, turn);
-                sector(x, y, 24.0)
-            };
-            assert_eq!(at(turn), Some(index));
-            assert_eq!(at(turn + 0.5 - 1e-6), Some(index));
-            assert_eq!(at(turn + 0.5 + 1e-6), Some((index + 1) % 8));
-        }
-        for (x, y) in [
-            (0.0, 0.0),
-            (23.0, 0.0),
-            (f64::NAN, 100.0),
-            (100.0, f64::INFINITY),
-        ] {
-            assert_eq!(sector(x, y, 24.0), None);
-        }
-    }
-
-    #[test]
-    fn rounding_at_the_last_boundary_stays_inside_the_eight_sectors() {
-        let point = (-39.702_249_063_738_904, -95.849_708_146_392_97);
-        assert_eq!(sector(point.0, point.1, 24.0), Some(7));
     }
 
     #[test]
@@ -565,94 +420,13 @@ mod tests {
     }
 
     #[test]
-    fn hold_move_release_chooses_exactly_once_and_closes() {
-        let mut ring = held(0.45, 24.0);
-        ring.motion(0.0, -100.0);
-        assert_eq!(ring.release(), Some(0));
-        assert!(!ring.visible && !ring.held && ring.selected.is_none());
-        assert_eq!(ring.release(), None);
-    }
-
-    #[test]
-    fn a_short_click_latches_the_ring_until_a_choice() {
-        let mut ring = held(0.45, 24.0);
-        assert_eq!(ring.release(), None);
-        assert!(ring.visible && !ring.held);
-        assert_eq!(ring.choose(8), None);
-        assert!(ring.visible);
-        assert_eq!(ring.choose(2), Some(2));
-        assert!(!ring.visible);
-    }
-
-    #[test]
-    fn cancelling_a_hold_chooses_nothing_on_the_later_release() {
-        let mut ring = held(0.45, 24.0);
-        ring.motion(100.0, 0.0);
-        ring.cancel();
-        assert_eq!(ring.release(), None);
-        assert_eq!(ring.choose(2), None);
-    }
-
-    #[test]
-    fn raw_motion_needs_a_hold_and_stays_within_the_radius() {
-        let mut ring = RingState::new(0.45, 24.0).unwrap();
-        ring.motion(1e6, 1e6);
-        assert_eq!((ring.selected, ring.x, ring.y), (None, 0.0, 0.0));
-        ring.open(true);
-        ring.motion(10_000.0, 10_000.0);
-        assert_eq!(ring.selected, Some(3));
-        assert!(close(ring.x.hypot(ring.y), 155.0));
-        ring.open(false);
-        ring.motion(100.0, 100.0);
-        assert_eq!((ring.selected, ring.x, ring.y), (None, 0.0, 0.0));
-    }
-
-    #[test]
-    fn bad_and_huge_motion_does_not_poison_the_state() {
-        let mut ring = held(1.0, 50.0);
-        ring.motion(0.0, -30.0);
-        ring.motion(f64::NAN, 1.0);
-        ring.motion(1.0, f64::INFINITY);
-        assert_eq!((ring.selected, ring.x, ring.y), (None, 0.0, -30.0));
-        ring.motion(0.0, -21.0);
-        assert_eq!(ring.selected, Some(0));
-        ring.motion(1e308, 1e308);
-        assert!(close(ring.x.hypot(ring.y), 155.0));
-    }
-
-    #[test]
-    fn geometry_round_trips_and_options_outside_their_range_are_refused() {
+    fn geometry_round_trips_and_a_scale_outside_its_range_is_refused() {
         let geometry = RingGeometry::new(75).unwrap();
         assert!(near(
             geometry.logical(geometry.point((37.0, -21.0))),
             (37.0, -21.0)
         ));
         assert!(RingGeometry::new(74).is_err() && RingGeometry::new(151).is_err());
-        for (gain, deadzone, message) in [
-            (
-                f64::NAN,
-                24.0,
-                "Ring motion gain must be finite and between 0.1 and 2.",
-            ),
-            (
-                0.09,
-                24.0,
-                "Ring motion gain must be finite and between 0.1 and 2.",
-            ),
-            (
-                0.45,
-                f64::INFINITY,
-                "Ring deadzone must be finite and between 8 and 80.",
-            ),
-            (
-                0.45,
-                81.0,
-                "Ring deadzone must be finite and between 8 and 80.",
-            ),
-        ] {
-            let error = RingState::new(gain, deadzone).unwrap_err();
-            assert_eq!(error.to_string(), message);
-        }
     }
 
     #[test]

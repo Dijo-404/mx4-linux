@@ -61,12 +61,12 @@ mod fixture {
         }
 
         pub fn show(&self, config: Config) {
-            self.show_ring(config, false, true).unwrap();
+            self.show_ring(config, true).unwrap();
             self.settle();
         }
 
         pub fn show_live(&self, config: Config) {
-            self.show_ring(config, false, false).unwrap();
+            self.show_ring(config, false).unwrap();
             self.settle();
         }
 
@@ -151,7 +151,7 @@ mod fixture {
         }
 
         pub fn place_on_output(&self, config: Config, pointer: Option<Point>) {
-            self.show_ring(config, false, true).unwrap();
+            self.show_ring(config, true).unwrap();
             self.window.set_resizable(true);
             self.place((1440, 900), pointer);
             self.settle();
@@ -677,7 +677,7 @@ fn reduced_motion_jumps_and_leaves_no_frame_callback() {
     assert!(!ring.motion.borrow().active(monotonic()));
     assert_eq!(ring.surface.opacity(), 1.0);
     assert_eq!(ring.child_growth(1, 2, monotonic()), 1.0);
-    ring.show_ring(default_config(), false, true).unwrap();
+    ring.show_ring(default_config(), true).unwrap();
     assert!(ring.tick.borrow().is_none() && ring.group.get().is_none());
     assert_eq!(ring.shift(Face::Root(0)), (0.0, 0.0));
     ring.dismiss();
@@ -726,7 +726,7 @@ fn only_group_parents_are_expandable() {
 #[ignore = "needs a display"]
 fn frames_stop_when_every_transition_is_over() {
     let ring = Fixture::new();
-    ring.show_ring(grouped(), false, true).unwrap();
+    ring.show_ring(grouped(), true).unwrap();
     let start = ring.motion.borrow().reveal.started();
     for elapsed in [0.0, 0.005, 0.017] {
         assert!(ring.tick(start + elapsed));
@@ -743,7 +743,7 @@ fn frames_stop_when_every_transition_is_over() {
 #[ignore = "needs a display"]
 fn faces_burst_from_the_center_while_their_targets_stay_final() {
     let ring = Fixture::new();
-    ring.show_ring(default_config(), false, true).unwrap();
+    ring.show_ring(default_config(), true).unwrap();
     ring.allocate();
     let start = ring.motion.borrow().reveal.started();
     for elapsed in [0.0, 0.03, OPEN_DURATION] {

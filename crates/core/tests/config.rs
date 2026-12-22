@@ -215,7 +215,6 @@ fn defaults_are_valid_and_a_missing_file_is_not_created() {
     assert_eq!(config.ring.len(), 8);
     assert!(names(directory.path()).is_empty());
     assert_eq!(resolve_config(&config, None, false).unwrap(), config);
-    assert_eq!((config.motion_gain(), config.deadzone()), (0.45, 24.0));
     assert!(config.haptic_event(HapticSource::Hover) && !config.haptic_event(HapticSource::Open));
 }
 

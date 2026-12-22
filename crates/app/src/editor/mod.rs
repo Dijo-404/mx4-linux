@@ -346,22 +346,15 @@ impl Editor {
     }
 
     fn sync_appearance(&self) {
-        self.set_class("mx4-light", !adw::StyleManager::default().is_dark());
+        let light = !adw::StyleManager::default().is_dark();
+        widgets::set_css_class(&self.widget, "mx4-light", light);
     }
 
     fn sync_motion(&self) {
         let enabled = animations_enabled();
         self.stack
             .set_transition_duration(if enabled { 180 } else { 0 });
-        self.set_class("reduced-motion", !enabled);
-    }
-
-    fn set_class(&self, class: &str, present: bool) {
-        if present {
-            self.widget.add_css_class(class);
-        } else {
-            self.widget.remove_css_class(class);
-        }
+        widgets::set_css_class(&self.widget, "reduced-motion", !enabled);
     }
 
     fn set_compact(&self, compact: bool) {

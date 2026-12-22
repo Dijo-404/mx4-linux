@@ -109,7 +109,6 @@ impl Controller {
                     self.button(control, pressed);
                 }
             }
-            Event::Motion => {}
             Event::Warning {
                 message,
                 reconnected,

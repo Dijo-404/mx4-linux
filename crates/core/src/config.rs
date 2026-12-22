@@ -269,24 +269,12 @@ impl Config {
         Config::from_value(serde_json::from_slice(text)?)
     }
 
-    pub fn motion_gain(&self) -> f64 {
-        number(&self.ring_motion_gain, 0.45)
-    }
-
-    pub fn deadzone(&self) -> f64 {
-        number(&self.ring_deadzone, 24.0)
-    }
-
     pub fn haptic_event(&self, source: HapticSource) -> bool {
         let events = self.haptic_events.as_ref();
         events
             .and_then(|events| events.get(&source).copied())
             .unwrap_or(source == HapticSource::Hover)
     }
-}
-
-fn number(value: &Option<Number>, default: f64) -> f64 {
-    value.as_ref().and_then(Number::as_f64).unwrap_or(default)
 }
 
 pub fn steps_send_input(steps: &[Step]) -> bool {

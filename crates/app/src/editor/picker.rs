@@ -24,7 +24,6 @@ impl ApplicationPicker {
         cancelled: impl Fn() + 'static,
     ) -> Self {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        widget.add_css_class("mx4-application-picker");
         let cancelled = Rc::new(cancelled);
         let search = gtk::SearchEntry::builder()
             .hexpand(true)

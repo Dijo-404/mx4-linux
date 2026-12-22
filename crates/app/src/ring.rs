@@ -650,7 +650,7 @@ impl ActionsRing {
         disconnect(&self.settings_handler);
     }
 
-    pub fn show_ring(&self, config: Config, _held: bool, preview: bool) -> Result<()> {
+    pub fn show_ring(&self, config: Config, preview: bool) -> Result<()> {
         let config = Rc::new(config);
         self.locator.take();
         if self.exiting.get() {

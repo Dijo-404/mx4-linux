@@ -34,7 +34,6 @@ pub enum Event {
         #[serde(default)]
         cancelled: bool,
     },
-    Motion,
     Warning {
         message: String,
         #[serde(default)]
@@ -370,6 +369,9 @@ impl Shared {
 
     fn pass_on(&self, line: &[u8]) -> Option<()> {
         let message: Value = serde_json::from_slice(line).ok()?;
+        if message["type"] == "motion" {
+            return Some(());
+        }
         if message.get("type").is_some() {
             let session = message["session"].as_u64()?;
             let event = serde_json::from_value(message).ok()?;
@@ -466,7 +468,6 @@ mod tests {
             ),
             (sent_button(false), button(false)),
             (sent_button(true), button(true)),
-            (Sent::Motion { dx: -4, dy: 1 }, Event::Motion),
             (sent_warning(Some("haptic"), false), warning(false)),
             (sent_warning(None, true), warning(true)),
             (sent_error(None), error(None)),
@@ -522,6 +523,7 @@ mod tests {
             r#"
             read first; read second; read third
             echo "{\"id\":3,\"ok\":true,\"request\":$third}"
+            echo '{"type":"motion","session":1,"dx":1,"dy":0}'
             echo '{"type":"ready","session":1}'
             echo '{"id":1,"ok":true}'
             echo '{"id":2,"ok":false,"error":"refused"}'
