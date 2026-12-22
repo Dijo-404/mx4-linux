@@ -13,17 +13,16 @@ FNR == 1 {
 }
 { text = $0; sub(/^[ \t]+/, "", text) }
 crate && rust { lines[crate]++ }
-rust && text ~ /^(\/\/\/|\/\/!|\/\*|#!?\[doc *=)/ { fail("doc or block comment") }
+rust && text ~ /^(\/\/\/|\/\/!|\/\*|#!?\[(.*[ (,])?doc *=)|[;,(){}] *\/\*/ { fail("doc or block comment") }
 text !~ (rust ? "^//" : "^#([^!]|$)") || text ~ /^# shellcheck / {
-    run = 0
+    if (text != "") run = 0
     if (crate && rust && text ~ /[;,(){}] *\/\/ /) comments[crate]++
     next
 }
 { if (crate && rust) comments[crate]++ }
 ++run == 1 { exempt = text ~ /SAFETY:|SPDX|GPL-|\(MIT\)/ }
-exempt { next }
-run == 2 { fail("more than one comment line") }
-rust && text ~ /([;{}]|\)[?,]|=>.*,)$|^\/\/ *#!?\[/ { fail("commented-out code") }
+run == 2 && !exempt { fail("more than one comment line") }
+rust && text ~ /([;{}]|\)[?,]|=>.*,)$|^\/\/ *(#!?\[|let |fn |pub |use [a-z_]+::)/ { fail("commented-out code") }
 !rust && text ~ /([;{}\\]|; (then|do))$|^# *(fi|done|esac|else)$|^# *(local |export |[A-Za-z_]+=|(echo|printf|cd|rm|cp|mv|install|sudo) +[-"$\/])/ { fail("commented-out code") }
 END {
     for (crate in lines) if (comments[crate] * 100 > lines[crate]) {

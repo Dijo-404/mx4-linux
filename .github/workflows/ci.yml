@@ -39,6 +39,7 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings
           ./scripts/check-clean.sh
+          ./scripts/test-check-clean.sh
           shellcheck --severity=warning install.sh scripts/*.sh
           desktop-file-validate data/*.desktop
           udevadm verify data/*.rules
