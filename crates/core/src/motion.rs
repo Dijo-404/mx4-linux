@@ -59,45 +59,6 @@ impl Transition {
     }
 }
 
-/// Finite wheel impulse with exponential slowdown, independent of the frame rate.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WheelMotion {
-    pub position: f64,
-    pub velocity: f64,
-    updated: Option<f64>,
-}
-
-impl WheelMotion {
-    pub fn impulse(&mut self, amount: f64) {
-        if amount.is_finite() {
-            self.velocity = (self.velocity + amount * 6.0).clamp(-24.0, 24.0);
-        }
-    }
-
-    /// Returns whether the wheel still turns.
-    pub fn advance(&mut self, now: f64, free_spin: bool) -> bool {
-        let decay = if free_spin { 3.8 } else { 8.0 };
-        if let Some(updated) = self.updated {
-            let elapsed = (now - updated).max(0.0);
-            let remaining = (-decay * elapsed).exp();
-            self.position += self.velocity * (1.0 - remaining) / decay;
-            self.velocity *= remaining;
-        }
-        self.updated = Some(now);
-        if self.velocity.abs() < 0.025 {
-            // Settle the subpixel tail at the same position on every refresh rate.
-            self.position += self.velocity / decay;
-            self.velocity = 0.0;
-        }
-        self.velocity != 0.0
-    }
-
-    pub fn stop(&mut self) {
-        self.velocity = 0.0;
-        self.updated = None;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,23 +85,6 @@ mod tests {
                 }
             }
         }
-        for case in golden["wheels"].as_array().unwrap() {
-            let mut wheel = WheelMotion::default();
-            for op in case.as_array().unwrap() {
-                if let Some(amount) = op["impulse"].as_f64() {
-                    wheel.impulse(amount);
-                } else if let Some([now, free, active, position, velocity]) =
-                    op["advance"].as_array().map(Vec::as_slice)
-                {
-                    let turning = wheel.advance(now.as_f64().unwrap(), free.as_bool().unwrap());
-                    assert_eq!(turning, *active, "{case}");
-                    assert!(close(wheel.position, position), "{case}");
-                    assert!(close(wheel.velocity, velocity), "{case}");
-                } else {
-                    wheel.stop();
-                }
-            }
-        }
     }
 
     #[test]
@@ -164,42 +108,5 @@ mod tests {
         transition.set(0.5);
         assert_eq!(transition.value(0.0), 0.5);
         assert!(!transition.active(0.0));
-    }
-
-    #[test]
-    fn wheel_travels_the_same_distance_at_different_frame_rates() {
-        let positions = [30, 60, 144].map(|frames| {
-            let mut wheel = WheelMotion::default();
-            wheel.impulse(1.0);
-            for frame in 0..=frames {
-                wheel.advance(f64::from(frame) / f64::from(frames), false);
-            }
-            wheel.position
-        });
-        assert!(positions.iter().all(|p| (p - positions[0]).abs() < 1e-9));
-    }
-
-    #[test]
-    fn wheel_bounds_impulses_and_stops_after_settling() {
-        let mut wheel = WheelMotion::default();
-        wheel.impulse(10_000.0);
-        wheel.impulse(f64::NAN);
-        assert_eq!(wheel.velocity, 24.0);
-        wheel.advance(1.0, false);
-        assert!(!wheel.advance(10.0, false));
-        wheel.stop();
-        assert_eq!(wheel.updated, None);
-    }
-
-    #[test]
-    fn free_spin_coasts_farther_than_ratchet() {
-        let [ratchet, free] = [false, true].map(|free_spin| {
-            let mut wheel = WheelMotion::default();
-            wheel.impulse(1.0);
-            wheel.advance(0.0, false);
-            wheel.advance(1.0, free_spin);
-            wheel.position
-        });
-        assert!(free > ratchet);
     }
 }

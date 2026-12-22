@@ -1,6 +1,6 @@
-//! Presentation state of the baked mouse pictures (`orbit.json`).
+//! Views of the baked mouse pictures (`orbit.json`).
 
-use std::{collections::HashMap, f64::consts::TAU};
+use std::collections::HashMap;
 
 use serde::Deserialize;
 
@@ -21,42 +21,6 @@ pub struct Frame {
     pub file: String,
     pub pose: f64,
     pub anchors: HashMap<String, [f64; 2]>,
-}
-
-/// A bounded camera drift with gently damped pointer steering.
-///
-/// Time advances only when the owner is mapped and playback is enabled. The
-/// model's physical buttons and wheel state are deliberately independent.
-#[derive(Debug, Default)]
-pub struct OrbitMotion {
-    pub phase: f64,
-    pub pose: f64,
-    pointer: f64,
-    updated: Option<f64>,
-}
-
-impl OrbitMotion {
-    pub fn steer(&mut self, value: f64) {
-        if value.is_finite() {
-            self.pointer = value.clamp(-1.0, 1.0);
-        }
-    }
-
-    pub fn suspend(&mut self) {
-        self.updated = None;
-    }
-
-    pub fn advance(&mut self, now: f64) -> f64 {
-        if now.is_finite()
-            && let Some(updated) = self.updated.replace(now)
-        {
-            let delta = (now - updated).clamp(0.0, 0.1);
-            self.phase = (self.phase + delta * TAU / 12.0).rem_euclid(TAU);
-            let target = 0.68 * self.phase.sin() + 0.30 * self.pointer;
-            self.pose += (target - self.pose) * (1.0 - (-delta / 0.26).exp());
-        }
-        self.pose
-    }
 }
 
 /// Adjacent baked frames and their shared image/anchor interpolation; `None` without frames.

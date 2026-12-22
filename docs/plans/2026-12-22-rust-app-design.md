@@ -225,7 +225,7 @@ runtime (*first* part), controller, runtime (rest), shell, window, editor. Files
 - **The held mode of the ring.** No caller of 0.2 passes `held=True`, so `_pending_motion`, `_opening_motion`, `_pending_released` and motion events have no effect. The widget still supports it; the controller ignores `Event::Motion`. Dropped tests: `test_ring_open_pending_motion_*`, `test_batched_motion_*`, and the `_pending_motion` checks of others.
 - **The ring's own window as a focus context** (`_is_ring_context`, `_ring_identity`, refocusing the popup). It existed for niri without the layer-shell library, which is now linked. On niri the ring is always a layer surface: niri then reports no focused window, and `_context_event` keeps ignoring that while the ring opens or is open. Dropped tests: `*popup_context*`, `*layer_surface_never_exempts*`, `*non_layer_reacquisition*`, `*unknown_popup_identity*`.
 - Rows for `transport`, `firmware` and `serial`: no worker ever sent them.
-- `WheelPreview` (`wheel.rs`) is used by nothing in 0.2 either; delete it at integration.
+- `WheelPreview`, `WheelMotion` and `OrbitMotion`: nothing in 0.2 uses them either.
 - `DemoBackend` writes did not update remembered settings themselves, the window did. `Backend::write` now does it for both.
 
 ## Pitfalls of gtk4-rs

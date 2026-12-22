@@ -28,6 +28,5 @@ pub mod shell;
 mod testing;
 pub mod timer;
 pub mod utility_windows;
-pub mod wheel;
 pub mod widgets;
 pub mod window;
