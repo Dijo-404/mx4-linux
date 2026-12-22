@@ -12,7 +12,7 @@ use std::{
 use mx4_core::reporting::{Ownership, OwnershipConflict};
 use mx4_device::{
     features::{HAPTIC, REPROG_CONTROLS, THUMB_WHEEL},
-    hidpp::Device,
+    hidpp::{Device, SOFTWARE_ID},
     hidraw::{
         Connection::{Bluetooth, Bolt},
         Transport,
@@ -517,7 +517,7 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
         for event in &mut expected {
             // The Python listener had a software ID of its own.
             if let Some(message) = event["message"].as_str() {
-                event["message"] = message.replace("D)", "C)").into();
+                event["message"] = message.replace("D)", "9)").into();
             }
         }
         match name.as_str() {
@@ -543,7 +543,7 @@ fn sessions_equal_the_recordings_of_the_python_worker() {
             .filter(|item| item[1] == ">" && item[4] == "write")
             .map(|item| {
                 let mut report = item[2].as_str().unwrap().to_owned();
-                report.replace_range(7..8, "c");
+                report.replace_range(7..8, "9");
                 report
             })
             .collect();
@@ -709,7 +709,7 @@ fn a_failed_start_restores_what_it_changed() {
             0x20,
             0,
             Fault::Reject(5),
-            "HID++ error 0x05, request 0x092C",
+            "HID++ error 0x05, request 0x0929",
             0,
         ),
         (
@@ -1358,7 +1358,7 @@ fn an_invalid_waveform_does_not_block_the_next_pulse() {
 #[test]
 fn a_failed_pulse_warns_once_and_keeps_the_buttons() {
     for (function, fault, message) in [
-        (0x00, Fault::Reject(5), "HID++ error 0x05, request 0x100C"),
+        (0x00, Fault::Reject(5), "HID++ error 0x05, request 0x1009"),
         (
             0x00,
             Fault::LoseReply,
@@ -1374,7 +1374,7 @@ fn a_failed_pulse_warns_once_and_keeps_the_buttons() {
             Fault::Answer(vec![0, 50, 0]),
             "turned off on the mouse",
         ),
-        (0x40, Fault::Reject(5), "HID++ error 0x05, request 0x104C"),
+        (0x40, Fault::Reject(5), "HID++ error 0x05, request 0x1049"),
         (
             0x40,
             Fault::LoseRequest,
@@ -1454,7 +1454,7 @@ fn only_a_confirmed_missing_feature_is_never_asked_for_again() {
         let sim = sim.lock();
         let found = sim.requests[asked..]
             .iter()
-            .filter(|report| report[2..6] == [0, 0x0C, 0x19, 0xB0])
+            .filter(|report| report[2..6] == [0, SOFTWARE_ID, 0x19, 0xB0])
             .count();
         assert_eq!(found, lookups);
         assert_eq!(session.of_type("warning").len(), 1);

@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand};
 use mx4_core::{
     profiles::{RememberedSettingsStore, WriteReply},
     reporting,
+    storage::{self, FileLock},
 };
 use mx4_device::{
     engine::{self, Engine},
@@ -116,8 +117,10 @@ pub fn main() -> ExitCode {
 fn run(command: Option<Command>) -> Result<String> {
     // These commands talk to the mouse themselves, maybe next to a running device process.
     let engine = || {
+        let directory = reporting::reporting_dir();
+        let lock = one_shot_lock(&directory);
         let hardware = Hardware::system().with_software_id(ONE_SHOT_SOFTWARE_ID);
-        Engine::new(hardware, reporting::reporting_dir(), io::sink())
+        (lock, Engine::new(hardware, directory, io::sink()))
     };
     match command {
         // CONNECTION POINT: only the preview runs until the window can use the mouse. `gui` without
@@ -139,7 +142,8 @@ fn run(command: Option<Command>) -> Result<String> {
             }
         }
         Some(Command::Devices { json }) => {
-            let result = request(&mut engine(), json!({"op": "scan"}))?;
+            let (_lock, mut engine) = engine();
+            let result = request(&mut engine, json!({"op": "scan"}))?;
             if json {
                 pretty(&result)
             } else {
@@ -155,8 +159,9 @@ fn run(command: Option<Command>) -> Result<String> {
             let value = serde_json::from_str(&value)
                 .map_err(|_| anyhow!("Use an integer choice ID or a JSON boolean (true/false)."))?;
             let remembered = RememberedSettingsStore::default();
+            let (_lock, mut engine) = engine();
             pretty(&set(
-                &mut engine(),
+                &mut engine,
                 &remembered,
                 &device,
                 &setting,
@@ -165,6 +170,14 @@ fn run(command: Option<Command>) -> Result<String> {
             )?)
         }
     }
+}
+
+/// Wait for other one-shot commands: they share a software ID, so one could take the reply to another
+/// one's feature lookup for its own and then write to the wrong feature.
+fn one_shot_lock(directory: &Path) -> Option<FileLock> {
+    // Listing the mice needs no writable state, so go on without the lock.
+    storage::private_dir(directory).ok()?;
+    storage::file_lock(&directory.join("one-shot.lock"), true).ok()
 }
 
 fn pretty(result: &Json) -> Result<String> {
@@ -405,6 +418,7 @@ mod support;
 mod tests {
     use super::*;
     use mx4_device::hidraw::Connection::Bolt;
+    use std::{sync::mpsc, thread, time::Duration};
     use support::{BOLT_ID, IDENTITY, Sim};
 
     fn file(path: &Path, content: &[u8]) -> Result<()> {
@@ -449,6 +463,25 @@ mod tests {
         };
         let error = run(Some(command)).err().map(|error| error.to_string());
         assert!(error.is_some_and(|error| error.contains("JSON boolean")));
+    }
+
+    #[test]
+    fn one_shot_commands_wait_for_each_other() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let first = one_shot_lock(directory.path()).context("first lock")?;
+        let (sender, receiver) = mpsc::channel();
+        thread::scope(|scope| {
+            let second = || sender.send(one_shot_lock(directory.path()).is_some());
+            let second = scope.spawn(second);
+            let early = receiver.recv_timeout(Duration::from_millis(200));
+            drop(first);
+            assert!(early.is_err(), "both hold the lock");
+            assert!(second.join().is_ok_and(|sent| sent.is_ok()));
+        });
+        assert!(receiver.recv()?);
+        // Without a usable state directory the command still runs.
+        assert!(one_shot_lock(Path::new("/dev/null/state")).is_none());
+        Ok(())
     }
 
     #[test]
