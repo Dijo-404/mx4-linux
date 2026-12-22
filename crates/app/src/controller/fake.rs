@@ -15,6 +15,7 @@ use anyhow::{Result, ensure};
 use gtk::glib;
 use mx4_core::config::{Config, DesktopConfigStore, LocalStep};
 use mx4_core::execute::Executor;
+use mx4_core::ring_model::Direction;
 
 use super::{Controller, EditorPage, Host, Message, Parts, Reconnected, RingView};
 use crate::backend::{Backend, Device, Scan};
@@ -90,6 +91,7 @@ pub fn fixture(test: impl FnOnce(&Fixture)) {
             job: RefCell::default(),
             shown: RefCell::default(),
             calls: RefCell::default(),
+            status: RefCell::default(),
         });
         let weak: Weak<FakeHost> = Rc::downgrade(&host);
         let controller = Controller::new(
@@ -126,6 +128,8 @@ pub struct FakeHost {
     pub shown: RefCell<Option<Scan>>,
     /// The names of the other functions that were called, in order.
     pub calls: RefCell<Vec<&'static str>>,
+    /// Called for every change of the status, to look at the controller at that moment.
+    pub status: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 impl FakeHost {
@@ -190,6 +194,9 @@ impl Host for FakeHost {
 
     fn update_desktop_status(&self) {
         // Too frequent to record; tests read `Controller::message`.
+        if let Some(status) = &*self.status.borrow() {
+            status();
+        }
     }
 
     fn config_loaded(&self) {
@@ -238,6 +245,22 @@ impl FakeRing {
         // The controller keeps the ring, so the callbacks stay in place meanwhile.
         let callbacks = self.callbacks.borrow();
         (callbacks.as_ref().expect("a created ring").selected)(action_id);
+    }
+
+    /// Move to another face.
+    pub fn hover(&self) {
+        (self
+            .callbacks
+            .borrow()
+            .as_ref()
+            .expect("a created ring")
+            .hovered)();
+    }
+
+    /// Turn the wheel by one step.
+    pub fn adjust(&self, action_id: &str, direction: Direction) -> bool {
+        let callbacks = self.callbacks.borrow();
+        (callbacks.as_ref().expect("a created ring").adjusted)(action_id, direction)
     }
 }
 

@@ -3,40 +3,42 @@
 //! `Window` is a plain struct behind an `Rc`, owned by `application.rs`. It owns the widgets, the
 //! shell, the controller and the editor; all of them, and every signal handler, refer to it weakly.
 
-#![allow(dead_code, unused_variables, reason = "skeleton")]
-
 mod device;
 mod jobs;
 mod profiles;
 mod settings;
+#[cfg(test)]
+mod tests;
 mod wake;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use anyhow::Result;
-use gtk::{gio, glib};
-use mx4_core::config::LocalStep;
+use gtk::{gdk, gio, glib};
+use mx4_core::config::{Config, LocalStep};
 use mx4_core::profiles::ProfileStore;
 use tempfile::TempDir;
 
-use crate::backend::{Backend, Device, Scan};
+use crate::backend::{Backend, Device, Diagnostic, Scan};
 use crate::background::{Epoch, Token, Worker};
 use crate::controller::{Controller, EditorPage, Host, Parts, Reconnected, RingView};
 use crate::device_process::DeviceProcess;
 use crate::editor::{self, Editor};
 use crate::preference::Preference;
-use crate::ring::RingCallbacks;
+use crate::ring::{ActionsRing, RingCallbacks};
 use crate::route::{Route, Target};
 use crate::setup::Setup;
 use crate::shell::{Shell, ShellParts};
-use crate::timer::Timer;
+use crate::timer::{self, Timer};
 use crate::utility_windows::UtilityWindows;
 
+use device::text_row;
 pub use jobs::Job;
 
 /// Gets whether the scan confirmed the mouse of the hardware job.
@@ -57,6 +59,8 @@ pub struct Window {
 
     // The mouse. A device is replaced as a whole or changed through `Arc::make_mut`.
     devices: RefCell<Vec<Arc<Device>>>,
+    /// Those of the last scan.
+    diagnostics: RefCell<Vec<Diagnostic>>,
     /// Index of the shown device. `None` while its values are unknown, as after a failed write.
     current: Cell<Option<usize>>,
     selected_id: RefCell<Option<String>>,
@@ -91,7 +95,6 @@ pub struct Window {
     route: Cell<Route>,
     history: RefCell<Vec<(Route, Option<Target>)>>,
     selected_target: Cell<Option<Target>>,
-    configuration_return: Cell<Route>,
 
     // Widgets that this module fills.
     setting_widgets: RefCell<HashMap<settings::Key, Rc<settings::SettingWidget>>>,
@@ -166,6 +169,7 @@ impl Window {
                 worker,
                 directory: RefCell::new(setup.directory),
                 devices: RefCell::default(),
+                diagnostics: RefCell::default(),
                 current: Cell::default(),
                 selected_id: RefCell::default(),
                 selected_explicitly: Cell::default(),
@@ -186,7 +190,6 @@ impl Window {
                 route: Cell::new(Route::Home),
                 history: RefCell::default(),
                 selected_target: Cell::default(),
-                configuration_return: Cell::new(Route::Application),
                 setting_widgets: RefCell::default(),
                 profile_name: RefCell::default(),
                 refresh: gtk::Button::builder()
@@ -198,6 +201,8 @@ impl Window {
                     .valign(gtk::Align::Center)
                     .build(),
                 integration_warning: adw::Banner::builder()
+                    // Messages contain paths and parts of broken files.
+                    .use_markup(false)
                     .button_label("Review integration")
                     .build(),
                 spinner: gtk::Spinner::builder()
@@ -274,15 +279,65 @@ impl Window {
             glib::Propagation::Proceed,
             move |_| window.close_requested()
         ));
-        // SKELETON: the agent adds the Escape key controller and `notify::is-active`.
+        // Native dropdowns and text editors get the first chance to use Escape.
+        let keys = gtk::EventControllerKey::builder()
+            .propagation_phase(gtk::PropagationPhase::Bubble)
+            .build();
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, key, _, state| window.key_pressed(key, state)
+        ));
+        self.widget.add_controller(keys);
     }
 
     /// The first read, the timers and the device monitor.
     fn start(&self) {
-        // SKELETON: the agent adds the /dev monitor and the 30 second battery timer.
         self.reload();
         if !self.demo {
             self.controller.restore_intent();
+            self.monitor_devices();
+        }
+        self.battery_timer.repeat(
+            Duration::from_secs(30),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[upgrade_or]
+                ControlFlow::Break(()),
+                move || {
+                    window.refresh_battery();
+                    ControlFlow::Continue(())
+                }
+            ),
+        );
+        self.widget.connect_is_active_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |widget| {
+                if widget.is_active() {
+                    window.resync_settings();
+                }
+            }
+        ));
+    }
+
+    fn monitor_devices(&self) {
+        let directory = gio::File::for_path("/dev");
+        let flags = gio::FileMonitorFlags::NONE;
+        // Without it, Refresh and the reconnect still find the mouse.
+        if let Ok(monitor) = directory.monitor_directory(flags, gio::Cancellable::NONE) {
+            monitor.connect_changed(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move |_, file, _, event| {
+                    let name = file.basename().unwrap_or_default();
+                    window.node_changed(&name.to_string_lossy(), event);
+                }
+            ));
+            self.monitor.replace(Some(monitor));
         }
     }
 
@@ -326,69 +381,297 @@ impl Window {
 
     /// Show a page, remembering the present one for Back.
     pub fn navigate(&self, route: Route) {
-        crate::not_ported("Window::navigate");
-        self.route.set(route);
-        self.selected_target.set(None);
+        let present = self.route.replace(route);
+        let target = self.selected_target.take();
+        if route == Route::Home {
+            self.history.take();
+        } else if route != present {
+            self.history.borrow_mut().push((present, target));
+        }
         self.shell.update_route();
+        match route {
+            Route::Ring => self.controller.configure(None, EditorPage::Ring),
+            Route::SmartActions => self.controller.configure(None, EditorPage::Actions),
+            _ => {}
+        }
     }
 
     /// Open the inspector of a control, if the mouse is awake and has it.
     pub fn select_target(&self, target: Target) {
-        crate::not_ported("Window::select_target");
-        self.selected_target.set(Some(target));
-        self.shell.update_route();
+        if self.available(target) {
+            self.selected_target.set(Some(target));
+            self.shell.update_route();
+            self.shell.focus_inspector();
+        }
+    }
+
+    fn available(&self, target: Target) -> bool {
+        self.awake().is_some() && self.shell.has_target(target)
     }
 
     pub fn close_inspector(&self) {
-        crate::not_ported("Window::close_inspector");
+        self.selected_target.set(None);
+        // The inspector of the settings page is the page.
+        if self.route.get() == Route::Settings {
+            self.go_back();
+        } else {
+            self.shell.update_route();
+        }
     }
 
     pub fn go_back(&self) {
-        crate::not_ported("Window::go_back");
+        if self.selected_target.get().is_some() {
+            self.close_inspector();
+            return;
+        }
+        // Only Home has no history.
+        let previous = self.history.borrow_mut().pop();
+        let Some((route, target)) = previous else {
+            return;
+        };
+        self.route.set(route);
+        self.selected_target
+            .set(target.filter(|target| self.available(*target)));
+        self.shell.update_route();
+    }
+
+    /// Escape goes back, unless something that it closes is open above the page.
+    fn key_pressed(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+        let modified = state.intersects(gtk::accelerator_get_default_mod_mask());
+        if key != gdk::Key::Escape || modified {
+            return glib::Propagation::Proceed;
+        }
+        // A dialog owns its own dismissal and any question about unsaved changes.
+        let own: &gtk::Window = self.widget.upcast_ref();
+        let dialog = self.widget.visible_dialog().is_some()
+            || gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                .any(|window| {
+                    window.is_visible()
+                        && window.is_modal()
+                        && window.transient_for().as_ref() == Some(own)
+                });
+        let focus = gtk::prelude::GtkWindowExt::focus(&self.widget);
+        let popover = focus.is_some_and(|focus| {
+            let popover = focus.ancestor(gtk::Popover::static_type());
+            popover.is_some()
+        });
+        let home = self.route.get() == Route::Home && self.selected_target.get().is_none();
+        if dialog || popover || home {
+            return glib::Propagation::Proceed;
+        }
+        self.go_back();
+        glib::Propagation::Stop
     }
 
     /// The readme of the project, in the browser.
     pub fn open_support(&self) {
-        crate::not_ported("Window::open_support");
+        gtk::UriLauncher::new("https://github.com/Dijo-404/mx4-linux#readme").launch(
+            Some(&self.widget),
+            gio::Cancellable::NONE,
+            |_| {},
+        );
     }
 
     pub fn set_status(&self, text: &str) {
         self.status.set_text(text);
     }
 
+    /// A short confirmation above the page.
+    pub(super) fn toast(&self, text: &str) {
+        let toast = adw::Toast::builder()
+            .use_markup(false)
+            .title(text)
+            .timeout(2)
+            .build();
+        self.toasts.add_toast(toast);
+    }
+
     /// The rows about the ring, the editor and the running routine on the actions page.
     fn add_desktop_controls(&self) {
-        crate::not_ported("Window::add_desktop_controls");
+        let group = adw::PreferencesGroup::builder()
+            .title("Actions Ring and Smart Actions")
+            .description("Start with a preview. Enable mouse integration on Home when you're ready to use the haptic panel.")
+            .build();
+        self.shell.actions_box.append(&group);
+
+        let row = text_row(
+            "Actions Ring",
+            "Press the haptic panel once, then click an action. Escape closes the ring.",
+        );
+        let preview = gtk::Button::builder()
+            .label("Try the ring")
+            .tooltip_text("Explore the ring without running actions")
+            .valign(gtk::Align::Center)
+            .build();
+        preview.connect_clicked(glib::clone!(
+            #[weak(rename_to = controller)]
+            self.controller,
+            move |_| controller.open_ring(true, false)
+        ));
+        row.add_suffix(&preview);
+        group.add(&row);
+
+        let row = text_row(
+            "Customize actions",
+            "Assign ring positions and mouse buttons; create routines with shortcuts, applications, text and delays.",
+        );
+        row.set_subtitle_lines(3);
+        let edit = gtk::Button::builder()
+            .label("Edit actions")
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .build();
+        edit.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| {
+                let actions = window.route.get() == Route::SmartActions;
+                let page = if actions {
+                    EditorPage::Actions
+                } else {
+                    EditorPage::Ring
+                };
+                window.controller.configure(None, page);
+            }
+        ));
+        row.add_suffix(&edit);
+        group.add(&row);
+
+        let row = text_row(
+            "Running routine",
+            "Cancel stops subsequent steps and releases any held shortcut keys.",
+        );
+        self.cancel_action.connect_clicked(glib::clone!(
+            #[weak(rename_to = controller)]
+            self.controller,
+            move |_| controller.stop_action()
+        ));
+        row.add_suffix(&self.cancel_action);
+        group.add(&row);
+
+        if mx4_core::input::find_wtype().is_none() && !virtual_keyboard_allowed() {
+            group.add(&text_row(
+                "Set up keyboard input",
+                "Install wtype for text and in-app shortcuts. Super, media, volume and brightness keys also need virtual keyboard access; see the installation guide.",
+            ));
+        }
+        self.update_desktop_status();
+    }
+
+    /// Follow the controller's state in the banner, Home, the editor and the Stop button.
+    fn update_desktop_status(&self) {
+        self.shell.update_home();
+        let (controller, session) = (&self.controller, &self.controller.session);
+        let unconfirmed = session.used()
+            && !session.running()
+            && controller.restoration_confirmed() != Some(true);
+        let blocked = controller.error().is_some() || controller.reacquire_blocked() || unconfirmed;
+        self.integration_warning
+            .set_title(&format!("[!]  {}", controller.message()));
+        self.integration_warning.set_revealed(blocked);
+        self.cancel_action.set_sensitive(controller.action_busy());
+        if let Some(editor) = self.visible_editor() {
+            editor.update_integration_status();
+        }
+    }
+
+    fn visible_editor(&self) -> Option<Rc<Editor>> {
+        let editor = self.editor.borrow().clone();
+        editor.filter(|editor| editor.visible())
     }
 
     /// Save one preference. During a device job it is saved right after it, because the
     /// application settings stay usable then.
     pub fn save_local_preference(&self, preference: Preference) {
-        crate::not_ported("Window::save_local_preference");
+        if self.controller.config().is_none() {
+            self.report_missing_config();
+            return;
+        }
+        if self.closed.get() || self.quitting.get() {
+            self.shell.sync_local_preferences();
+            return;
+        }
+        let store = self.controller.store.clone();
+        let work = move || {
+            store.update(|document| {
+                preference.apply(document);
+                Ok(())
+            })
+        };
+        let done = |window: &Self, result: Result<Config>| match result {
+            Ok(_) => window.local_config_finished("Local preference saved."),
+            Err(error) => window.local_config_finished(&error.to_string()),
+        };
+        if self.occupied() {
+            self.background(work, done);
+        } else {
+            self.job(Job::files("Saving local preference…"), work, done);
+        }
     }
 
-    /// Show the document as it is on disk after a local save, whether it succeeded or not.
+    fn report_missing_config(&self) {
+        let error = self.controller.error();
+        self.set_status(
+            error
+                .as_deref()
+                .unwrap_or("Local action configuration is unavailable."),
+        );
+    }
+
+    /// Show the document as it is on disk after a local save, whether it succeeded or not: the
+    /// file may be replaced already when the save reports an error.
     fn local_config_finished(&self, message: &str) {
-        todo!("agent window: local_config_finished")
+        self.controller.reconcile_config();
+        self.show_config();
+        self.shell.update_context();
+        self.shell.update_readback();
+        self.update_desktop_status();
+        let error = self.controller.error();
+        self.set_status(error.as_deref().unwrap_or(message));
+    }
+
+    /// Unlock and fill the preferences, which may be from when the document was unreadable.
+    fn show_config(&self) {
+        if self.controller.config().is_some() {
+            self.shell.config_loaded();
+        }
     }
 
     /// Closing keeps an enabled integration running in the hidden window; otherwise it quits.
     fn close_requested(&self) -> glib::Propagation {
-        // SKELETON: always quits.
         if self.closed.get() {
             return glib::Propagation::Proceed;
         }
-        self.request_quit(false);
+        if self.quitting.get() {
+            return glib::Propagation::Stop;
+        }
+        let config = self.controller.config();
+        let background = config.and_then(|config| config.background).unwrap_or(true);
+        if background && self.controller.integration_active() {
+            // The hidden window stays registered, and with it the process, the listener and every
+            // draft in its controls.
+            self.widget.set_visible(false);
+        } else {
+            self.request_quit(false);
+        }
         glib::Propagation::Stop
     }
 
     /// Quit after the original buttons are confirmed. Without `force`, unsaved changes in the
     /// editor are asked about first.
     pub fn request_quit(&self, force: bool) {
-        // SKELETON: the editor is not asked.
-        if self.closed.get() || self.quitting.replace(true) {
+        if self.closed.get() || self.quitting.get() {
             return;
         }
+        if !force
+            && let Some(editor) = self.visible_editor()
+            && !self.close_editor(&editor)
+        {
+            return;
+        }
+        self.quitting.set(true);
         self.widget.set_sensitive(false);
         self.hardware_resume.take();
         self.operation.renew();
@@ -400,6 +683,47 @@ impl Window {
                 move |_| window.finish_quit()
             )),
         );
+    }
+
+    /// Returns whether the editor has closed. Otherwise it asks, and the answer may repeat the
+    /// Quit; a cancelled Quit does not stay armed for a later close.
+    fn close_editor(&self, editor: &Editor) -> bool {
+        if editor.saving() {
+            // It refuses to close until the save has finished.
+            timer::after(
+                Duration::from_millis(100),
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    move || window.request_quit(false)
+                ),
+            );
+            return false;
+        }
+        editor.close();
+        if !editor.visible() {
+            return true;
+        }
+        if let Some(question) = editor.close_question()
+            && !self.quit_asked.replace(true)
+        {
+            // The editor's own handler was connected first, so it has closed by then.
+            question.connect_response(
+                None,
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    move |_, response| {
+                        window.quit_asked.set(false);
+                        if response == "confirm" {
+                            window.request_quit(false);
+                        }
+                    }
+                ),
+            );
+        }
+        editor.widget.present();
+        false
     }
 
     fn finish_quit(&self) {
@@ -424,7 +748,9 @@ impl Window {
         if let Some(monitor) = self.monitor.take() {
             monitor.cancel();
         }
-        self.editor.take();
+        if let Some(editor) = self.editor.take() {
+            editor.widget.destroy();
+        }
         if let Some(utilities) = self.utilities.take() {
             utilities.close();
         }
@@ -458,15 +784,31 @@ impl Host for Window {
     }
 
     fn show_scan(&self, scan: Scan, selected: Option<&str>) {
-        todo!("agent window: selected_id, devices, render")
+        if let Some(id) = selected {
+            self.selected_id.replace(Some(id.to_owned()));
+        }
+        self.show(scan);
     }
 
     fn shows(&self, scan: &Scan) -> bool {
-        todo!("agent window: compare with the last scan")
+        // Every scan has a new battery reading. It must not count, or the retries for a mouse that
+        // is away would rebuild the page of another one, with its drafts.
+        let same = |(shown, new): (&Arc<Device>, &Device)| {
+            let shown = Device {
+                battery: new.battery.clone(),
+                ..(**shown).clone()
+            };
+            shown == *new
+        };
+        let devices = self.devices();
+        devices.len() == scan.devices.len()
+            && devices.iter().zip(&scan.devices).all(same)
+            && *self.diagnostics.borrow() == scan.diagnostics
     }
 
     fn settings_replayed(&self, device: &Device) {
-        todo!("agent window: _observed_online.add")
+        let connection = device::connection(device);
+        self.observed_online.borrow_mut().extend(connection);
     }
 
     fn allow_replay(&self) {
@@ -477,16 +819,12 @@ impl Host for Window {
         self.check_after_wake();
     }
 
-    /// Follow the controller's state in the banner, Home, the editor and the Stop button.
     fn update_desktop_status(&self) {
-        // SKELETON: the agent ports update_desktop_status.
-        self.shell.update_home();
-        self.cancel_action
-            .set_sensitive(self.controller.action_busy());
+        self.update_desktop_status();
     }
 
     fn config_loaded(&self) {
-        self.shell.config_loaded();
+        self.show_config();
     }
 
     fn desktop_config_changed(&self) {
@@ -501,11 +839,16 @@ impl Host for Window {
     }
 
     fn create_ring(&self, callbacks: RingCallbacks) -> Rc<dyn RingView> {
-        todo!("agent controller: ActionsRing::new(self.widget.application(), callbacks)")
+        ActionsRing::new(self.widget.application().as_ref(), callbacks)
     }
 
     fn show_utility(&self, operation: &LocalStep) -> Result<()> {
-        todo!("agent runtime: UtilityWindows::new(&self.widget) once, then show")
+        let utilities = self
+            .utilities
+            .borrow_mut()
+            .get_or_insert_with(|| Rc::new(UtilityWindows::new(self.widget.upcast_ref())))
+            .clone();
+        utilities.show(operation)
     }
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
@@ -547,4 +890,17 @@ impl Host for Window {
         editor.show(page, cid, context_app.as_deref());
         Ok(())
     }
+}
+
+/// Whether the device for shortcuts outside applications may be opened. It is not opened here.
+fn virtual_keyboard_allowed() -> bool {
+    const READ: &str = "access::can-read";
+    const WRITE: &str = "access::can-write";
+    gio::File::for_path("/dev/uinput")
+        .query_info(
+            &format!("{READ},{WRITE}"),
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .is_ok_and(|info| info.boolean(READ) && info.boolean(WRITE))
 }

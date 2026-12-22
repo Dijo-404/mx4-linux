@@ -7,8 +7,6 @@
 //! another function of the controller. Documents are immutable `Arc<Config>` snapshots, replaced
 //! as a whole, so a running action or an open ring keeps the one it started with.
 
-#![allow(dead_code, unused_variables, reason = "skeleton")]
-
 mod adjust;
 mod events;
 mod execute;
@@ -16,17 +14,19 @@ mod execute;
 mod fake;
 mod integration;
 mod ring;
+#[cfg(test)]
+mod tests;
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, mpsc};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use gtk::glib;
-use mx4_core::config::{Config, DesktopConfigStore, LocalStep};
+use mx4_core::config::{Config, DesktopConfigStore, LocalStep, resolve_config};
 use mx4_core::execute::{Executor, ToggleState};
-use mx4_core::niri::ContextEvent;
+use mx4_core::niri::{ContextEvent, FocusedWindow};
 
 use crate::backend::{Backend, Device, Scan};
 use crate::background::{Flag, Mailbox, Worker};
@@ -255,45 +255,131 @@ impl Controller {
         }
     }
 
+    /// The assignments of the present document for the focused application.
+    fn resolved(&self) -> Result<Arc<Config>> {
+        let config = self
+            .config()
+            .context("Desktop configuration is unavailable.")?;
+        assignments(&config, self.focus.context.borrow().as_ref())
+    }
+
     /// Read the document and drop everything that depends on the old one.
-    ///
-    /// SKELETON: only reads it. The agent adds the ring, adjustments, dispatch epoch, toggles and
-    /// `resolve_config` of the Python function.
     pub fn reload_config(&self) {
-        match self.store.read() {
-            Ok(config) => {
-                self.config.replace(Some(Arc::new(config)));
-                self.error.take();
+        self.dismissed();
+        self.dismiss_ring();
+        let read = || {
+            let config = self.store.read()?;
+            self.toggles.observe(&config.actions);
+            self.config.replace(Some(Arc::new(config)));
+            if !self.session.running() {
+                self.effective.replace(Some(self.resolved()?));
             }
-            Err(error) => {
-                let error = error.to_string();
-                self.message.replace(error.clone());
-                self.error.replace(Some(error));
-            }
-        }
+            anyhow::Ok(())
+        };
+        self.config_read(read());
     }
 
     /// Follow a changed file without disturbing an open ring or a running action.
     pub fn reconcile_config(&self) {
-        crate::not_ported("Controller::reconcile_config");
-        self.reload_config();
+        let read = || {
+            let config = Arc::new(self.store.read()?);
+            self.toggles.observe(&config.actions);
+            let previous = self.config.replace(Some(config.clone()));
+            if self.error().is_some_and(|error| error == self.message()) {
+                self.message.replace(
+                    if self.reacquire_blocked() {
+                        "Another application changed button reporting. Use Recover or enable integration explicitly to continue."
+                    } else {
+                        "Local action configuration loaded."
+                    }
+                    .to_owned(),
+                );
+            }
+            self.error.take();
+            if previous.as_ref() != Some(&config) {
+                self.focus.revision.renew();
+                if self.session.running() {
+                    self.configure_context();
+                } else {
+                    self.effective.replace(Some(self.resolved()?));
+                }
+            }
+            if previous.is_none() {
+                self.config_became_readable();
+            }
+            if !(self.session.running() || self.starting()) {
+                // An automatic start may have stopped on the error that is fixed now.
+                self.schedule_reconnect(true);
+            }
+            anyhow::Ok(())
+        };
+        self.config_read(read());
     }
 
-    /// Cancel an open ring and show the editor. The integration stays enabled.
+    fn config_read(&self, result: Result<()>) {
+        let error = result.err().map(|error| error.to_string());
+        if let Some(error) = &error {
+            self.message.replace(error.clone());
+        }
+        self.error.replace(error);
+    }
+
+    /// Unlock what the window built without a configuration.
+    fn config_became_readable(&self) {
+        if let Some(host) = self.host() {
+            host.config_loaded();
+            host.desktop_config_changed();
+        }
+    }
+
+    /// Cancel an open ring and show the editor. The integration stays enabled: saved changes
+    /// reach the mouse at the next moment without a held button.
     pub fn configure(&self, cid: Option<u16>, page: EditorPage) {
-        crate::not_ported("Controller::configure");
+        if self.action_busy() {
+            self.notify("Wait for or cancel the running routine before editing.");
+            return;
+        }
+        self.abandon_input();
+        if let Some(host) = self.host()
+            && let Err(error) = host.open_editor(cid, page)
+        {
+            self.notify(error.to_string());
+        }
     }
 
     /// The editor saved the document.
     pub fn saved(&self) {
-        crate::not_ported("Controller::saved");
-        self.reload_config();
+        self.reconcile_config();
+        if let Some(host) = self.host() {
+            host.desktop_config_changed();
+        }
+        self.notify(self.error().unwrap_or_else(|| {
+            if self.session.running() {
+                "Configuration saved."
+            } else {
+                "Configuration saved. Enable mouse integration to use the new assignments."
+            }
+            .to_owned()
+        }));
     }
 
     /// Stop everything for good. Call it once, after [`Self::wait_stopped`] if possible.
     pub fn close(&self) {
-        crate::not_ported("Controller::close");
         self.closed.set(true);
         self.mailbox.close();
+        self.want(false);
+        self.forget_waiters();
+        self.abandon_input();
+        self.stop_context();
+        if let Some(ring) = self.ring.view.take() {
+            ring.hide(); // Without the animation of a dismissal.
+        }
+        self.session.stop();
     }
+}
+
+/// The assignments of a document for the application of a window.
+fn assignments(config: &Config, window: Option<&FocusedWindow>) -> Result<Arc<Config>> {
+    let app_id = window.map(|window| window.app_id.as_str());
+    resolve_config(config, app_id, false).map(Arc::new)
 }

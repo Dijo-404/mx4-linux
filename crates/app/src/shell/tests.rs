@@ -1,0 +1,818 @@
+//! The pages of the preview. Changes of the mouse and of files are tested with the window.
+
+use indexmap::IndexMap;
+use mx4_core::config::{Appearance, Profile, default_config};
+use serde_json::{Value, json};
+
+use super::connect::Disconnected;
+use super::*;
+use crate::controller::Host;
+use crate::setup::Setup;
+use crate::testing::{application, gui, pump};
+use crate::window::Job;
+
+const EDITOR: &str = "org.example.Editor";
+
+fn open(setup: Setup) -> Rc<Window> {
+    let window = Window::new(&application(), setup).unwrap();
+    pump(|| !window.busy());
+    window
+}
+
+/// Run a test on a preview.
+fn preview(test: impl FnOnce(&Rc<Window>, &Rc<Shell>) + Send + std::panic::UnwindSafe + 'static) {
+    scanned(|_| {}, test);
+}
+
+/// Run a test on a preview whose scans are changed by `edit`.
+fn scanned(
+    edit: impl Fn(&mut Value) + Send + Sync + std::panic::UnwindSafe + 'static,
+    test: impl FnOnce(&Rc<Window>, &Rc<Shell>) + Send + std::panic::UnwindSafe + 'static,
+) {
+    gui(move || {
+        let mut setup = Setup::demo().unwrap();
+        let mouse = setup.backend.clone();
+        setup.backend = setup.backend.scripted(move |request| {
+            let mut reply = mouse.request(request.clone())?;
+            if request["op"] == "scan" {
+                edit(&mut reply);
+            }
+            Ok(reply)
+        });
+        let window = open(setup);
+        test(&window, &window.shell);
+        window.request_quit(true);
+    });
+}
+
+fn all<T: IsA<gtk::Widget>>(root: &impl IsA<gtk::Widget>) -> Vec<T> {
+    let mut found: Vec<T> = root.as_ref().downcast_ref().cloned().into_iter().collect();
+    let mut child = root.as_ref().first_child();
+    while let Some(widget) = child {
+        found.extend(all(&widget));
+        child = widget.next_sibling();
+    }
+    found
+}
+
+fn texts(root: &impl IsA<gtk::Widget>) -> Vec<String> {
+    let labels = all::<gtk::Label>(root).into_iter();
+    labels.map(|label| label.text().into()).collect()
+}
+
+#[track_caller]
+fn click(root: &impl IsA<gtk::Widget>, text: &str) {
+    let named = |button: &gtk::Button| {
+        button.label().as_deref() == Some(text) || button.tooltip_text().as_deref() == Some(text)
+    };
+    let button = all(root).into_iter().find(named);
+    button.unwrap_or_else(|| panic!("{text}")).emit_clicked();
+}
+
+fn callouts(shell: &Shell) -> Vec<gtk::ToggleButton> {
+    let art = shell.workspace().unwrap().art.clone();
+    let buttons = all(&art).into_iter();
+    buttons
+        .filter(|button: &gtk::ToggleButton| button.has_css_class("mouse-callout"))
+        .collect()
+}
+
+fn callout_texts(shell: &Shell) -> Vec<String> {
+    let callouts = callouts(shell).into_iter();
+    callouts.map(|c| c.label().unwrap().into()).collect()
+}
+
+fn inspector(shell: &Shell) -> Option<String> {
+    let workspace = shell.workspace().unwrap();
+    let name = workspace.inspectors.stack.visible_child_name();
+    workspace
+        .split
+        .shows_sidebar()
+        .then(|| name.unwrap().into())
+}
+
+fn binding(shell: &Shell, cid: u16) -> gtk::DropDown {
+    let workspace = shell.workspace().unwrap();
+    let mut bindings = workspace.inspectors.bindings.iter();
+    bindings.find(|b| b.cid == cid).unwrap().dropdown.clone()
+}
+
+/// Profiles with these app IDs; `active` of them are in use.
+fn with_profiles(apps: &[&str], active: &[&str]) -> Config {
+    let mut config = default_config();
+    let profile = |app: &&str| Profile {
+        label: format!("Profile of {app}"),
+        app_id: (*app).to_owned(),
+        ring: config.ring.clone(),
+        button_bindings: IndexMap::from([(83, "copy".to_owned())]),
+        ring_groups: None,
+        ring_button: None,
+        thumb_wheel: None,
+    };
+    let id = |app: &str| {
+        let index = apps.iter().position(|other| *other == app).unwrap();
+        format!("profile-{index}")
+    };
+    config.assignment_profiles = Some(apps.iter().map(|app| (id(app), profile(app))).collect());
+    config.active_profiles = Some(
+        active
+            .iter()
+            .map(|app| ((*app).to_owned(), id(app)))
+            .collect(),
+    );
+    config
+}
+
+fn load(window: &Window, config: &Config) {
+    window.controller.store.save(config).unwrap();
+    window.controller.reload_config();
+    window.shell.update_context();
+}
+
+fn set_animations(enabled: bool) {
+    let settings = gtk::Settings::default().unwrap();
+    settings.set_gtk_enable_animations(enabled);
+}
+
+#[test]
+fn every_callout_opens_its_inspector_and_back_leaves_it() {
+    preview(|window, shell| {
+        let pages = [
+            (
+                Route::Buttons,
+                &[
+                    Target::Button(82),
+                    Target::Button(83),
+                    Target::Button(86),
+                    Target::Button(195),
+                    Target::Button(196),
+                    Target::Button(416),
+                    Target::Thumb,
+                ][..],
+            ),
+            (
+                Route::Point,
+                &[
+                    Target::Wheel,
+                    Target::Thumb,
+                    Target::Pressure,
+                    Target::Pointer,
+                ],
+            ),
+            (Route::Haptics, &[Target::Haptics]),
+            (Route::EasySwitch, &[Target::Hosts]),
+        ];
+        for (route, targets) in pages {
+            window.navigate(route);
+            assert_eq!(shell.stack.visible_child_name().unwrap(), "device");
+            assert_eq!(callouts(shell).len(), targets.len());
+            for (index, target) in targets.iter().enumerate() {
+                assert_eq!(inspector(shell), None);
+                callouts(shell)[index].emit_clicked();
+                assert_eq!(window.selected_target(), Some(*target));
+                assert_eq!(inspector(shell), Some(target.key()));
+                let workspace = shell.workspace().unwrap();
+                assert_eq!(workspace.title.text(), target.title());
+                assert!(!workspace.sidebar.reveals_child());
+                assert!(callout_texts(shell)[index].starts_with("✓ "));
+                window.go_back();
+                assert_eq!((window.route(), window.selected_target()), (route, None));
+                assert!(workspace.sidebar.reveals_child());
+            }
+        }
+        window.navigate(Route::Settings);
+        assert_eq!(inspector(shell).unwrap(), "device-settings");
+        window.navigate(Route::Home);
+        assert_eq!(shell.stack.visible_child_name().unwrap(), "home");
+        assert!(!shell.back.get_visible() && shell.home.add_device.get_visible());
+    });
+}
+
+#[test]
+fn an_unreported_control_has_no_callout_and_no_inspector() {
+    let edit = |scan: &mut Value| {
+        let settings = scan["devices"][0]["settings"].as_array_mut().unwrap();
+        settings.retain(|s| s["name"] != "force-sensing" && s["name"] != "thumb-scroll-invert");
+    };
+    scanned(edit, |window, shell| {
+        window.navigate(Route::Point);
+        assert_eq!(
+            callout_texts(shell),
+            ["Scroll wheel", "Pointer speed · 1000 DPI"]
+        );
+        assert!(!shell.has_target(Target::Pressure) && shell.has_target(Target::Pointer));
+        window.select_target(Target::Pressure);
+        assert_eq!((window.selected_target(), inspector(shell)), (None, None));
+    });
+}
+
+#[test]
+fn a_page_without_any_reported_control_says_so() {
+    let edit = |scan: &mut Value| scan["devices"][0]["settings"] = json!([]);
+    scanned(edit, |window, shell| {
+        for (route, empty) in [
+            (Route::Buttons, true),
+            (Route::Haptics, true),
+            (Route::EasySwitch, false),
+            (Route::Settings, false),
+        ] {
+            window.navigate(route);
+            assert_eq!(shell.workspace().unwrap().notice.get_visible(), empty);
+        }
+    });
+}
+
+#[test]
+fn unknown_and_remapped_values_are_named_on_the_mouse() {
+    let edit = |scan: &mut Value| {
+        for setting in scan["devices"][0]["settings"].as_array_mut().unwrap() {
+            match setting["name"].as_str().unwrap() {
+                "dpi" | "haptic-level" => setting["value"] = Value::Null,
+                "reprogrammable-keys" => {
+                    // The first is named by its number, the second by the mouse.
+                    setting["value"]["83"] = json!(86);
+                    setting["value"]["86"] = json!(999);
+                    let choices = &mut setting["keys"][2]["choices"];
+                    let choices = choices.as_array_mut().unwrap();
+                    choices.push(json!({"value": 999, "label": "Do nothing"}));
+                    setting["value"]["195"] = json!(998);
+                }
+                _ => {}
+            }
+        }
+    };
+    scanned(edit, |window, shell| {
+        window.navigate(Route::Buttons);
+        assert_eq!(
+            callout_texts(shell),
+            [
+                "Middle button",
+                "Forward",
+                "Do nothing",
+                "Reported mouse function",
+                "Shift wheel mode",
+                "Show Actions Ring",
+                "Horizontal scroll"
+            ]
+        );
+        window.navigate(Route::Haptics);
+        assert_eq!(callout_texts(shell), ["Haptic feedback · —"]);
+        window.navigate(Route::Point);
+        assert_eq!(callout_texts(shell)[3], "Pointer speed · — DPI");
+    });
+}
+
+#[test]
+fn a_missing_mouse_leaves_home_and_help_usable() {
+    let edit = |scan: &mut Value| scan["devices"] = json!([]);
+    scanned(edit, |window, shell| {
+        assert!(window.current().is_none());
+        assert!(!shell.home.card.get_sensitive() && shell.home.empty.get_visible());
+        assert!(texts(&shell.home.card).contains(&"No device available".to_owned()));
+        window.navigate(Route::Settings);
+        assert!(shell.workspace().is_none() && window.selected_target().is_none());
+        window.navigate(Route::Guide);
+        assert_eq!(shell.stack.visible_child_name().unwrap(), "guide");
+        window.navigate(Route::Home);
+        assert_eq!(window.route(), Route::Home);
+    });
+}
+
+#[test]
+fn disconnected_pages_explain_the_next_steps() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        assert!(shell.context.header.reveals_child());
+        for (reason, heading, step, diagnostics) in [
+            (
+                Disconnected::Missing,
+                "Connect your\nMX Master 4",
+                "Pair it",
+                "",
+            ),
+            (
+                Disconnected::Denied,
+                "Allow access to\nyour mouse",
+                "Install access",
+                "/dev/hidraw3: Permission denied",
+            ),
+            (
+                Disconnected::Offline,
+                "Wake your\nmouse",
+                "MX Master 4 · Demo",
+                "",
+            ),
+        ] {
+            shell.clear_workspace();
+            widgets::clear(&shell.controls);
+            shell.build_connect_page(reason, diagnostics);
+            let texts = texts(&shell.controls);
+            assert!(texts.contains(&heading.to_owned()) && texts.contains(&step.to_owned()));
+            // Diagnostics stay collapsed and appear only when reported.
+            let details = all::<gtk::Expander>(&shell.controls);
+            assert_eq!(details.len(), usize::from(!diagnostics.is_empty()));
+            assert!(details.iter().all(|details| !details.is_expanded()));
+            let copied: Vec<_> = all::<gtk::Label>(&shell.controls)
+                .into_iter()
+                .filter(|label| label.is_selectable() && label.text().contains("access"))
+                .collect();
+            // The command must be copyable into a terminal.
+            assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
+        }
+        let page = shell.connect_page().unwrap();
+        assert!(page.picture.motion_enabled());
+        shell.pause.set_active(true);
+        assert!(!page.picture.motion_enabled());
+        shell.set_narrow(true);
+        assert_eq!(page.body.orientation(), gtk::Orientation::Vertical);
+        shell.clear_workspace();
+        widgets::clear(&shell.controls);
+        shell.build_connect_page(Disconnected::Missing, "");
+        let rebuilt = shell.connect_page().unwrap();
+        assert!(!rebuilt.picture.motion_enabled());
+        assert_eq!(rebuilt.body.orientation(), gtk::Orientation::Vertical);
+        click(&shell.controls, "Check again");
+        assert!(window.busy());
+        pump(|| !window.busy());
+        assert!(shell.workspace().is_some() && shell.connect_page().is_none());
+    });
+}
+
+#[test]
+fn a_sleeping_mouse_hides_the_assignment_context() {
+    let edit = |scan: &mut Value| scan["devices"][0]["online"] = json!(false);
+    scanned(edit, |window, shell| {
+        window.navigate(Route::Buttons);
+        for narrow in [true, false] {
+            shell.set_narrow(narrow);
+            assert!(!shell.context.bar.reveals_child() && !shell.context.header.reveals_child());
+        }
+        assert!(texts(&shell.controls).contains(&"○ asleep".to_owned()));
+        // The pause reaches this page before any page of a mouse was built.
+        let page = shell.connect_page().unwrap();
+        assert!(page.picture.motion_enabled());
+        shell.pause.set_active(true);
+        assert!(!page.picture.motion_enabled());
+    });
+}
+
+#[test]
+fn only_applications_with_an_active_profile_are_a_context() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        let unused = "org.example.Unused";
+        load(window, &with_profiles(&[EDITOR, unused, "*"], &[EDITOR]));
+        for dropdown in &shell.context.dropdowns {
+            assert_eq!(widgets::dropdown_strings(dropdown), ["General", EDITOR]);
+        }
+        let tooltip = || shell.context.dropdowns[1].tooltip_text().unwrap();
+        assert_eq!(
+            tooltip(),
+            "Assignment context · General\nDefault General Profile"
+        );
+        assert_eq!(callout_texts(shell)[1], "Back");
+        assert_eq!(binding(shell, 83).selected(), 0);
+
+        // The choice shows the assignments of that application, in both dropdowns.
+        shell.context.dropdowns[0].set_selected(1);
+        assert_eq!(shell.context_app().as_deref(), Some(EDITOR));
+        assert_eq!(shell.context.dropdowns[1].selected(), 1);
+        assert_eq!(
+            tooltip(),
+            format!("Assignment context · {EDITOR}\nProfile of {EDITOR}")
+        );
+        assert_eq!(callout_texts(shell)[1], "Copy");
+        assert_ne!(binding(shell, 83).selected(), 0);
+        assert!(
+            window
+                .controller
+                .config()
+                .unwrap()
+                .button_bindings
+                .is_empty()
+        );
+
+        // Its profile is gone: General applies and is named.
+        load(window, &with_profiles(&["*"], &["*"]));
+        assert_eq!(shell.context.dropdowns[1].selected(), 0);
+        assert_eq!(tooltip(), "Assignment context · General\nProfile of *");
+    });
+}
+
+#[test]
+fn long_names_keep_the_closed_choices_narrow() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        let app = format!("org.example.{}", "W".repeat(100));
+        let action = "W".repeat(80);
+        let mut config = with_profiles(&[&app], &[&app]);
+        config.actions["copy"].label = action.clone();
+        load(window, &config);
+        shell.context.dropdowns[1].set_selected(1);
+        let assigned = binding(shell, 83);
+        assert_eq!(assigned.tooltip_text().unwrap(), action);
+        let [bar, header] = &shell.context.dropdowns;
+        for dropdown in [&assigned, bar, header] {
+            assert!(dropdown.measure(gtk::Orientation::Horizontal, -1).0 < 300);
+        }
+        for dropdown in [bar, header] {
+            assert!(dropdown.tooltip_text().unwrap().contains(&app));
+        }
+        let effective = shell.effective_config().unwrap();
+        assert_eq!(effective.button_bindings[&83], "copy");
+    });
+}
+
+#[test]
+fn feedback_events_follow_their_master_switch() {
+    preview(|window, shell| {
+        window.navigate(Route::Haptics);
+        window.select_target(Target::Haptics);
+        let switches = || {
+            let workspace = shell.workspace().unwrap();
+            let rows = workspace.inspectors.preferences.iter();
+            let rows: Vec<adw::SwitchRow> = rows
+                .map(|row| row.widget.clone().downcast().unwrap())
+                .collect();
+            rows
+        };
+        let shown = || -> Vec<_> {
+            let rows = switches().into_iter();
+            rows.map(|row| (row.is_active(), row.get_sensitive()))
+                .collect()
+        };
+        let on = [true, false, true, false, false, false];
+        assert_eq!(shown(), on.map(|active| (active, true)));
+
+        let mut config = default_config();
+        config.haptic_feedback = false;
+        load(window, &config);
+        shell.sync_local_preferences();
+        let off = [false, false, true, false, false, false].map(|active| (active, false));
+        assert_eq!(shown()[1..], off[1..]);
+        assert_eq!(shown()[0], (false, true));
+        window.render_workspace();
+        assert_eq!(shown()[1..], off[1..]);
+        assert_eq!(shown()[0], (false, true));
+
+        load(window, &default_config());
+        shell.sync_local_preferences();
+        assert!(shown().iter().all(|(_, sensitive)| *sensitive));
+        // Showing saved values saved nothing.
+        assert!(!window.busy());
+    });
+}
+
+#[test]
+fn readback_updates_the_labels_and_descriptions_on_the_mouse() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        window.select_target(Target::Button(83));
+        let mut config = default_config();
+        config.button_bindings.insert(83, "copy".to_owned());
+        config.actions["copy"].label = "Copy selection".to_owned();
+        config.ring_button = Some(86);
+        load(window, &config);
+        let rows = [binding(shell, 83), binding(shell, 86), binding(shell, 416)];
+        shell.update_readback();
+        let chosen = |row: &gtk::DropDown| row.tooltip_text().unwrap();
+        // The dropdown was built with the old name of the action.
+        assert_eq!(
+            rows.each_ref().map(chosen),
+            ["Copy", "Show Actions Ring", "Default"]
+        );
+        assert!(!window.busy());
+        let texts = callout_texts(shell);
+        assert_eq!(texts[1], "✓ Copy selection");
+        assert_eq!(texts[2], "Show Actions Ring");
+        assert_eq!(texts[5], "Haptic panel");
+        let tooltip = |index: usize| callouts(shell)[index].tooltip_text().unwrap();
+        assert_eq!(tooltip(1), "Selected: Copy selection");
+        window.close_inspector();
+        assert_eq!(tooltip(1), "Configure Copy selection");
+    });
+}
+
+#[test]
+fn pressure_presets_show_the_confirmed_threshold() {
+    let edit = |scan: &mut Value| {
+        let settings = scan["devices"][0]["settings"].as_array_mut().unwrap();
+        let pressure = settings.iter_mut().find(|s| s["name"] == "force-sensing");
+        let pressure = pressure.unwrap();
+        pressure["value"] = pressure["maximum"].clone();
+    };
+    scanned(edit, |window, shell| {
+        window.navigate(Route::Point);
+        let workspace = shell.workspace().unwrap();
+        let presets = workspace.inspectors.presets.as_ref().unwrap();
+        let shown = || {
+            let marked = presets.buttons.iter();
+            let marked = marked.filter(|(.., button)| button.has_css_class("suggested-action"));
+            let names: Vec<_> = marked.map(|(_, name, _)| *name).collect();
+            (presets.state.text(), names)
+        };
+        assert_eq!(shown(), ("Current: Firm".into(), vec!["Firm"]));
+        presets.update(None);
+        assert_eq!(shown(), ("Current: Custom".into(), vec![]));
+        let body = &workspace.inspectors.targets[&Target::Pressure];
+        let reported = all::<gtk::Button>(body)[0].tooltip_text().unwrap();
+        let minimum = reported.strip_prefix("Reported minimum: ").unwrap();
+        let minimum = minimum.parse().unwrap();
+        presets.update(Some(minimum));
+        assert_eq!(shown().1, ["Light"]);
+    });
+}
+
+#[test]
+fn dismissing_the_overlay_returns_to_the_overview() {
+    preview(|window, shell| {
+        for narrow in [false, true] {
+            shell.set_narrow(narrow);
+            window.navigate(Route::EasySwitch);
+            let workspace = shell.workspace().unwrap();
+            // The turn to the underside stays visible until the computers are asked for.
+            assert_eq!(workspace.art.picture().view(), View::Underside);
+            assert!(!workspace.split.shows_sidebar());
+            callouts(shell)[0].emit_clicked();
+            assert_eq!(inspector(shell).unwrap(), "hosts");
+            workspace.split.set_show_sidebar(false);
+            assert_eq!(
+                (window.route(), window.selected_target()),
+                (Route::EasySwitch, None)
+            );
+            assert_eq!(workspace.sidebar.reveals_child(), !narrow);
+            assert_eq!(workspace.art.picture().view(), View::Underside);
+        }
+        // The settings page is its inspector, so dismissing it leaves the page.
+        window.navigate(Route::Settings);
+        shell.workspace().unwrap().split.set_show_sidebar(false);
+        assert_eq!(window.route(), Route::EasySwitch);
+    });
+}
+
+#[test]
+fn a_rebuilt_workspace_keeps_the_pose_without_a_turn() {
+    preview(|window, shell| {
+        window.navigate(Route::Haptics);
+        let before = shell.workspace().unwrap().art.clone();
+        window.render_workspace();
+        let art = shell.workspace().unwrap().art.clone();
+        assert!(art != before && art.picture().view() == View::Haptic);
+        assert!(!art.picture().turning());
+    });
+}
+
+#[test]
+fn an_inspector_opens_before_the_first_allocation_of_a_rebuilt_page() {
+    preview(|window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
+        window.widget.present();
+        pump(|| window.widget.width() > 0);
+        shell.context.dropdowns[1].set_selected(1);
+        let split = shell.workspace().unwrap().split.clone();
+        assert_eq!(split.width(), 0);
+        window.navigate(Route::Buttons);
+        window.select_target(Target::Button(83));
+        assert_eq!(inspector(shell).unwrap(), "button:83");
+        assert!(split.get_visible());
+        pump(|| split.width() > 0);
+        assert_eq!(window.selected_target(), Some(Target::Button(83)));
+        assert_eq!(inspector(shell).unwrap(), "button:83");
+    });
+}
+
+#[test]
+fn the_integration_switch_is_on_home_and_off_in_the_preview() {
+    preview(|window, shell| {
+        let toggle = &shell.home.toggle;
+        assert!(toggle.is_ancestor(&shell.home.page));
+        window.controller.notify("A message of the controller");
+        assert_eq!(shell.home.status.text(), "A message of the controller");
+        assert_eq!(toggle.label().unwrap(), "Enable");
+        assert!(!toggle.get_sensitive());
+        assert_eq!(shell.home.integration.text(), "○ integration off");
+        assert_eq!(shell.connection_summary(), "Preview · simulated connection");
+    });
+}
+
+#[test]
+fn several_mice_can_be_chosen_except_during_a_job() {
+    let edit = |scan: &mut Value| {
+        let devices = scan["devices"].as_array_mut().unwrap();
+        let mut second = devices[0].clone();
+        devices[0]["name"] = json!("Sleeping MX Master 4");
+        devices[0]["online"] = json!(false);
+        second["id"] = json!("awake");
+        second["stable_id"] = json!("demo:awake");
+        second["name"] = json!("Awake MX Master 4");
+        devices.push(second);
+    };
+    scanned(edit, |window, shell| {
+        let selector = &shell.home.selector;
+        let names = ["Sleeping MX Master 4", "Awake MX Master 4"];
+        assert!(shell.home.chooser.get_visible() && selector.get_sensitive());
+        assert_eq!(widgets::dropdown_strings(selector), names);
+        assert_eq!(selector.selected(), 1);
+        assert_eq!(shell.home.name.text(), names[1]);
+
+        window.job(Job::files("Waiting…"), || Ok(()), |_, _| {});
+        assert!(!selector.get_sensitive());
+        selector.set_selected(0);
+        assert_eq!(selector.selected(), 1);
+        assert_eq!(window.selected_id().unwrap(), "awake");
+        pump(|| !window.busy());
+
+        assert!(selector.get_sensitive());
+        selector.set_selected(0);
+        assert_eq!(window.selected_id().unwrap(), "demo");
+        assert_eq!(shell.home.name.text(), names[0]);
+        assert!(shell.workspace().is_none());
+        selector.set_selected(1);
+        assert!(shell.workspace().is_some());
+    });
+}
+
+#[test]
+fn an_unknown_battery_is_named_everywhere() {
+    for (battery, expected) in [
+        (json!("79%"), "79%"),
+        (json!(""), "Battery unavailable"),
+        (Value::Null, "Battery unavailable"),
+    ] {
+        let edit = move |scan: &mut Value| scan["devices"][0]["battery"] = battery.clone();
+        scanned(edit, move |window, shell| {
+            window.navigate(Route::Point);
+            assert_eq!(shell.workspace().unwrap().battery.text(), expected);
+            assert_eq!(shell.home.battery.text(), expected);
+        });
+    }
+}
+
+#[test]
+fn identifiers_and_locations_can_be_copied() {
+    preview(|window, shell| {
+        window.navigate(Route::Settings);
+        let copied = || {
+            let content = window.widget.clipboard().content().unwrap();
+            content.value(glib::Type::STRING).unwrap().get().unwrap()
+        };
+        let stack = shell.workspace().unwrap().inspectors.stack.clone();
+        let copies: Vec<gtk::Button> = all(&stack)
+            .into_iter()
+            .filter(|b: &gtk::Button| b.label().as_deref() == Some("Copy"))
+            .collect();
+        let values: Vec<String> = copies
+            .iter()
+            .map(|copy| {
+                copy.emit_clicked();
+                copied()
+            })
+            .collect();
+        assert_eq!(values, ["MX Master 4 · Demo", "demo:mx-master-4"]);
+
+        window.navigate(Route::Configuration);
+        let page = shell.stack.visible_child().unwrap();
+        assert!(texts(&page)[1].contains("temporary files are deleted"));
+        click(&page, "Copy configuration locations");
+        let path = window.controller.store.path.display().to_string();
+        assert!(copied().contains(&path) && copied().contains("remembered.json"));
+    });
+}
+
+#[test]
+fn the_narrow_window_reaches_every_page() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        shell.set_narrow(true);
+        let workspace = shell.workspace().unwrap();
+        assert!(workspace.compact_nav.get_visible() && !workspace.sidebar.reveals_child());
+        assert!(shell.context.bar.reveals_child() && !shell.context.header.reveals_child());
+        assert!(shell.utility_buttons.iter().all(|b| !b.get_visible()));
+        assert!(window.widget.has_css_class("mx4-compact"));
+        for (index, route) in Route::DEVICE.into_iter().enumerate() {
+            workspace.compact_nav.set_selected(index as u32);
+            assert_eq!(window.route(), route);
+        }
+        window.navigate(Route::Buttons);
+        assert_eq!(workspace.compact_nav.selected(), 0);
+        shell.set_narrow(false);
+        assert!(!workspace.compact_nav.get_visible() && workspace.sidebar.reveals_child());
+        assert!(!shell.context.bar.reveals_child() && shell.context.header.reveals_child());
+        assert!(shell.utility_buttons.iter().all(gtk::Button::get_visible));
+
+        // The menu has all of them, and Quit, at every width.
+        let menu = shell.menu.popover().unwrap();
+        for (text, route) in [
+            ("Application Settings", Route::Application),
+            ("Smart Actions", Route::SmartActions),
+        ] {
+            click(&menu, text);
+            assert_eq!(window.route(), route);
+        }
+        click(&menu, "Quit MX4 Linux");
+        assert!(window.is_closed());
+    });
+}
+
+#[test]
+fn paused_and_reduced_motion_reach_every_drawing() {
+    preview(|window, shell| {
+        window.navigate(Route::Point);
+        let shown = || {
+            let workspace = shell.workspace().unwrap();
+            let pictures = [&shell.home.picture, workspace.art.picture()];
+            let moving = pictures.map(|picture| picture.motion_enabled());
+            assert_eq!(moving[0], moving[1]);
+            (moving[0], workspace.preview.get_sensitive())
+        };
+        let tooltip = || shell.pause.tooltip_text().unwrap();
+        assert_eq!(shown(), (true, true));
+        assert_eq!(tooltip(), "Pause mouse animation");
+        shell.pause.set_active(true);
+        assert_eq!(shown(), (false, false));
+        assert_eq!(tooltip(), "Resume mouse animation");
+        window.render_workspace();
+        assert_eq!(shown(), (false, false));
+        shell.pause.set_active(false);
+        assert_eq!(shown(), (true, true));
+        set_animations(false);
+        assert_eq!(shown(), (true, false));
+        assert!(window.widget.has_css_class("reduced-motion"));
+        assert!(!shell.pause.get_sensitive());
+        assert_eq!(tooltip(), "Animations disabled by system preference");
+        set_animations(true);
+        assert!(!window.widget.has_css_class("reduced-motion") && shell.pause.get_sensitive());
+    });
+}
+
+#[test]
+fn links_navigate_by_their_whole_row() {
+    preview(|window, shell| {
+        window.navigate(Route::Settings);
+        let stack = shell.workspace().unwrap().inspectors.stack.clone();
+        let rows = all::<adw::ActionRow>(&stack).into_iter();
+        let mut rows = rows.filter(|row| row.title() == "Feature guide" && row.is_activatable());
+        adw::prelude::ActionRowExt::activate(&rows.next().unwrap());
+        assert_eq!(window.route(), Route::Guide);
+        let guide = shell.stack.visible_child().unwrap();
+        let links = all::<gtk::Button>(&guide).into_iter();
+        let mut links = links.filter(|link| link.has_css_class("mx4-quick-link"));
+        let first = links.next().unwrap();
+        assert!(texts(&first).contains(&"Make each button yours".to_owned()));
+        first.emit_clicked();
+        assert_eq!(window.route(), Route::Buttons);
+    });
+}
+
+#[test]
+fn preferences_start_from_the_document_and_follow_the_theme() {
+    preview(|window, shell| {
+        let values = || {
+            let [theme, adapt, background] = &shell.preferences[..] else {
+                panic!("three preferences");
+            };
+            let active = |row: &pages::PreferenceRow| {
+                let row = row.widget.downcast_ref::<adw::SwitchRow>().unwrap();
+                row.is_active()
+            };
+            let theme = theme.widget.downcast_ref::<adw::ComboRow>().unwrap();
+            (theme.selected(), active(adapt), active(background))
+        };
+        // Absent fields: dark, and both switches on.
+        assert_eq!(values(), (0, true, true));
+        assert!(!window.widget.has_css_class("mx4-light"));
+        let mut config = default_config();
+        config.appearance = Some(Appearance::Light);
+        config.adapt_to_app = Some(false);
+        config.background = Some(false);
+        load(window, &config);
+        shell.config_loaded();
+        assert_eq!(values(), (1, false, false));
+        assert!(window.widget.has_css_class("mx4-light"));
+        assert!(!window.busy()); // Showing them saved nothing.
+        shell.apply_appearance(Appearance::Dark);
+        assert!(!window.widget.has_css_class("mx4-light"));
+    });
+}
+
+#[test]
+fn an_unreadable_document_shows_native_functions_and_no_choices() {
+    gui(|| {
+        let setup = Setup::demo().unwrap();
+        std::fs::write(&setup.desktop.path, "not valid json").unwrap();
+        let window = open(setup);
+        let shell = &window.shell;
+        assert!(shell.effective_config().is_none());
+        assert!(shell.preferences.iter().all(|p| !p.widget.get_sensitive()));
+        window.navigate(Route::Buttons);
+        assert_eq!(callout_texts(shell)[5], "Haptic panel");
+        let workspace = shell.workspace().unwrap();
+        assert!(workspace.inspectors.bindings.is_empty());
+        let body = &workspace.inspectors.targets[&Target::Button(83)];
+        assert!(texts(body).contains(&"Configuration unavailable".to_owned()));
+        let feedback = &workspace.inspectors.preferences;
+        assert!(feedback.iter().all(|row| !row.widget.get_sensitive()));
+        shell.update_readback();
+        window.request_quit(true);
+    });
+}

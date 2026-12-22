@@ -1,0 +1,1787 @@
+//! The window with a scripted mouse and a recorded listening session, on a private display.
+
+use std::path::PathBuf;
+use std::sync::{Mutex, mpsc};
+use std::{fs, panic};
+
+use anyhow::bail;
+use gio::FileMonitorEvent;
+use gtk::prelude::{EditableExt, EntryExt};
+use mx4_core::config::{Appearance, AssignmentTarget, ButtonAssignment, set_button_assignment};
+use mx4_core::execute::Executor;
+use mx4_core::profiles::{Profile, read_integration_intent};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::controller::Message;
+use crate::device_process::{DeviceMessage, Event, Reason};
+use crate::testing::{FakeNiri, application, gui, pump};
+use crate::timer::virtual_time::VirtualTime;
+use crate::widgets::{dropdown_strings, selected};
+
+const PREVIEW: &str = "demo:mx-master-4";
+const UNIT: &str = "unit:a1b2c3d4";
+const MAPPINGS: &str = "reprogrammable-keys";
+const SECOND: Duration = Duration::from_secs(1);
+
+type Script = Box<dyn FnMut(&Value) -> Option<Result<Value>> + Send>;
+
+/// The simulated mouse, which records its requests and can be told to answer differently.
+struct Mouse {
+    simulation: Backend,
+    identity: &'static str,
+    requests: Mutex<Vec<Value>>,
+    script: Mutex<Script>,
+}
+
+impl Mouse {
+    fn new(simulation: Backend, identity: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            simulation,
+            identity,
+            requests: Mutex::default(),
+            script: Mutex::new(Box::new(|_| None)),
+        })
+    }
+
+    fn answer(&self, request: &Value) -> Result<Value> {
+        self.requests.lock().unwrap().push(request.clone());
+        if let Some(reply) = (self.script.lock().unwrap())(request) {
+            return reply;
+        }
+        self.simulate(request)
+    }
+
+    /// The simulation knows only the identity of the preview.
+    fn simulate(&self, request: &Value) -> Result<Value> {
+        let renamed = |value: &Value, from: &str, to: &str| -> Value {
+            serde_json::from_str(&value.to_string().replace(from, to)).unwrap()
+        };
+        let reply = self
+            .simulation
+            .request(renamed(request, self.identity, PREVIEW))?;
+        Ok(renamed(&reply, PREVIEW, self.identity))
+    }
+
+    /// Answer requests with `script`, and those for which it returns `None` as usual.
+    fn script(&self, script: impl FnMut(&Value) -> Option<Result<Value>> + Send + 'static) {
+        *self.script.lock().unwrap() = Box::new(script);
+    }
+
+    fn fail(&self, op: &'static str, message: &'static str) {
+        self.script(move |request| (request["op"] == op).then(|| Err(anyhow::anyhow!(message))));
+    }
+
+    /// Hold the next request of this kind until the returned gate is dropped.
+    fn block(&self, op: &'static str) -> mpsc::Sender<()> {
+        let (gate, wait) = mpsc::channel();
+        self.script(move |request| {
+            if request["op"] == op {
+                let _ = wait.recv();
+            }
+            None
+        });
+        gate
+    }
+
+    /// The requests of this kind since the last [`Self::forget`].
+    fn requests(&self, op: &str) -> Vec<Value> {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter(|item| item["op"] == op)
+            .cloned()
+            .collect()
+    }
+
+    fn count(&self, op: &str) -> usize {
+        self.requests(op).len()
+    }
+
+    fn forget(&self) {
+        self.requests.lock().unwrap().clear();
+    }
+
+    fn scan(&self) -> Scan {
+        serde_json::from_value(self.simulate(&json!({"op": "scan"})).unwrap()).unwrap()
+    }
+
+    fn value(&self, name: &str) -> Value {
+        self.scan().devices[0].setting(name).unwrap().value.clone()
+    }
+
+    /// Change it on the mouse itself, or from another computer.
+    fn set(&self, name: &str, value: Value, key: Option<u16>) {
+        let request = json!({"op": "write", "device_id": "demo", "expected_stable_id": self.identity,
+            "setting": name, "value": value, "key": key});
+        self.simulate(&request).unwrap();
+    }
+}
+
+struct Fixture {
+    window: Rc<Window>,
+    mouse: Arc<Mouse>,
+    /// Records what the listening session sends.
+    process: Arc<DeviceProcess>,
+    time: VirtualTime,
+    files: PathBuf,
+}
+
+/// Run a test with the window of the preview.
+fn preview(test: fn(&Fixture)) {
+    run(true, |_| {}, test);
+}
+
+/// Run a test with a mouse that may be listened to. Its first scan and recovery are done.
+fn real(test: impl FnOnce(&Fixture) + Send + panic::UnwindSafe + 'static) {
+    run(false, |_| {}, test);
+}
+
+fn run(
+    demo: bool,
+    prepare: fn(&Setup),
+    test: impl FnOnce(&Fixture) + Send + panic::UnwindSafe + 'static,
+) {
+    gui(move || {
+        let time = VirtualTime::new();
+        let mut setup = Setup::demo().unwrap();
+        prepare(&setup);
+        let files = setup.directory.as_ref().unwrap().path().to_owned();
+        let mouse = Mouse::new(setup.backend.clone(), if demo { PREVIEW } else { UNIT });
+        setup.demo = demo;
+        setup.backend = setup.backend.scripted({
+            let mouse = mouse.clone();
+            move |request| mouse.answer(request)
+        });
+        let mailbox = setup.mailbox.clone();
+        setup.process = Arc::new(DeviceProcess::recorder(move |message| {
+            mailbox.push(Message::Device(message));
+        }));
+        let mut executor = Executor::new(|_| Ok(()));
+        executor.niri = FakeNiri::new(&files, &[(7, "editor")]).niri;
+        setup.executor = Arc::new(executor);
+        let process = setup.process.clone();
+        let window = Window::new(&application(), setup).unwrap();
+        let fixture = Fixture {
+            window,
+            mouse,
+            process,
+            time,
+            files,
+        };
+        fixture.settle();
+        fixture.time.advance(Duration::ZERO);
+        fixture.settle();
+        fixture.mouse.forget();
+        test(&fixture);
+        fixture.window.shutdown();
+        fixture.window.widget.destroy();
+    });
+}
+
+impl Fixture {
+    #[track_caller]
+    fn settle(&self) {
+        pump(|| !self.window.busy.get() && !self.window.polling.get());
+    }
+
+    fn status(&self) -> String {
+        self.window.status.text().into()
+    }
+
+    fn control(&self, name: &str, key: Option<u16>) -> gtk::Widget {
+        let widgets = self.window.setting_widgets.borrow();
+        widgets[&(name.to_owned(), key)].widget.clone()
+    }
+
+    fn dropdown(&self, name: &str, key: Option<u16>) -> gtk::DropDown {
+        self.control(name, key).downcast().unwrap()
+    }
+
+    fn range(&self, name: &str) -> gtk::SpinButton {
+        self.control(name, None).downcast().unwrap()
+    }
+
+    fn setting(&self, name: &str) -> mx4_core::profiles::Setting {
+        self.window
+            .current()
+            .unwrap()
+            .setting(name)
+            .unwrap()
+            .clone()
+    }
+
+    fn change(&self, name: &str, value: impl Into<Value>, key: Option<u16>) {
+        self.window.change(&self.setting(name), value.into(), key);
+    }
+
+    fn document(&self) -> Config {
+        self.window.controller.store.read().unwrap()
+    }
+
+    /// Edit `desktop.json` as another program would, and let the window read it.
+    fn save(&self, change: impl FnOnce(&mut Config)) {
+        let mut document = self.document();
+        change(&mut document);
+        self.window.controller.store.save(&document).unwrap();
+        self.window.controller.reload_config();
+        self.window.shell.update_context();
+    }
+
+    /// No save of `desktop.json` can succeed after this.
+    fn break_saving(&self) {
+        let lock = self.files.join("desktop.json.lock");
+        let _ = fs::remove_file(&lock);
+        fs::create_dir(lock).unwrap();
+    }
+
+    /// Remember the settings of the mouse, with one of them different.
+    fn remember(&self, name: &str, value: impl Into<Value>) {
+        let mut device = self.window.current().unwrap().unit.clone();
+        let mut settings = device.settings.iter_mut();
+        settings.find(|item| item.name == name).unwrap().value = value.into();
+        let store = &self.window.backend.remembered;
+        store.set_enabled(&device, true).unwrap();
+    }
+
+    /// Enable the integration until the mouse reports its buttons.
+    fn listen(&self) {
+        self.window.controller.start(false);
+        self.confirm_listening();
+    }
+
+    #[track_caller]
+    fn confirm_listening(&self) {
+        let session = &self.window.controller.session;
+        pump(|| session.running());
+        self.event(Event::Ready);
+        pump(|| session.ready());
+        self.process.sent();
+    }
+
+    fn event(&self, event: Event) {
+        let session = self.window.controller.session.id();
+        self.process.report(DeviceMessage::Event { session, event });
+    }
+
+    /// The listener ends with this outcome.
+    #[track_caller]
+    fn stopped(&self, restored: Option<bool>) {
+        let id = self.window.controller.session.id();
+        self.event(Event::Stopped { restored });
+        let session = &self.window.controller.session;
+        pump(|| !session.running() || session.id() != id);
+    }
+
+    /// The operations that the session sent since the last call.
+    fn sent(&self) -> Vec<String> {
+        let sent = self.process.sent();
+        sent.iter()
+            .map(|request| request["op"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The mouse reports that it woke up, and the check for lost settings is due next.
+    fn wake(&self) {
+        self.event(Event::Warning {
+            message: "The mouse reconnected".to_owned(),
+            reconnected: true,
+        });
+        pump(|| self.window.wake_timer.is_set());
+    }
+
+    fn escape(&self) -> bool {
+        let none = gdk::ModifierType::empty();
+        self.window.key_pressed(gdk::Key::Escape, none) == glib::Propagation::Stop
+    }
+
+    /// The menus for local actions, by button.
+    fn menus(&self) -> HashMap<u16, gtk::DropDown> {
+        let mut found = Vec::new();
+        collect(self.window.shell.controls.upcast_ref(), &mut found);
+        found.retain(|menu: &gtk::DropDown| {
+            let strings = dropdown_strings(menu);
+            strings.first().is_some_and(|name| name == "Default")
+        });
+        let buttons = crate::mouse_view::BUTTONS.iter().map(|button| button.cid);
+        buttons.zip(found).collect()
+    }
+}
+
+fn collect<T: IsA<gtk::Widget>>(widget: &gtk::Widget, found: &mut Vec<T>) {
+    if let Some(widget) = widget.downcast_ref::<T>() {
+        found.push(widget.clone());
+    }
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        collect(&widget, found);
+        child = widget.next_sibling();
+    }
+}
+
+fn app_profile(document: &Config, app_id: &str) -> mx4_core::config::Profile {
+    mx4_core::config::Profile {
+        label: "Editor".to_owned(),
+        app_id: app_id.to_owned(),
+        ring: document.ring.clone(),
+        button_bindings: Default::default(),
+        ring_groups: None,
+        ring_button: None,
+        thumb_wheel: None,
+    }
+}
+
+fn copy() -> ButtonAssignment {
+    ButtonAssignment::Action("copy".to_owned())
+}
+
+mod navigation {
+    use super::*;
+
+    #[test]
+    fn escape_and_back_retrace_pages_and_inspectors() {
+        preview(|test| {
+            let window = &test.window;
+            let at = |route, target| {
+                assert_eq!((window.route(), window.selected_target()), (route, target));
+            };
+            window.navigate(Route::Buttons);
+            window.navigate(Route::Point);
+            window.select_target(Target::Pointer);
+            at(Route::Point, Some(Target::Pointer));
+            assert!(test.escape());
+            at(Route::Point, None);
+            assert!(test.escape());
+            at(Route::Buttons, None);
+            assert!(test.escape());
+            at(Route::Home, None);
+            assert!(!test.escape() && !window.is_closed());
+
+            // An inspector opens again on the way back.
+            window.navigate(Route::Point);
+            window.select_target(Target::Pointer);
+            window.navigate(Route::Profiles);
+            window.go_back();
+            at(Route::Point, Some(Target::Pointer));
+
+            // The settings page is an inspector itself, and closing it leaves the page.
+            window.navigate(Route::Settings);
+            window.navigate(Route::Configuration);
+            assert!(test.escape());
+            at(Route::Settings, None);
+            window.close_inspector();
+            at(Route::Point, Some(Target::Pointer));
+            window.navigate(Route::Home);
+            window.go_back();
+            at(Route::Home, None);
+            assert_eq!(test.mouse.count("scan"), 0);
+        });
+    }
+
+    #[test]
+    fn other_keys_dialogs_and_popovers_keep_escape_to_themselves() {
+        preview(|test| {
+            let window = &test.window;
+            window.widget.present();
+            window.navigate(Route::Profiles);
+            let proceed = |key, state| {
+                assert_eq!(window.key_pressed(key, state), glib::Propagation::Proceed);
+            };
+            proceed(gdk::Key::Escape, gdk::ModifierType::CONTROL_MASK);
+            proceed(gdk::Key::Left, gdk::ModifierType::empty());
+
+            let modal = gtk::Window::builder()
+                .transient_for(&window.widget)
+                .modal(true)
+                .build();
+            modal.present();
+            assert!(!test.escape());
+            modal.destroy();
+
+            let dialog = adw::Dialog::new();
+            dialog.present(Some(&window.widget));
+            assert!(!test.escape());
+            dialog.force_close();
+            pump(|| window.widget.visible_dialog().is_none());
+
+            let entry = gtk::Entry::new();
+            let popover = gtk::Popover::builder().child(&entry).build();
+            popover.set_parent(&window.shell.header);
+            popover.popup();
+            pump(|| entry.is_mapped());
+            entry.grab_focus();
+            assert!(!test.escape());
+            popover.popdown();
+            popover.unparent();
+            pump(|| !entry.is_mapped());
+            assert_eq!(window.route(), Route::Profiles);
+            assert!(test.escape());
+        });
+    }
+
+    #[test]
+    fn a_control_opens_only_if_an_awake_mouse_has_it() {
+        preview(|test| {
+            let window = &test.window;
+            let mut scan = test.mouse.scan();
+            let settings = &mut scan.devices[0].unit.settings;
+            settings.retain(|setting| setting.name != "force-sensing");
+            window.show(scan.clone());
+            window.navigate(Route::Point);
+            window.select_target(Target::Pressure);
+            assert_eq!(window.selected_target(), None);
+            window.select_target(Target::Pointer);
+            assert_eq!(window.selected_target(), Some(Target::Pointer));
+            scan.devices[0].unit.online = false;
+            window.show(scan);
+            assert_eq!(window.selected_target(), None);
+            window.select_target(Target::Pointer);
+            assert_eq!(window.selected_target(), None);
+            window.show(Scan::default());
+            assert!(window.current().is_none());
+            assert_eq!(test.status(), "No accessible MX Master 4 found.");
+        });
+    }
+}
+
+mod devices {
+    use super::*;
+
+    #[test]
+    fn an_awake_mouse_is_preferred_until_the_user_chooses_another() {
+        preview(|test| {
+            let window = &test.window;
+            let mut scan = test.mouse.scan();
+            let mut other = scan.devices[0].clone();
+            other.unit.id = "other".to_owned();
+            other.unit.online = false;
+            scan.devices.push(other);
+            let shown = || window.current().unwrap().unit.id.clone();
+            window.show(scan.clone());
+            assert_eq!(shown(), "demo");
+            window.select_device(1);
+            assert_eq!(shown(), "other");
+            window.show(scan.clone());
+            assert_eq!(shown(), "other");
+            assert!(test.status().contains("asleep"));
+            // Gone and back, it is not the user's choice any more.
+            let without = Scan {
+                devices: scan.devices[..1].to_vec(),
+                ..Scan::default()
+            };
+            window.show(without);
+            window.show(scan);
+            assert_eq!(shown(), "demo");
+        });
+    }
+
+    #[test]
+    fn a_change_survives_choosing_another_mouse_and_coming_back() {
+        preview(|test| {
+            let mut scan = test.mouse.scan();
+            let mut other = scan.devices[0].clone();
+            other.unit.id = "other".to_owned();
+            scan.devices.push(other);
+            test.window.show(scan);
+            test.change("dpi", 1600, None);
+            test.settle();
+            test.window.select_device(1);
+            assert_eq!(test.setting("dpi").value, 1000);
+            test.window.select_device(0);
+            assert_eq!(test.setting("dpi").value, 1600);
+        });
+    }
+
+    #[test]
+    fn a_new_battery_reading_is_not_a_change_of_the_devices() {
+        preview(|test| {
+            let mut scan = test.mouse.scan();
+            test.window.show(scan.clone());
+            scan.devices[0].battery.battery_observed_at = Some(1.0);
+            assert!(test.window.shows(&scan));
+            scan.devices[0].unit.online = false;
+            assert!(!test.window.shows(&scan));
+            assert!(!test.window.shows(&Scan::default()));
+        });
+    }
+
+    #[test]
+    fn only_a_changed_hidraw_node_schedules_one_scan_after_the_running_job() {
+        real(|test| {
+            let window = &test.window;
+            window.node_changed("sda", FileMonitorEvent::Created);
+            window.node_changed("hidraw3", FileMonitorEvent::Changed); // HID++ traffic itself.
+            assert!(!window.refresh_timer.is_set());
+            window.node_changed("hidraw3", FileMonitorEvent::Created);
+            window.node_changed("hidraw3", FileMonitorEvent::AttributeChanged);
+            window.pending_hardware.set(Some(0));
+            test.time.advance(2 * SECOND);
+            assert!(window.refresh_timer.is_set() && !window.busy.get());
+            window.pending_hardware.set(None);
+            test.time.advance(SECOND);
+            test.settle();
+            test.time.advance(5 * SECOND);
+            assert_eq!(test.mouse.count("scan"), 1);
+        });
+    }
+
+    #[test]
+    fn adding_a_device_explains_pairing_and_scans_now_or_after_the_job() {
+        preview(|test| {
+            let window = &test.window;
+            let (release, wait) = mpsc::channel::<()>();
+            window.navigate(Route::Buttons);
+            let working = Job::device("Working…");
+            window.job(working, move || Ok(wait.recv().is_ok()), |_, _| {});
+            window.add_device();
+            assert!(test.status().starts_with("Pair in") && window.route() == Route::Home);
+            test.time.advance(SECOND);
+            assert_eq!(test.mouse.count("scan"), 0);
+            drop(release);
+            test.settle();
+            test.time.advance(SECOND);
+            test.settle();
+            assert_eq!(test.mouse.count("scan"), 1);
+            window.add_device();
+            assert!(window.busy.get() && test.status().starts_with("Pair in"));
+        });
+    }
+
+    #[test]
+    fn a_new_connection_is_recovered_once_and_replays_unless_a_switch_paused_it() {
+        for paused in [false, true] {
+            real(move |test| {
+                let window = &test.window;
+                test.remember("dpi", 1600);
+                window
+                    .replay_suppressed
+                    .replace(paused.then(|| UNIT.to_owned()));
+                window.reload();
+                test.settle();
+                test.time.advance(Duration::ZERO);
+                assert!(!window.busy.get()); // It was awake in the last scan already.
+                window.observed_online.take();
+                window.reload();
+                test.settle();
+                test.time.advance(Duration::ZERO);
+                test.settle();
+                test.time.advance(Duration::ZERO);
+                test.settle();
+                assert_eq!(test.mouse.count("recover"), 1);
+                let dpi = if paused { 1000 } else { 1600 };
+                assert_eq!(test.setting("dpi").value, dpi);
+                let applied = test.status().contains("Remembered settings applied");
+                assert_eq!(applied, !paused);
+            });
+        }
+    }
+}
+
+mod changes {
+    use super::*;
+
+    #[test]
+    fn a_confirmed_change_updates_the_same_control_without_a_scan() {
+        preview(|test| {
+            let dropdown = test.dropdown("dpi", None);
+            dropdown.set_selected(3);
+            test.settle();
+            assert_eq!(test.setting("dpi").value, 1600);
+            assert_eq!(test.dropdown("dpi", None), dropdown);
+            assert_eq!(test.status(), "Simulated change.");
+            test.change("dpi", 1600, None);
+            assert!(!test.window.busy.get()); // The mouse has this value.
+            assert_eq!(test.mouse.count("write"), 1);
+
+            let mapping = test.dropdown(MAPPINGS, Some(83));
+            assert_eq!(dropdown_strings(&mapping)[..2], ["Middle button", "Back"]);
+            mapping.set_selected(2);
+            test.settle();
+            assert_eq!(test.setting(MAPPINGS).value["83"], 86);
+            assert_eq!(test.mouse.count("scan"), 0);
+        });
+    }
+
+    #[test]
+    fn a_failed_change_shows_what_the_mouse_has_and_is_not_repeated() {
+        preview(|test| {
+            let window = &test.window;
+            window.navigate(Route::Point);
+            window.select_target(Target::Pointer);
+            test.mouse.fail("write", "Mouse disconnected");
+            let switch = test.control("hires-smooth-invert", None);
+            switch.downcast::<gtk::Switch>().unwrap().set_active(true);
+            test.settle();
+            let switch = test.control("hires-smooth-invert", None);
+            assert!(!switch.downcast::<gtk::Switch>().unwrap().is_active());
+            assert_eq!(test.setting("hires-smooth-invert").value, false);
+            assert_eq!(test.status(), "Mouse disconnected");
+            assert_eq!(
+                (test.mouse.count("write"), test.mouse.count("scan")),
+                (1, 1)
+            );
+            assert_eq!(window.selected_target(), Some(Target::Pointer));
+        });
+    }
+
+    #[test]
+    fn a_related_value_updates_its_control_without_another_write() {
+        preview(|test| {
+            test.mouse.script(|request| {
+                let reply = json!({"ok": true, "value": 1, "values": {"smart-shift": 1}});
+                (request["op"] == "write").then_some(Ok(reply))
+            });
+            test.dropdown("scroll-ratchet", None).set_selected(0);
+            test.settle();
+            assert_eq!(test.setting("smart-shift").value, 1);
+            assert_eq!(test.range("smart-shift").value_as_int(), 1);
+            assert_eq!(
+                (test.mouse.count("write"), test.mouse.count("scan")),
+                (1, 0)
+            );
+        });
+    }
+
+    #[test]
+    fn unknown_related_values_are_read_before_anything_else() {
+        preview(|test| {
+            test.mouse.script(|request| match request["op"].as_str() {
+                Some("write") => {
+                    let reply = json!({"ok": true, "value": 1, "refresh_required": true});
+                    Some(Ok(reply))
+                }
+                _ => Some(Err(anyhow::anyhow!("Related settings unavailable"))),
+            });
+            test.change("scroll-ratchet", 1, None);
+            test.settle();
+            assert_eq!(test.mouse.count("scan"), 1);
+            let window = &test.window;
+            assert!(window.current().is_none() && window.setting_widgets.borrow().is_empty());
+            assert!(window.shell.controls.first_child().is_none());
+            assert_eq!(
+                test.status(),
+                "Simulated change. Related settings unavailable"
+            );
+        });
+    }
+
+    #[test]
+    fn a_range_is_a_draft_until_it_is_applied() {
+        preview(|test| {
+            let spin = test.range("haptic-level");
+            let apply = spin
+                .next_sibling()
+                .and_downcast::<gtk::Button>()
+                .expect("Apply is next to the number");
+            let marked = || apply.has_css_class("suggested-action");
+            assert!(!marked());
+            spin.set_value(70.0);
+            assert!(marked() && test.window.range_draft());
+            assert_eq!(test.mouse.count("write"), 0);
+            let text = spin
+                .delegate()
+                .and_downcast::<gtk::Text>()
+                .expect("the text");
+            text.set_text("30");
+            text.emit_activate();
+            test.settle();
+            assert_eq!(test.mouse.value("haptic-level"), 30);
+            assert_eq!(test.setting("haptic-level").value, 30);
+            assert!(!marked() && !test.window.range_draft());
+
+            // Applying the displayed value corrects a change made elsewhere.
+            test.mouse.set("haptic-level", json!(0), None);
+            apply.emit_clicked();
+            test.settle();
+            assert_eq!(test.mouse.value("haptic-level"), 30);
+        });
+    }
+
+    #[test]
+    fn a_waveform_plays_only_on_request_and_stays_available() {
+        preview(|test| {
+            test.change("haptic-play", 3, None);
+            test.settle();
+            test.change("haptic-play", 3, None);
+            test.settle();
+            assert_eq!(test.mouse.count("write"), 2);
+            assert!(test.setting("haptic-play").value.is_null());
+        });
+    }
+
+    #[test]
+    fn a_mouse_without_an_identity_is_never_changed() {
+        real(|test| {
+            test.window
+                .update_current(|device| device.unit.stable_id = None);
+            let dropdown = test.dropdown("dpi", None);
+            dropdown.set_selected(3);
+            assert_eq!(selected(&dropdown), Some(2));
+            assert!(test.status().contains("verify its identity"));
+            assert!(!test.window.busy.get() && test.mouse.count("write") == 0);
+        });
+    }
+
+    #[test]
+    fn a_failure_to_remember_a_change_is_a_side_note() {
+        for refresh in [false, true] {
+            real(move |test| {
+                fs::write(&test.window.backend.remembered.path, "{").unwrap();
+                test.mouse.script(move |request| {
+                    let reply = json!({"ok": true, "value": 1600, "refresh_required": refresh});
+                    (request["op"] == "write").then_some(Ok(reply))
+                });
+                test.change("dpi", 1600, None);
+                test.settle();
+                assert_eq!(test.mouse.count("scan"), usize::from(refresh));
+                let status = test.status();
+                let note =
+                    "Applied Pointer resolution. Remembered settings were not updated: Cannot ";
+                assert!(status.starts_with(note), "{status}");
+                let shown = if refresh { 1000 } else { 1600 };
+                assert_eq!(test.setting("dpi").value, shown);
+            });
+        }
+    }
+
+    #[test]
+    fn the_preview_remembers_and_saves_only_in_its_own_files() {
+        preview(|test| {
+            let window = &test.window;
+            let remembered = || window.backend.remembered.get(Some(PREVIEW)).unwrap();
+            window.remember_current(true);
+            test.settle();
+            test.dropdown("dpi", None).set_selected(3);
+            test.settle();
+            assert_eq!(remembered().unwrap().settings["dpi"], 1600);
+            let entry = window.profile_name.borrow().clone().unwrap();
+            entry.set_text("Work");
+            entry.emit_activate();
+            test.settle();
+            let profile = window.profiles.read().unwrap().swap_remove("Work").unwrap();
+            assert_eq!(profile.settings["dpi"], 1600);
+            assert!(!profile.settings.contains_key("haptic-play"));
+            assert_eq!(test.status(), "Profile saved.");
+            window.remember_current(false);
+            test.settle();
+            assert!(remembered().is_none());
+            assert_eq!(test.mouse.count("scan"), 0);
+
+            let (config, state) = (
+                mx4_core::storage::config_dir(),
+                mx4_core::storage::state_dir(),
+            );
+            assert!(!config.exists() && !state.exists());
+        });
+    }
+}
+
+mod jobs {
+    use super::*;
+
+    fn profile(settings: Value) -> Profile {
+        serde_json::from_value(json!({"model": "MX Master 4", "demo": true, "settings": settings}))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_job_disables_the_controls_but_not_navigation_or_stop() {
+        preview(|test| {
+            let window = &test.window;
+            let gate = test.mouse.block("write");
+            test.change("haptic-level", 60, None);
+            assert!(window.busy.get() && !window.shell.controls.is_sensitive());
+            assert!(window.cancel_device.get_visible() && window.spinner.is_spinning());
+            assert!(window.cancel_action.parent().unwrap().is_sensitive());
+            window.navigate(Route::Point);
+            window.select_target(Target::Pointer);
+            assert!(!test.dropdown("dpi", None).is_sensitive());
+            // A second one is refused, and its control shows the confirmed value again.
+            test.dropdown("dpi", None).set_selected(3);
+            assert_eq!(selected(&test.dropdown("dpi", None)), Some(2));
+            drop(gate);
+            test.settle();
+            assert!(window.shell.controls.is_sensitive() && !window.cancel_device.get_visible());
+            assert_eq!(test.mouse.count("write"), 1);
+        });
+    }
+
+    #[test]
+    fn a_cancelled_profile_reports_what_it_changed() {
+        preview(|test| {
+            let gate = test.mouse.block("write");
+            test.window
+                .apply_profile(profile(json!({"dpi": 1600, "haptic-level": 60})));
+            pump(|| test.mouse.count("write") == 1);
+            test.window.cancel_hardware();
+            drop(gate);
+            test.settle();
+            test.settle();
+            assert_eq!(test.mouse.count("write"), 1);
+            assert!(test.status().contains("1/2"), "{}", test.status());
+            assert_eq!(test.setting("dpi").value, 1600); // Read again.
+        });
+    }
+
+    #[test]
+    fn a_cancelled_operation_reads_the_mouse_again_but_a_cancelled_read_does_not() {
+        for read in [false, true] {
+            real(move |test| {
+                let window = &test.window;
+                window.navigate(Route::Buttons);
+                window.select_target(Target::Button(83));
+                let (release, wait) = mpsc::channel::<()>();
+                if read {
+                    test.mouse.script(move |_| {
+                        let _ = wait.recv();
+                        None
+                    });
+                    window.reload();
+                } else {
+                    let job = Job::device("Applying…").counting(|count| Some(*count));
+                    let work = move || {
+                        let _ = wait.recv();
+                        Ok(2)
+                    };
+                    window.job(job, work, |_, _| panic!("a stale result was used"));
+                }
+                window.cancel_hardware();
+                assert!(test.status().starts_with("Cancelling"));
+                drop(release);
+                test.settle();
+                assert_eq!(window.selected_target(), None);
+                assert_eq!(window.current().is_none(), read);
+                assert_eq!(window.setting_widgets.borrow().is_empty(), read);
+                assert_eq!(test.mouse.count("scan"), 1);
+                let status = test.status();
+                assert!(status.starts_with("Previous device operation finished"));
+                assert_eq!(status.contains("with 2 confirmed changes"), !read);
+                test.time.advance(Duration::ZERO);
+                assert!(!window.busy.get()); // Nor does it recover by itself.
+            });
+        }
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_notice_and_the_error() {
+        preview(|test| {
+            test.mouse.fail("scan", "Mouse still unavailable");
+            test.window
+                .refresh_after_write("Profile partly applied.".to_owned());
+            test.settle();
+            assert!(test.window.current().is_none());
+            assert_eq!(
+                test.status(),
+                "Profile partly applied. Mouse still unavailable"
+            );
+        });
+    }
+}
+
+mod hardware {
+    use super::*;
+
+    #[test]
+    fn a_mapping_waits_for_the_original_buttons_and_listening_resumes() {
+        real(|test| {
+            let window = &test.window;
+            test.listen();
+            test.dropdown(MAPPINGS, Some(83)).set_selected(2);
+            assert_eq!(test.sent(), ["stop"]);
+            assert!(window.pending_hardware.get().is_some());
+            assert!(!window.shell.controls.is_sensitive() && window.cancel_device.get_visible());
+            assert_eq!(test.mouse.count("write"), 0);
+            test.stopped(Some(true));
+            test.settle();
+            assert_eq!(test.setting(MAPPINGS).value["83"], 86);
+            assert_eq!(test.status(), "Applied Button assignments.");
+            test.confirm_listening();
+            assert_eq!(
+                (test.mouse.count("write"), test.mouse.count("scan")),
+                (1, 0)
+            );
+        });
+    }
+
+    #[test]
+    fn a_mapping_that_was_not_written_is_shown_as_it_is() {
+        for (restored, cancelled) in [
+            (Some(false), false),
+            (None, false),
+            (Some(true), true),
+            (None, true),
+        ] {
+            real(move |test| {
+                let window = &test.window;
+                test.listen();
+                let dropdown = test.dropdown(MAPPINGS, Some(83));
+                dropdown.set_selected(2);
+                if cancelled {
+                    window.cancel_hardware();
+                    assert!(window.pending_hardware.get().is_none());
+                }
+                test.stopped(restored);
+                assert_eq!(selected(&dropdown), Some(1));
+                assert!(!window.busy.get() && test.mouse.count("write") == 0);
+                let unconfirmed = test.status().contains("not confirmed");
+                assert_eq!(unconfirmed, !cancelled);
+                // The integration is still wanted, and nothing holds it back.
+                let controller = &window.controller;
+                assert!(controller.requested() && controller.reconnect_scheduled());
+            });
+        }
+    }
+
+    #[test]
+    fn a_failed_mapping_resumes_listening_and_keeps_its_error() {
+        real(|test| {
+            test.listen();
+            test.mouse.fail("write", "Write timed out");
+            test.change(MAPPINGS, 86, Some(83));
+            test.stopped(Some(true));
+            test.settle();
+            test.confirm_listening();
+            assert_eq!(test.status(), "Write timed out");
+            assert_eq!(test.mouse.count("scan"), 1);
+        });
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Then {
+        Listens,
+        Reconnects,
+        StaysOff,
+    }
+
+    /// Finish a profile with this readback, and see what becomes of the integration.
+    fn after_readback(then: Then, readback: fn(&mut Scan) -> Result<()>) {
+        real(move |test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            test.listen();
+            let (release, wait) = mpsc::channel::<()>();
+            let mut scan = test.mouse.scan();
+            test.mouse.script(move |request| {
+                assert_eq!(request["op"], "scan");
+                let _ = wait.recv();
+                Some(readback(&mut scan).map(|()| as_reply(&scan)))
+            });
+            window.hardware_job(
+                Job::device("Applying…"),
+                || Ok(()),
+                |window, _| window.refresh_after_write("Applied.".to_owned()),
+                |_| panic!("the restoration was confirmed"),
+            );
+            test.stopped(Some(true));
+            pump(|| test.mouse.count("scan") == 1);
+            assert!(!controller.starting() && !controller.reconnect_scheduled());
+            if then == Then::StaysOff {
+                controller.stop(false);
+            }
+            drop(release);
+            test.settle();
+            let state = (
+                controller.starting() || controller.session.running(),
+                controller.reconnect_scheduled(),
+            );
+            assert_eq!(
+                state,
+                (then == Then::Listens, then == Then::Reconnects),
+                "{then:?}"
+            );
+            assert_eq!(controller.requested(), then != Then::StaysOff);
+        });
+    }
+
+    fn as_reply(scan: &Scan) -> Value {
+        let devices: Vec<_> = scan
+            .devices
+            .iter()
+            .map(|device| {
+                let mut value = serde_json::to_value(&device.unit).unwrap();
+                value["name"] = device.name.as_str().into();
+                value["path"] = json!(device.path);
+                value
+            })
+            .collect();
+        let diagnostics: Vec<_> = scan
+            .diagnostics
+            .iter()
+            .map(|item| json!({"path": item.path, "message": item.message}))
+            .collect();
+        json!({"ok": true, "devices": devices, "diagnostics": diagnostics})
+    }
+
+    fn diagnostic(path: Option<&str>) -> Diagnostic {
+        Diagnostic {
+            path: path.map(str::to_owned),
+            message: "Battery: timeout".to_owned(),
+            permission_denied: false,
+        }
+    }
+
+    #[test]
+    fn listening_resumes_only_after_a_clean_readback_of_the_same_mouse() {
+        after_readback(Then::Listens, |_| Ok(()));
+        after_readback(Then::Listens, |scan| {
+            scan.diagnostics.push(diagnostic(Some("/dev/hidraw9")));
+            Ok(())
+        });
+        after_readback(Then::Reconnects, |scan| {
+            let path = scan.devices[0].path.clone();
+            scan.diagnostics.push(diagnostic(path.as_deref()));
+            Ok(())
+        });
+        after_readback(Then::Reconnects, |scan| {
+            scan.diagnostics.push(diagnostic(None));
+            Ok(())
+        });
+        after_readback(Then::Reconnects, |scan| {
+            scan.devices[0].unit.stable_id = Some("unit:0badcafe".to_owned());
+            Ok(())
+        });
+        after_readback(Then::Reconnects, |_| bail!("Readback unavailable"));
+        after_readback(Then::StaysOff, |_| Ok(()));
+    }
+
+    #[test]
+    fn a_computer_switch_ends_the_integration_only_if_it_was_sent() {
+        for (reply, stays) in [
+            (Err("Mouse is busy"), true),
+            (Ok((false, "Already selected.")), true),
+            (Ok((true, "Switch requested; mouse may disconnect.")), false),
+        ] {
+            real(move |test| {
+                let (window, controller) = (&test.window, &test.window.controller);
+                test.listen();
+                test.mouse.script(move |request| {
+                    assert_eq!(request["index"], 1);
+                    Some(match reply {
+                        Ok((requested, message)) => {
+                            Ok(json!({"ok": true, "requested": requested, "message": message}))
+                        }
+                        Err(message) => Err(anyhow::anyhow!(message)),
+                    })
+                });
+                window.request_host_switch(1);
+                assert_eq!(test.mouse.count("switch_host"), 0);
+                test.stopped(Some(true));
+                test.settle();
+                let message = reply.map_or_else(|error| error, |(_, message)| message);
+                assert_eq!(test.status(), message);
+                assert_eq!(controller.requested(), stays);
+                assert_eq!(controller.starting(), stays);
+                assert_eq!(window.suppresses(UNIT), !stays);
+                assert!(!controller.reconnect_scheduled());
+                assert_eq!(window.current().unwrap().easy_switch.current, Some(0));
+            });
+        }
+    }
+
+    #[test]
+    fn a_cancelled_reconnect_ends_the_integration_and_is_not_repeated() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            let intent = test.files.join("integration.json");
+            test.remember("dpi", 1600);
+            test.listen();
+            assert_eq!(read_integration_intent(&intent).as_deref(), Some(UNIT));
+            test.stopped(None);
+            window.observed_online.take();
+            let gate = test.mouse.block("recover");
+            assert!(controller.reconnect_now());
+            pump(|| test.mouse.count("recover") == 1);
+            window.cancel_hardware();
+            drop(gate);
+            test.settle();
+            test.settle();
+            test.time.advance(Duration::ZERO);
+            test.settle();
+            assert_eq!(
+                (test.mouse.count("recover"), test.mouse.count("write")),
+                (1, 0)
+            );
+            assert!(window.current().is_some() && !controller.requested());
+            assert_eq!(read_integration_intent(&intent), None);
+        });
+    }
+}
+
+mod recovery {
+    use super::*;
+
+    #[test]
+    fn only_the_user_recovers_from_an_unconfirmed_stop() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            test.listen();
+            test.event(Event::Error {
+                message: "Mouse identity is unavailable or changed".to_owned(),
+                reason: None,
+            });
+            test.stopped(Some(false));
+            assert!(window.integration_warning.is_revealed());
+            window.recover_current(true, true);
+            assert!(!window.busy.get() && test.status().contains("was not confirmed"));
+            window.recover_current(false, false);
+            test.settle();
+            assert_eq!(test.mouse.count("recover"), 1);
+            assert!(!window.integration_warning.is_revealed() && controller.error().is_none());
+            assert_eq!(controller.message(), "Previous button behavior restored.");
+            assert_eq!(test.status(), "Previous button reporting restored.");
+        });
+    }
+
+    #[test]
+    fn only_the_user_takes_the_buttons_back_from_another_application() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            test.listen();
+            test.event(Event::Error {
+                message: "Another application changed button reporting".to_owned(),
+                reason: Some(Reason::OwnershipConflict),
+            });
+            test.stopped(Some(true));
+            assert!(controller.reacquire_blocked() && window.integration_warning.is_revealed());
+            window.navigate(Route::Point);
+            assert!(window.integration_warning.is_revealed());
+            window.recover_current(false, true);
+            assert!(!window.busy.get() && test.status().starts_with("Another application"));
+            window.recover_current(false, false);
+            test.settle();
+            assert_eq!(test.mouse.count("recover"), 1);
+            assert!(!controller.reacquire_blocked());
+        });
+    }
+
+    #[test]
+    fn a_running_integration_has_to_be_disabled_first() {
+        real(|test| {
+            test.listen();
+            test.window.recover_current(false, false);
+            assert!(test.status().contains("Disable it before recovering"));
+            test.window.set_status("Profile saved.");
+            test.window.recover_current(false, true);
+            assert_eq!(test.status(), "Profile saved.");
+            assert_eq!(test.mouse.count("recover"), 0);
+        });
+    }
+
+    #[test]
+    fn a_failed_replay_does_not_hide_the_recovery() {
+        real(|test| {
+            test.remember("dpi", 1600);
+            test.mouse.fail("write", "dpi failed");
+            test.window.recover_current(true, false);
+            test.settle();
+            let status = test.status();
+            assert!(status.starts_with("Previous button reporting restored."));
+            assert!(status.contains("not fully applied") && status.contains("dpi failed"));
+            assert_eq!(test.window.controller.restoration_confirmed(), Some(true));
+            assert_eq!(test.mouse.count("scan"), 2); // Of the replay, and of the page.
+        });
+    }
+}
+
+mod quiet_reads {
+    use super::*;
+
+    #[test]
+    fn a_battery_poll_keeps_the_controls_and_the_notice() {
+        real(|test| {
+            let window = &test.window;
+            window.set_status("Profile saved.");
+            let gate = test.mouse.block("battery");
+            window.refresh_battery();
+            window.refresh_battery(); // A slow read must not queue another one.
+            assert!(!window.busy.get() && window.shell.controls.is_sensitive());
+            assert!(!window.cancel_device.get_visible() && !window.spinner.get_visible());
+            assert_eq!(test.status(), "Profile saved.");
+            test.change("dpi", 1600, None);
+            assert!(window.busy.get() && test.mouse.count("write") == 0);
+            drop(gate);
+            test.settle();
+            assert_eq!(
+                (test.mouse.count("battery"), test.mouse.count("write")),
+                (1, 1)
+            );
+            assert_eq!(test.setting("dpi").value, 1600);
+
+            test.mouse.script(|_| {
+                Some(Ok(
+                    json!({"ok": true, "battery": "75%", "battery_percent": 75,
+                    "battery_observed_at": 12345}),
+                ))
+            });
+            window.set_status("Profile saved.");
+            test.time.advance(30 * SECOND);
+            test.settle();
+            let battery = &window.current().unwrap().battery;
+            assert_eq!(battery.battery_percent, Some(75.0));
+            assert_eq!(battery.battery.as_deref(), Some("75%"));
+            assert_eq!(test.status(), "Profile saved.");
+        });
+    }
+
+    #[test]
+    fn a_battery_that_answers_again_after_a_failure_is_a_wake() {
+        real(|test| {
+            let poll = || {
+                test.window.refresh_battery();
+                test.settle();
+            };
+            poll();
+            assert_eq!(test.mouse.count("scan"), 0);
+            test.mouse.fail("battery", "asleep");
+            poll();
+            assert_eq!(
+                test.window.current().unwrap().battery,
+                crate::backend::Battery::default()
+            );
+            assert_eq!(test.mouse.count("scan"), 0);
+            test.mouse.script(|_| None);
+            poll();
+            assert_eq!(test.mouse.count("scan"), 1);
+        });
+    }
+
+    #[test]
+    fn the_focus_shows_changes_from_elsewhere_in_the_same_controls() {
+        real(|test| {
+            let window = &test.window;
+            test.mouse.set("scroll-ratchet", json!(1), None);
+            test.mouse.set("haptic-level", json!(0), None);
+            test.mouse.set(MAPPINGS, json!(86), Some(83));
+            let (wheel, level) = (
+                test.dropdown("scroll-ratchet", None),
+                test.range("haptic-level"),
+            );
+            window.resync_settings();
+            assert!(!window.busy.get() && window.shell.controls.is_sensitive());
+            test.settle();
+            assert_eq!((selected(&wheel), level.value_as_int()), (Some(0), 0));
+            assert_eq!(test.dropdown("scroll-ratchet", None), wheel);
+            assert_eq!(selected(&test.dropdown(MAPPINGS, Some(83))), Some(2));
+            assert_eq!(test.setting("scroll-ratchet").value, 1);
+            assert_eq!(test.mouse.count("write"), 0);
+            window.resync_settings();
+            assert!(!window.polling.get()); // Not again within 10 seconds.
+            test.time.advance(10 * SECOND);
+            window.resync_settings();
+            assert!(window.polling.get());
+        });
+    }
+
+    #[test]
+    fn the_focus_never_replaces_a_draft_or_a_newer_change() {
+        real(|test| {
+            let window = &test.window;
+            test.mouse.set("haptic-level", json!(0), None);
+            let spin = test.range("haptic-level");
+            let text = spin.delegate().unwrap();
+            text.set_text("7"); // Typed, not committed.
+            window.resync_settings();
+            assert!(!window.polling.get());
+            text.set_text("50");
+            window.resync_settings();
+            spin.set_value(70.0);
+            test.settle();
+            assert_eq!(spin.text(), "70");
+            assert_eq!(test.setting("haptic-level").value, 50);
+        });
+        real(|test| {
+            test.mouse.set("dpi", json!(400), None);
+            test.window.resync_settings();
+            test.change("dpi", 1600, None);
+            test.settle();
+            assert_eq!(test.setting("dpi").value, 1600);
+        });
+    }
+}
+
+mod wake {
+    use super::*;
+
+    #[test]
+    fn settings_lost_in_a_sleep_are_reapplied_once_and_listening_resumes() {
+        real(|test| {
+            let window = &test.window;
+            test.remember("dpi", 1600);
+            test.listen();
+            test.wake();
+            test.time.advance(SECOND);
+            pump(|| window.pending_hardware.get().is_some());
+            assert_eq!(test.sent(), ["stop"]);
+            test.stopped(Some(true));
+            test.settle();
+            test.settle();
+            assert_eq!(test.mouse.value("dpi"), 1600);
+            assert_eq!(test.setting("dpi").value, 1600);
+            assert!(test.status().starts_with("Remembered settings applied"));
+            test.confirm_listening();
+            assert!(!window.wake_timer.is_set() && !window.wake_replaying.get());
+        });
+    }
+
+    #[test]
+    fn without_a_lost_setting_the_buttons_keep_working() {
+        real(|test| {
+            // The wheel-mode button changes the ratchet on its own.
+            test.remember("scroll-ratchet", 1);
+            let dropdown = test.dropdown("dpi", None);
+            test.listen();
+            test.window.observed_online.take();
+            test.wake();
+            test.time.advance(SECOND);
+            test.settle();
+            test.window.refresh_battery(); // Nor does the poll rebuild the page for this wake.
+            test.settle();
+            assert_eq!(test.mouse.count("scan"), 1);
+            assert!(test.sent().is_empty() && !test.window.wake_timer.is_set());
+            assert_eq!(test.dropdown("dpi", None), dropdown);
+        });
+    }
+
+    #[test]
+    fn a_replay_waits_for_jobs_and_drafts_and_ends_with_the_integration() {
+        let blockers: [fn(&Fixture); 3] = [
+            |test| test.window.busy.set(true),
+            |test| {
+                let text = test.range("haptic-level").delegate().unwrap();
+                text.set_text("7");
+            },
+            |test| {
+                let entry = test.window.profile_name.borrow().clone().unwrap();
+                entry.set_text("Wor");
+            },
+        ];
+        for block in blockers {
+            real(move |test| {
+                test.remember("dpi", 1600);
+                test.listen();
+                test.wake();
+                block(test);
+                test.time.advance(3 * SECOND);
+                assert!(test.window.wake_timer.is_set() && !test.window.polling.get());
+                test.window.busy.set(false);
+                test.window.controller.disable();
+                test.time.advance(SECOND);
+                assert!(!test.window.wake_timer.is_set() && !test.window.polling.get());
+                assert_eq!(test.mouse.count("scan"), 0);
+            });
+        }
+    }
+
+    #[test]
+    fn a_replay_waits_for_a_draft_typed_during_the_scan() {
+        real(|test| {
+            test.remember("dpi", 1600);
+            test.listen();
+            test.wake();
+            test.time.advance(SECOND);
+            let spin = test.range("haptic-level");
+            spin.delegate().unwrap().set_text("7");
+            test.settle();
+            assert!(test.sent().is_empty() && test.window.wake_timer.is_set());
+            assert_eq!(test.range("haptic-level").text(), "7");
+        });
+    }
+
+    #[test]
+    fn a_cancelled_replay_is_not_repeated_by_the_reconnect() {
+        for writing in [false, true] {
+            real(move |test| {
+                let window = &test.window;
+                test.remember("dpi", 1600);
+                test.listen();
+                test.wake();
+                let gate = test.mouse.block("write");
+                test.time.advance(SECOND);
+                pump(|| window.pending_hardware.get().is_some());
+                if writing {
+                    test.stopped(Some(true));
+                    pump(|| test.mouse.count("write") == 1);
+                }
+                window.cancel_hardware();
+                drop(gate);
+                if !writing {
+                    test.stopped(Some(true));
+                }
+                test.settle();
+                test.settle();
+                let writes = test.mouse.count("write");
+                assert_eq!(writes, usize::from(writing));
+                assert!(window.controller.reconnect_scheduled());
+                test.time.advance(SECOND);
+                test.settle();
+                test.confirm_listening();
+                assert_eq!(test.mouse.count("recover"), 1);
+                assert_eq!(test.mouse.count("write"), writes);
+                // A later cancel of anything else keeps the replay of the reconnect.
+                test.stopped(None);
+                window.cancel_hardware();
+                test.time.advance(SECOND);
+                test.settle();
+                assert!(test.mouse.count("write") > writes);
+                assert_eq!(test.mouse.value("dpi"), 1600);
+            });
+        }
+    }
+
+    #[test]
+    fn a_wake_replaces_the_offline_page() {
+        for remember in [false, true] {
+            real(move |test| {
+                let window = &test.window;
+                if remember {
+                    test.remember("dpi", 1000);
+                }
+                test.listen();
+                let mut scan = test.mouse.scan();
+                scan.devices[0].unit.online = false;
+                window.show(scan);
+                assert!(window.setting_widgets.borrow().is_empty());
+                test.wake();
+                test.time.advance(SECOND);
+                test.settle();
+                assert!(window.awake().is_some() && !window.setting_widgets.borrow().is_empty());
+                assert!(test.sent().is_empty() && !window.wake_timer.is_set());
+            });
+        }
+    }
+}
+
+mod files {
+    use super::*;
+
+    #[test]
+    fn a_saved_preference_shows_the_file_and_keeps_what_others_wrote() {
+        preview(|test| {
+            let window = &test.window;
+            let store = &window.controller.store;
+            // Not read by the window yet.
+            store
+                .update(|document| {
+                    document.background = Some(false);
+                    Ok(())
+                })
+                .unwrap();
+            window.save_local_preference(Preference::Appearance(Appearance::Light));
+            assert!(!window.cancel_device.get_visible());
+            window.cancel_hardware(); // Only about the mouse: the file is saved all the same.
+            test.settle();
+            let config = window.controller.config().unwrap();
+            assert_eq!(*config, test.document());
+            assert_eq!(config.background, Some(false));
+            assert_eq!(config.appearance, Some(Appearance::Light));
+            assert!(window.widget.has_css_class("mx4-light"));
+            assert_eq!(test.status(), "Local preference saved.");
+        });
+    }
+
+    #[test]
+    fn a_failed_save_shows_the_file_as_it_is() {
+        preview(|test| {
+            let window = &test.window;
+            test.break_saving();
+            window.save_local_preference(Preference::HapticFeedback(false));
+            test.settle();
+            assert!(window.controller.config().unwrap().haptic_feedback);
+            assert!(test.status().starts_with("Cannot save"));
+            window.save_button_assignment(83, copy(), None);
+            test.settle();
+            assert!(test.status().starts_with("Cannot save"));
+            assert_eq!(test.mouse.count("write"), 0);
+        });
+    }
+
+    #[test]
+    fn a_preference_changed_during_a_device_job_is_saved_after_it() {
+        preview(|test| {
+            let gate = test.mouse.block("write");
+            test.change("dpi", 1600, None);
+            let background = Preference::Background(false);
+            test.window.save_local_preference(background);
+            assert_eq!(test.document().background.unwrap_or(true), true);
+            drop(gate);
+            pump(|| test.status() == "Local preference saved.");
+            assert_eq!(test.document().background, Some(false));
+        });
+    }
+
+    #[test]
+    fn a_save_that_ends_after_the_window_is_dropped() {
+        preview(|test| {
+            let window = &test.window;
+            window.set_status("Before");
+            window.save_local_preference(Preference::Background(false));
+            window.close_requested();
+            assert!(window.is_closed());
+            let status = test.status();
+            let done = Rc::new(Cell::new(false));
+            window.worker.run(|| Ok(()), {
+                let done = done.clone();
+                move |_| done.set(true)
+            });
+            pump(|| done.get());
+            assert_eq!(test.status(), status);
+        });
+    }
+
+    #[test]
+    fn an_assignment_reaches_the_running_listener() {
+        real(|test| {
+            test.listen();
+            test.window.save_button_assignment(83, copy(), None);
+            test.settle();
+            assert_eq!(test.document().button_bindings[&83], "copy");
+            assert_eq!(test.status(), "Local assignment saved.");
+            assert_eq!(test.sent(), ["configure"]);
+            assert!(test.window.controller.session.running());
+        });
+    }
+
+    #[test]
+    fn menus_edit_the_shown_application_even_if_adapting_is_off() {
+        preview(|test| {
+            let window = &test.window;
+            test.save(|document| {
+                let app = "org.example.Editor";
+                let profile = app_profile(document, app);
+                let profiles = document.assignment_profiles.get_or_insert_default();
+                profiles.insert("app".to_owned(), profile);
+                let active = document.active_profiles.get_or_insert_default();
+                active.insert(app.to_owned(), "app".to_owned());
+                document.adapt_to_app = Some(false);
+            });
+            // The first chooser of an assignment context offers it after General.
+            let mut choosers = Vec::new();
+            collect(window.widget.upcast_ref(), &mut choosers);
+            let chooser: gtk::DropDown = choosers
+                .into_iter()
+                .find(|menu| {
+                    dropdown_strings(menu)
+                        .first()
+                        .is_some_and(|name| name == "General")
+                })
+                .unwrap();
+            chooser.set_selected(1);
+            window.navigate(Route::Buttons);
+            let choose = |cid: u16, name: &str| {
+                let menu = test.menus()[&cid].clone();
+                let index = dropdown_strings(&menu).iter().position(|item| item == name);
+                crate::widgets::select(&menu, index);
+                test.settle();
+            };
+            let profile = || test.document().assignment_profiles.unwrap()["app"].clone();
+            assert_eq!(test.menus().len(), 6);
+            assert_eq!(selected(&test.menus()[&416]), Some(1));
+            choose(416, "Copy");
+            assert_eq!(test.document().ring_button, Some(416));
+            assert_eq!(profile().ring_button, Some(None));
+            assert_eq!(profile().button_bindings[&416], "copy");
+            choose(83, "Show Actions Ring");
+            assert_eq!(profile().ring_button, Some(Some(83)));
+            assert_eq!(selected(&test.menus()[&83]), Some(1));
+        });
+    }
+
+    #[test]
+    fn a_refused_assignment_restores_its_menu() {
+        preview(|test| {
+            let window = &test.window;
+            test.save(|document| {
+                let mut profile = app_profile(document, "app.inactive");
+                profile.button_bindings.insert(83, "copy".to_owned());
+                let profiles = document.assignment_profiles.get_or_insert_default();
+                profiles.insert("inactive".to_owned(), profile);
+            });
+            let before = test.document();
+            window.navigate(Route::Buttons);
+            window.select_target(Target::Button(83));
+            test.menus()[&83].set_selected(1);
+            test.settle();
+            assert_eq!(test.document(), before);
+            assert_eq!(selected(&test.menus()[&83]), Some(0));
+            assert_eq!(window.selected_target(), Some(Target::Button(83)));
+            assert!(test.status().contains("distinct"), "{}", test.status());
+        });
+    }
+
+    #[test]
+    fn a_mapping_first_clears_the_local_assignment_of_its_button() {
+        preview(|test| {
+            let store = test.window.controller.store.clone();
+            assert_eq!(test.document().ring_button, Some(416));
+            test.mouse.script(move |request| {
+                if request["op"] == "write" {
+                    assert_eq!(store.read().unwrap().ring_button, None);
+                }
+                None
+            });
+            test.change(MAPPINGS, 83, Some(416));
+            test.settle();
+            assert_eq!(test.setting(MAPPINGS).value["416"], 83);
+            pump(|| {
+                test.window
+                    .controller
+                    .config()
+                    .unwrap()
+                    .ring_button
+                    .is_none()
+            });
+
+            // The mouse has this mapping already, but the local action hides it.
+            test.window
+                .save_button_assignment(416, ButtonAssignment::ShowRing, None);
+            test.settle();
+            test.change(MAPPINGS, 83, Some(416));
+            test.settle();
+            assert_eq!(test.mouse.count("write"), 2);
+            assert_eq!(test.document().ring_button, None);
+        });
+    }
+
+    #[test]
+    fn a_mapping_is_not_written_if_the_assignment_cannot_be_cleared() {
+        preview(|test| {
+            let before = test.document();
+            test.break_saving();
+            test.change(MAPPINGS, 83, Some(416));
+            test.settle();
+            assert_eq!(test.mouse.count("write"), 0);
+            assert_eq!(test.document(), before);
+            assert!(test.status().contains("mouse mapping was not changed"));
+        });
+    }
+
+    #[test]
+    fn a_failed_mapping_reports_the_cleared_assignment_too() {
+        preview(|test| {
+            test.mouse.fail("write", "readback missing");
+            test.change(MAPPINGS, 83, Some(416));
+            test.settle();
+            assert_eq!(test.document().ring_button, None);
+            assert_eq!(test.window.controller.config().unwrap().ring_button, None);
+            assert_eq!(
+                test.status(),
+                "Local assignment cleared; mouse mapping was not confirmed: readback missing"
+            );
+        });
+    }
+
+    #[test]
+    fn clearing_an_assignment_changes_only_its_application() {
+        let mut document = mx4_core::config::default_config();
+        let mut profile = app_profile(&document, "editor");
+        profile.button_bindings.insert(83, "copy".to_owned());
+        document.assignment_profiles = Some([("app".to_owned(), profile)].into_iter().collect());
+        document.active_profiles = Some(
+            [("editor".to_owned(), "app".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let general = AssignmentTarget::App(None);
+        set_button_assignment(&mut document, 83, copy(), general).unwrap();
+        let clear = super::super::settings::clear_assignment;
+        assert!(clear(&mut document, Some("editor"), 83).unwrap());
+        assert!(!clear(&mut document, Some("editor"), 83).unwrap());
+        assert_eq!(document.button_bindings[&83], "copy");
+        // The ring button of the document counts in every application that has no other one.
+        assert!(clear(&mut document, Some("editor"), 416).unwrap());
+        assert_eq!(document.ring_button, Some(416));
+        assert!(clear(&mut document, None, 416).unwrap());
+        assert_eq!(document.ring_button, None);
+    }
+
+    #[test]
+    fn a_broken_document_keeps_the_mouse_usable_until_it_is_repaired() {
+        let break_it = |setup: &Setup| {
+            fs::write(&setup.desktop.path, "not <valid> & json").unwrap();
+        };
+        run(true, break_it, |test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            let path = controller.store.path.clone();
+            assert!(window.current().is_some() && controller.config().is_none());
+            assert!(window.integration_warning.is_revealed());
+            let title = window.integration_warning.title();
+            assert!(title.contains(path.to_str().unwrap()), "{title}");
+            window.save_local_preference(Preference::Background(false));
+            assert!(!window.busy.get() && test.status().contains("desktop.json"));
+            window.save_button_assignment(83, copy(), None);
+            assert!(!window.busy.get());
+            assert_eq!(fs::read_to_string(&path).unwrap(), "not <valid> & json");
+
+            fs::remove_file(&path).unwrap();
+            controller
+                .store
+                .update(|document| {
+                    document.appearance = Some(Appearance::Light);
+                    Ok(())
+                })
+                .unwrap();
+            window.reload();
+            test.settle();
+            assert!(controller.config().is_some());
+            assert!(!window.integration_warning.is_revealed());
+            assert!(window.widget.has_css_class("mx4-light"));
+        });
+    }
+}
+
+mod quitting {
+    use super::*;
+
+    #[test]
+    fn closing_hides_an_enabled_integration_and_quit_waits_for_the_buttons() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            let application = window.widget.application().unwrap();
+            let registered = || !application.windows().is_empty();
+            window.widget.present();
+            window.navigate(Route::Point);
+            window.select_target(Target::Pointer);
+            test.listen();
+            let control = test.dropdown("dpi", None);
+            assert_eq!(window.close_requested(), glib::Propagation::Stop);
+            assert!(!window.widget.is_visible() && !window.is_closed() && registered());
+            assert!(test.sent().is_empty() && controller.session.running());
+            window.widget.present();
+            assert_eq!(window.selected_target(), Some(Target::Pointer));
+            assert_eq!(test.dropdown("dpi", None), control);
+            window.close_requested();
+
+            window.request_quit(false);
+            assert_eq!(test.sent(), ["stop"]);
+            assert!(window.is_quitting() && !window.is_closed() && registered());
+            assert!(!window.widget.is_sensitive());
+            let job = || Job::device("Requested while quitting");
+            assert!(!window.job(job(), || Ok(()), |_, _| {}));
+            window.hardware_job(job(), || Ok(()), |_, _| {}, |_| {});
+            assert!(window.pending_hardware.get().is_none());
+            assert_eq!(window.close_requested(), glib::Propagation::Stop);
+            window.request_quit(false);
+            assert!(test.sent().is_empty());
+            test.event(Event::Stopped {
+                restored: Some(true),
+            });
+            pump(|| window.is_closed());
+            assert!(!controller.requested() && !registered());
+        });
+    }
+
+    #[test]
+    fn closing_quits_without_an_integration_or_if_it_may_not_stay() {
+        real(|test| {
+            let application = test.window.widget.application().unwrap();
+            assert_eq!(test.window.close_requested(), glib::Propagation::Stop);
+            assert!(test.window.is_closed() && application.windows().is_empty());
+        });
+        real(|test| {
+            test.save(|document| document.background = Some(false));
+            test.listen();
+            test.window.close_requested();
+            assert!(test.window.is_quitting() && !test.window.is_closed());
+            assert_eq!(test.sent(), ["stop"]);
+        });
+    }
+}
