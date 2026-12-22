@@ -99,6 +99,11 @@ impl Engine {
         }
     }
 
+    /// To talk to the mouse directly, on the same handle as a session.
+    pub fn hardware(&self) -> &Hardware {
+        &self.hardware
+    }
+
     /// Serve requests from `input` until it ends, a signal arrives or nobody reads the output, then
     /// restore the buttons. `signals` is what `signals()` returned.
     pub fn run(&mut self, mut input: impl Read + AsFd, signals: impl AsFd) -> io::Result<()> {

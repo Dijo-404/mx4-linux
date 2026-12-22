@@ -14,6 +14,8 @@ use std::{
 
 use crate::hidpp::Channel;
 
+/// Where the kernel lists HID devices.
+pub const SYSTEM_CLASS: &str = "/sys/class/hidraw";
 const LOGITECH: u32 = 0x046D;
 const BOLT_RECEIVER: u32 = 0xC548;
 /// MX Master 4 and its Business/Mac variants.
@@ -60,10 +62,9 @@ pub struct Hardware {
 }
 
 impl Hardware {
+    /// The devices of this computer.
     pub fn system() -> Self {
-        Self::new("/sys/class/hidraw", |path| {
-            Ok(Box::new(Hidraw::open(path)?))
-        })
+        Self::new(SYSTEM_CLASS, |path| Ok(Box::new(Hidraw::open(path)?)))
     }
 
     pub fn new(
@@ -184,10 +185,11 @@ fn speaks_hidpp(mut descriptor: &[u8]) -> bool {
     short_bits == 6 * 8 || long_bits == 19 * 8
 }
 
-struct Hidraw(File);
+/// A real device node.
+pub struct Hidraw(File);
 
 impl Hidraw {
-    fn open(path: &Path) -> io::Result<Self> {
+    pub fn open(path: &Path) -> io::Result<Self> {
         use std::os::unix::fs::OpenOptionsExt;
         let mut attempt = 1;
         loop {

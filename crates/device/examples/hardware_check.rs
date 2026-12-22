@@ -1,0 +1,1078 @@
+//! A guided test of the device process with a real MX Master 4.
+//!
+//!     cargo run -p mx4-device --example hardware_check [-- --read-only]
+//!
+//! It changes one setting at a time and puts it back at once, also after an error or Ctrl+C. It
+//! never switches the mouse to another computer. Every report goes to a log file for diagnosis.
+
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    env, fmt,
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::fd::{AsFd, OwnedFd, RawFd},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use mx4_core::reporting::{self, OWNED_BITS, Ownership};
+use mx4_device::{
+    engine::{self, Engine},
+    features::{self, Capability, Setting},
+    hidpp::{DIRECT, Device},
+    hidraw::{Hardware, Hidraw, SYSTEM_CLASS, Transport},
+    receiver, thumb_wheel,
+};
+use serde_json::{Value as Json, json};
+
+const BUTTONS: [(u16, &str); 6] = [
+    (82, "middle button (press the main wheel)"),
+    (83, "back button"),
+    (86, "forward button"),
+    (195, "gesture button (the small extra button at the thumb)"),
+    (196, "wheel mode button (behind the main wheel)"),
+    (416, "haptic panel (press the thumb rest)"),
+];
+const PANEL: u16 = 416;
+/// For something the user has to do.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+fn main() -> ExitCode {
+    let mut read_only = false;
+    for argument in env::args().skip(1) {
+        if argument != "--read-only" {
+            eprintln!("Usage: hardware_check [--read-only]");
+            return ExitCode::from(2);
+        }
+        read_only = true;
+    }
+    let passed = prepare().and_then(|mut guide| guide.run(read_only));
+    match passed {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("hardware_check: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn prepare() -> Result<Guide> {
+    let signals = engine::signals()?;
+    let (log, path) = tempfile::Builder::new()
+        .prefix("mx4-hardware-check-")
+        .suffix(".log")
+        .tempfile()?
+        .keep()?;
+    let log = Rc::new(RefCell::new(log));
+    let started = Instant::now();
+    let hardware = Hardware::new(SYSTEM_CLASS, move |path| {
+        Ok(Box::new(Logged {
+            device: Hidraw::open(path)?,
+            log: log.clone(),
+            started,
+        }))
+    });
+    let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut guide = Guide::new(
+        hardware,
+        reporting::reporting_dir(),
+        input,
+        signals,
+        io::stdout(),
+    );
+    guide.log = Some(path);
+    guide.proc = Some("/proc".into());
+    Ok(guide)
+}
+
+/// Writes every report to the log.
+struct Logged {
+    device: Hidraw,
+    log: Rc<RefCell<File>>,
+    started: Instant,
+}
+
+impl Logged {
+    fn note(&self, direction: &str, text: impl fmt::Display) {
+        // The log is only a help; the test goes on without it.
+        let time = self.started.elapsed().as_millis();
+        let _ = writeln!(self.log.borrow_mut(), "{time:>8} {direction} {text}");
+    }
+}
+
+fn hex(report: &[u8]) -> String {
+    report.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+impl Transport for Logged {
+    fn write(&mut self, report: &[u8]) -> io::Result<()> {
+        self.note(">", hex(report));
+        self.device
+            .write(report)
+            .inspect_err(|error| self.note("!", error))
+    }
+
+    fn read(&mut self, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
+        let report = self.device.read(timeout);
+        match &report {
+            Ok(Some(report)) => self.note("<", hex(report)),
+            Ok(None) if timeout.is_zero() => {}
+            Ok(None) => self.note("-", format_args!("nothing for {} ms", timeout.as_millis())),
+            Err(error) => self.note("!", error),
+        }
+        report
+    }
+
+    fn fd(&self) -> Option<RawFd> {
+        self.device.fd()
+    }
+}
+
+/// Ctrl+C, a closed terminal or the end of the input.
+#[derive(Debug)]
+struct Interrupted;
+
+impl fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Interrupted")
+    }
+}
+
+impl std::error::Error for Interrupted {}
+
+/// Collects the events of the engine.
+#[derive(Clone, Default)]
+struct Events(Rc<RefCell<Vec<u8>>>);
+
+impl Write for Events {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.borrow_mut().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Events {
+    fn take(&self) -> Vec<Json> {
+        let bytes = std::mem::take(&mut *self.0.borrow_mut());
+        bytes
+            .split(|byte| *byte == b'\n')
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect()
+    }
+}
+
+/// A setting as the user had it.
+#[derive(Clone, Debug)]
+struct Original {
+    setting: Setting,
+    /// The button of a button assignment.
+    key: Option<u16>,
+    value: Json,
+}
+
+/// What ended a wait for events.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waited {
+    Done,
+    Skipped,
+    TimedOut,
+}
+
+pub struct Guide {
+    engine: Engine,
+    events: Events,
+    journals: PathBuf,
+    input: File,
+    signals: OwnedFd,
+    screen: Box<dyn Write>,
+    log: Option<PathBuf>,
+    /// Where running programs are looked up.
+    proc: Option<PathBuf>,
+    /// The user was asked to stop the installed version.
+    service_stopped: bool,
+    summary: Vec<String>,
+    failed: usize,
+    /// Could not be put back yet.
+    unrestored: Vec<Original>,
+    device_id: String,
+    identity: String,
+}
+
+impl Guide {
+    pub fn new(
+        hardware: Hardware,
+        journals: impl Into<PathBuf>,
+        input: File,
+        signals: OwnedFd,
+        screen: impl Write + 'static,
+    ) -> Self {
+        let events = Events::default();
+        let journals = journals.into();
+        Self {
+            engine: Engine::new(hardware, journals.clone(), events.clone()),
+            events,
+            journals,
+            input,
+            signals,
+            screen: Box::new(screen),
+            log: None,
+            proc: None,
+            service_stopped: false,
+            summary: Vec::new(),
+            failed: 0,
+            unrestored: Vec::new(),
+            device_id: String::new(),
+            identity: String::new(),
+        }
+    }
+
+    /// The whole test. `true` if everything passed.
+    pub fn run(&mut self, read_only: bool) -> Result<bool> {
+        self.say("MX4 Linux hardware check");
+        self.say("It tests the Rust version with your mouse, step by step.");
+        self.say(
+            "Each setting is changed for a moment and then put back. Ctrl+C stops at any time and puts everything back.",
+        );
+        let before = self.steps(read_only);
+        // Always: end the session, put back what is left and look once more.
+        self.engine.stop();
+        self.events.take();
+        self.restore_rest(before.is_ok());
+        let result = before.and_then(|before| {
+            if !read_only {
+                self.step("All settings are as before", |guide| {
+                    let after = guide.scan()?;
+                    let changed: Vec<_> = settings(&before)
+                        .filter(|(name, value)| {
+                            settings(&after).all(|other| other != (*name, *value))
+                        })
+                        .map(|(name, _)| name)
+                        .collect();
+                    ensure!(changed.is_empty(), "different now: {}", changed.join(", "));
+                    Ok(String::new())
+                })?;
+            }
+            Ok(())
+        });
+        if let Err(error) = &result {
+            self.failed += 1;
+            self.summary.push(format!("STOPPED: {error}"));
+        }
+        self.print_summary();
+        Ok(self.failed == 0)
+    }
+
+    /// Returns the mouse as it was before the first change.
+    fn steps(&mut self, read_only: bool) -> Result<Json> {
+        self.other_programs()?;
+        let mouse = self.find_mouse()?;
+        self.inspect(&mouse)?;
+        if read_only {
+            return Ok(mouse);
+        }
+        self.ask(
+            "Next: every setting is changed and put back. You may feel the wheel change or the panel vibrate. Press [Enter] to start.",
+        )?;
+        self.wheel_mode(&mouse)?;
+        for setting in [
+            Setting::Dpi,
+            Setting::ScrollRatchetTorque,
+            Setting::HiresInvert,
+            Setting::HiresResolution,
+            Setting::ThumbInvert,
+            Setting::ReprogrammableKeys,
+            Setting::ForceSensing,
+        ] {
+            self.step(setting.name(), |guide| guide.change(&mouse, setting))?;
+        }
+        self.haptics(&mouse)?;
+        self.listening(&mouse)?;
+        Ok(mouse)
+    }
+
+    // The conversation
+
+    fn say(&mut self, text: &str) {
+        let _ = writeln!(self.screen, "{text}");
+        let _ = self.screen.flush();
+    }
+
+    /// Run one step and note how it went. Only an interruption is returned as an error.
+    fn step(&mut self, name: &str, body: impl FnOnce(&mut Self) -> Result<String>) -> Result<bool> {
+        let result = body(self);
+        let (word, detail) = match &result {
+            Ok(detail) => ("PASS", detail.clone()),
+            Err(error) if error.is::<Interrupted>() => ("STOP", String::new()),
+            Err(error) => ("FAIL", error.to_string()),
+        };
+        let line = if detail.is_empty() {
+            format!("{word}  {name}")
+        } else {
+            format!("{word}  {name}: {detail}")
+        };
+        self.say(&line);
+        self.summary.push(line);
+        self.failed += usize::from(word == "FAIL");
+        match result {
+            Err(error) if error.is::<Interrupted>() => Err(error),
+            result => Ok(result.is_ok()),
+        }
+    }
+
+    /// Ask something and wait for a line. The session goes on meanwhile.
+    fn ask(&mut self, question: &str) -> Result<String> {
+        // An Enter from before the question is no answer to it.
+        while let [true, false] = self.wait(Duration::ZERO)? {
+            self.read_line()?;
+        }
+        self.say(&format!("\n{question}"));
+        loop {
+            self.engine.tick();
+            if self.wait(Duration::from_secs(1))?[0] {
+                return self.read_line();
+            }
+        }
+    }
+
+    fn confirm(&mut self, question: &str) -> Result<()> {
+        let answer = self.ask(&format!("{question} [y/n]"))?;
+        ensure!(
+            answer.trim().to_lowercase().starts_with('y'),
+            "you answered no"
+        );
+        Ok(())
+    }
+
+    fn wait(&self, limit: Duration) -> Result<[bool; 2]> {
+        let ready = self
+            .engine
+            .wait([self.input.as_fd(), self.signals.as_fd()], Some(limit))?;
+        ensure!(!ready[1], Interrupted);
+        Ok(ready)
+    }
+
+    fn read_line(&mut self) -> Result<String> {
+        let mut line = [0; 256];
+        let length = self.input.read(&mut line)?;
+        ensure!(length > 0, Interrupted);
+        Ok(String::from_utf8_lossy(&line[..length]).into_owned())
+    }
+
+    /// Pass events to `done` until it returns true. Enter skips the wait.
+    fn wait_for(&mut self, mut done: impl FnMut(&mut Self, &Json) -> bool) -> Result<Waited> {
+        let started = Instant::now();
+        loop {
+            self.engine.tick();
+            let mut problem = String::new();
+            for event in self.events.take() {
+                if done(self, &event) {
+                    return Ok(Waited::Done);
+                }
+                match event["type"].as_str() {
+                    Some("error") => problem = text(&event["message"]),
+                    Some("stopped") => bail!("the session ended: {problem}"),
+                    _ => {}
+                }
+            }
+            if self.wait(Duration::from_millis(100))?[0] {
+                self.read_line()?;
+                return Ok(Waited::Skipped);
+            }
+            if started.elapsed() > PATIENCE {
+                return Ok(Waited::TimedOut);
+            }
+        }
+    }
+
+    // The mouse
+
+    fn request(&mut self, mut request: Json) -> Result<Json> {
+        request["id"] = 1.into();
+        request["device_id"] = self.device_id.as_str().into();
+        request["expected_stable_id"] = self.identity.as_str().into();
+        let reply = self.engine.handle(&request);
+        ensure!(reply["ok"] == true, "{}", text(&reply["error"]));
+        Ok(reply)
+    }
+
+    fn write(&mut self, setting: Setting, key: Option<u16>, value: &Json) -> Result<()> {
+        let mut request = json!({"op": "write", "setting": setting.name(), "value": value});
+        if let Some(key) = key {
+            request["key"] = key.into();
+        }
+        self.request(request).map(drop)
+    }
+
+    fn device(&self) -> Result<Device> {
+        receiver::devices(
+            self.engine.hardware(),
+            Some(&self.device_id),
+            &mut Vec::new(),
+        )
+        .pop()
+        .filter(Device::online)
+        .context("the mouse does not answer")
+    }
+
+    /// Ask the mouse itself, independently of the reply to a change.
+    fn read(&self, setting: Setting, key: Option<u16>) -> Result<Json> {
+        let mut dev = self.device()?;
+        let capability =
+            Capability::discover(&mut dev, setting)?.context("the setting is unavailable")?;
+        let value = json!(capability.read(&mut dev)?);
+        Ok(match key {
+            Some(key) => value[key.to_string()].clone(),
+            None => value,
+        })
+    }
+
+    /// The mouse to test. Its connection can be another one after it was unplugged.
+    fn scan(&mut self) -> Result<Json> {
+        let reply = self.engine.handle(&json!({"id": 1, "op": "scan"}));
+        let problems: Vec<_> = list(&reply["diagnostics"])
+            .iter()
+            .map(|problem| text(&problem["message"]))
+            .collect();
+        for problem in &problems {
+            self.say(&format!("      Problem: {problem}"));
+        }
+        let mouse = list(&reply["devices"]).iter().find(|mouse| {
+            mouse["online"] == true
+                && (self.identity.is_empty() || mouse["stable_id"] == self.identity.as_str())
+        });
+        let Some(mouse) = mouse else {
+            let reason = if problems.is_empty() {
+                "it is off, asleep or not connected".to_owned()
+            } else {
+                problems.join("; ")
+            };
+            bail!("no MX Master 4 answered ({reason})");
+        };
+        self.device_id = text(&mouse["id"]);
+        Ok(mouse.clone())
+    }
+
+    fn put_back(&mut self, original: &Original) -> Result<()> {
+        let Original {
+            setting,
+            key,
+            value,
+        } = original;
+        if self.read(*setting, *key).is_ok_and(|now| now == *value) {
+            return Ok(());
+        }
+        self.write(*setting, *key, value)?;
+        let now = self.read(*setting, *key)?;
+        ensure!(now == *value, "it is {now} instead of {value}");
+        Ok(())
+    }
+
+    /// Do something with a setting and put it back, whatever happens.
+    fn restoring<T>(
+        &mut self,
+        original: Original,
+        body: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let result = body(self);
+        if let Err(error) = self.put_back(&original) {
+            let name = original.setting.name();
+            self.say(&format!("      {name} could not be put back yet: {error}"));
+            self.unrestored.push(original);
+            if result.is_ok() {
+                bail!("could not be put back at once: {error}");
+            }
+        }
+        result
+    }
+
+    fn restore_rest(&mut self, mut may_ask: bool) {
+        for attempt in 1..=5 {
+            if self.unrestored.is_empty() {
+                return;
+            }
+            if attempt > 1 {
+                if may_ask {
+                    may_ask = self
+                        .ask("Some settings are not back yet. Move the mouse to wake it, then press [Enter].")
+                        .is_ok();
+                } else {
+                    thread::sleep(Duration::from_secs(1));
+                }
+            }
+            // It may have another connection now.
+            let _ = self.scan();
+            // The wheel mode was changed first and is needed for the others, so it comes back last.
+            for original in std::mem::take(&mut self.unrestored) {
+                if let Err(error) = self.put_back(&original) {
+                    self.say(&format!("      {}: {error}", original.setting.name()));
+                    self.unrestored.push(original);
+                }
+            }
+        }
+        for original in &self.unrestored {
+            let key = original
+                .key
+                .map_or(String::new(), |key| format!(" --key {key}"));
+            self.failed += 1;
+            self.summary.push(format!(
+                "NOT PUT BACK  Run this when the mouse is awake: mx4-linux set '{}' {} {}{key}",
+                self.device_id,
+                original.setting.name(),
+                original.value
+            ));
+        }
+    }
+
+    // The steps
+
+    /// Two programs that talk to the mouse at the same time disturb each other.
+    fn other_programs(&mut self) -> Result<()> {
+        let Some(proc) = self.proc.clone() else {
+            return Ok(());
+        };
+        for attempt in 1..=3 {
+            let running = running(&proc);
+            if running.is_empty() {
+                return Ok(());
+            }
+            self.service_stopped |= running.contains("MX4 Linux");
+            let names = running.into_iter().collect::<Vec<_>>().join(" and ");
+            if attempt == 3 {
+                self.summary
+                    .push(format!("NOTE  {names} was running during the test"));
+                return Ok(());
+            }
+            self.ask(&format!(
+                "{names} is running and uses the mouse too. In another terminal run\n    \
+                 systemctl --user stop mx4-linux.service\n\
+                 and quit Solaar if you use it (also its tray icon). Then press [Enter].",
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn find_mouse(&mut self) -> Result<Json> {
+        self.say("\nLooking for the mouse. This only reads.");
+        let mut result = self.scan();
+        for _ in 0..2 {
+            let Err(error) = &result else {
+                break;
+            };
+            let question = format!("{error}.\nMove the mouse to wake it, then press [Enter].");
+            self.ask(&question)?;
+            result = self.scan();
+        }
+        let started = Instant::now();
+        let result = result.and_then(|_| self.scan());
+        let elapsed = started.elapsed().as_millis();
+        let mut mouse = Json::Null;
+        let found = self.step("Find the mouse", |_| {
+            mouse = result?;
+            let connection = if mouse["number"] == DIRECT {
+                "Bluetooth".to_owned()
+            } else {
+                format!("Bolt receiver, slot {}", mouse["number"])
+            };
+            Ok(format!(
+                "{} on {connection}, read in {elapsed} ms",
+                text(&mouse["name"])
+            ))
+        })?;
+        ensure!(found, "without a mouse there is nothing to test");
+        self.identity = text(&mouse["stable_id"]);
+        Ok(mouse)
+    }
+
+    fn inspect(&mut self, mouse: &Json) -> Result<()> {
+        let identified = self.step("Identity", |_| {
+            ensure!(
+                mouse["stable_id"].is_string(),
+                "the mouse did not tell its unit ID"
+            );
+            Ok("the mouse tells its unit ID".to_owned())
+        })?;
+        self.step("Battery", |_| {
+            ensure!(mouse["battery"].is_string(), "no battery information");
+            Ok(text(&mouse["battery"]))
+        })?;
+        self.step("Easy-Switch channels (only read)", |_| {
+            let channels = &mouse["easy_switch"];
+            ensure!(channels["supported"] == true, "not reported");
+            let paired = list(&channels["hosts"])
+                .iter()
+                .filter(|host| host["paired"] == true)
+                .count();
+            Ok(format!("{} channels, {paired} paired", channels["count"]))
+        })?;
+        self.step("Settings", |guide| {
+            let found: Vec<_> = settings(mouse).collect();
+            let mut lines = Vec::new();
+            for (name, value) in &found {
+                lines.push(format!("      {name}: {value}"));
+            }
+            for line in lines {
+                guide.say(&line);
+                guide.summary.push(line);
+            }
+            let missing: Vec<_> = Setting::ALL
+                .iter()
+                .map(|setting| setting.name())
+                .filter(|name| found.iter().all(|(found, _)| found != name))
+                .collect();
+            ensure!(missing.is_empty(), "missing: {}", missing.join(", "));
+            Ok(format!("all {} are readable", found.len()))
+        })?;
+        self.step("Technical details", |guide| {
+            let mut dev = guide.device()?;
+            let firmware: Vec<_> = dev
+                .firmware()?
+                .iter()
+                .map(|part| format!("{} {} {}", part.kind, part.name, part.version))
+                .collect();
+            let assignments = list(&descriptor(mouse, Setting::ReprogrammableKeys)["keys"])
+                .iter()
+                .map(|key| {
+                    let own = &key["choices"][0]["label"];
+                    format!("{} {} = {}", key["value"], text(&key["label"]), text(own))
+                })
+                .collect::<Vec<_>>();
+            Ok(format!(
+                "{}; buttons: {}",
+                firmware.join(", "),
+                assignments.join(", ")
+            ))
+        })?;
+        ensure!(
+            identified,
+            "without an identity nothing may be changed on this mouse"
+        );
+        Ok(())
+    }
+
+    /// Change a setting to another value that the mouse offers, and back.
+    fn change(&mut self, mouse: &Json, setting: Setting) -> Result<String> {
+        let (original, other) = plan(descriptor(mouse, setting), setting)?;
+        let (key, before) = (original.key, original.value.clone());
+        self.restoring(original, |guide| {
+            guide.write(setting, key, &other)?;
+            let now = guide.read(setting, key)?;
+            ensure!(now == other, "wrote {other} but the mouse has {now}");
+            Ok(())
+        })?;
+        Ok(format!("{before} to {other} and back"))
+    }
+
+    /// The wheel mode, SmartShift in both modes, and the refusal in free spin.
+    fn wheel_mode(&mut self, mouse: &Json) -> Result<()> {
+        let (setting, shift) = (Setting::ScrollRatchet, Setting::SmartShift);
+        let original = Original {
+            setting,
+            key: None,
+            value: descriptor(mouse, setting)["value"].clone(),
+        };
+        if original.value.is_null() {
+            return Ok(());
+        }
+        self.restoring(original, |guide| {
+            let mode = |guide: &mut Self, value: u8| {
+                guide.write(setting, None, &json!(value))?;
+                let now = guide.read(setting, None)?;
+                ensure!(now == value, "wrote {value} but the mouse has {now}");
+                Ok(())
+            };
+            guide.step("scroll-ratchet to free spin", |guide| {
+                mode(guide, 1)?;
+                Ok(String::new())
+            })?;
+            guide.step("SmartShift is refused in free spin", |guide| {
+                match guide.write(shift, None, &json!(25)) {
+                    Err(error) if error.to_string().contains("free spin") => Ok(String::new()),
+                    Err(error) => Err(error),
+                    Ok(()) => bail!("it was accepted"),
+                }
+            })?;
+            let ratcheted = guide.step("scroll-ratchet to ratcheted", |guide| {
+                mode(guide, 2)?;
+                Ok(String::new())
+            })?;
+            if ratcheted {
+                guide.step(shift.name(), |guide| {
+                    // Only now the real threshold is visible.
+                    let mouse = guide.scan()?;
+                    guide.change(&mouse, shift)
+                })?;
+            }
+            Ok(())
+        })
+        .or_else(|error| {
+            // Without an interruption the steps above have already noted what went wrong.
+            if error.is::<Interrupted>() {
+                return Err(error);
+            }
+            self.step("scroll-ratchet back to your mode", |_| Err(error))
+                .map(drop)
+        })
+    }
+
+    fn haptics(&mut self, mouse: &Json) -> Result<()> {
+        let level = descriptor(mouse, Setting::HapticLevel);
+        let original = Original {
+            setting: Setting::HapticLevel,
+            key: None,
+            value: level["value"].clone(),
+        };
+        // Some mice only have a few levels.
+        let loud = if level["kind"] == "range" { 60 } else { 50 };
+        let choices = list(&descriptor(mouse, Setting::HapticPlay)["choices"]);
+        // COMPLETED is easy to feel.
+        let waveform = choices
+            .iter()
+            .map(|choice| &choice["value"])
+            .find(|value| **value == 7)
+            .or(choices.first().map(|choice| &choice["value"]))
+            .cloned();
+        self.step("haptic-level off, then on with a pulse", |guide| {
+            let waveform = waveform.context("the mouse offers no waveform")?;
+            guide.restoring(original, |guide| {
+                guide.write(Setting::HapticLevel, None, &json!(0))?;
+                let now = guide.read(Setting::HapticLevel, None)?;
+                ensure!(now == 0, "wrote 0 but the mouse has {now}");
+                match guide.write(Setting::HapticPlay, None, &waveform) {
+                    Err(error) if error.to_string().contains("Haptics are off") => {}
+                    Err(error) => return Err(error),
+                    Ok(()) => bail!("a pulse was accepted while haptics are off"),
+                }
+                guide.write(Setting::HapticLevel, None, &json!(loud))?;
+                let now = guide.read(Setting::HapticLevel, None)?;
+                ensure!(now == loud, "wrote {loud} but the mouse has {now}");
+                guide.ask("Put your hand on the mouse and press [Enter] to feel a pulse.")?;
+                guide.write(Setting::HapticPlay, None, &waveform)?;
+                guide.confirm("Did you feel it?")?;
+                Ok(format!("0, then {loud}; you felt the pulse"))
+            })
+        })?;
+        Ok(())
+    }
+
+    fn listening(&mut self, mouse: &Json) -> Result<()> {
+        self.ask(
+            "Next: the buttons report to this program for a while instead of doing their normal work. They are given back afterwards. Press [Enter] to start.",
+        )?;
+        let mut native = None;
+        let ready = self.step("Listen to the buttons", |guide| {
+            native = Some(guide.owned_reporting()?);
+            guide.listen()
+        })?;
+        if ready {
+            self.press_everything()?;
+            self.panel_motion()?;
+            self.thumb_wheel()?;
+            self.step("Change a setting while listening", |guide| {
+                guide.request(json!({"op": "battery"}))?;
+                guide.change(mouse, Setting::Dpi)
+            })?;
+            self.off_and_on()?;
+        }
+        self.step("Stop listening", |guide| {
+            guide.engine.stop();
+            let events = guide.events.take();
+            let stopped = events.iter().find(|event| event["type"] == "stopped");
+            let error = events.iter().find(|event| event["type"] == "error");
+            if let Some(error) = error {
+                bail!("{}", text(&error["message"]));
+            }
+            ensure!(
+                stopped.is_some_and(|event| event["restored"] == true),
+                "no confirmation that the buttons were given back"
+            );
+            Ok(String::new())
+        })?;
+        self.step("The buttons are native again", |guide| {
+            let now = guide.owned_reporting()?;
+            let before = native.context("the state before is unknown")?;
+            ensure!(
+                now == before,
+                "before {before:x?}, now {now:x?} (control or 0 for the thumb wheel, flags)"
+            );
+            let journal = Ownership::acquire(&guide.identity, &guide.journals)?;
+            ensure!(
+                journal.read()?.is_none(),
+                "the ownership record was not cleared"
+            );
+            guide.confirm(
+                "Try the back and forward buttons and the thumb wheel in a browser or file manager. Do they work as usual?",
+            )?;
+            Ok(String::new())
+        })?;
+        Ok(())
+    }
+
+    /// The temporary reporting flags of every button we use, and of the thumb wheel as control 0.
+    fn owned_reporting(&self) -> Result<Vec<(u16, u16)>> {
+        let mut dev = self.device()?;
+        let mut flags = Vec::new();
+        for (cid, _) in BUTTONS {
+            let reporting = features::reporting(&mut dev, cid)?;
+            flags.push((cid, reporting.flags & OWNED_BITS));
+        }
+        let thumb = thumb_wheel::read_status(&mut dev)?;
+        flags.push((0, thumb.is_diverted().into()));
+        Ok(flags)
+    }
+
+    fn listen(&mut self) -> Result<String> {
+        let controls = BUTTONS.map(|(cid, _)| cid);
+        self.request(
+            json!({"op": "listen", "controls": controls, "ring_button": PANEL, "raw_xy": true,
+            "thumb_wheel": true}),
+        )?;
+        let events = self.events.take();
+        let find = |kind: &str| events.iter().find(|event| event["type"] == kind);
+        if let Some(error) = find("error") {
+            bail!("{}", text(&error["message"]));
+        }
+        let ready = find("ready").context("no confirmation")?;
+        let wheel = &ready["thumb_wheel"];
+        Ok(format!(
+            "ready, thumb wheel resolution {} (native {})",
+            wheel["diverted_resolution"], wheel["native_resolution"]
+        ))
+    }
+
+    fn press_everything(&mut self) -> Result<()> {
+        self.say("\nPress and release each of these once, in any order ([Enter] skips the rest):");
+        for (_, name) in BUTTONS {
+            self.say(&format!("    - {name}"));
+        }
+        let mut pressed = BTreeSet::new();
+        let mut missing: Vec<_> = BUTTONS.to_vec();
+        let result = self.wait_for(|guide, event| {
+            if event["type"] != "button" {
+                return false;
+            }
+            let control = event["control"].as_u64().unwrap_or(0);
+            if event["pressed"] == true {
+                pressed.insert(control);
+                // The pulse that the Actions Ring gives.
+                let pulse = json!({"id": 1, "op": "haptic", "waveform": 0});
+                guide.engine.handle(&pulse);
+            } else if pressed.remove(&control)
+                && let Some(at) = missing
+                    .iter()
+                    .position(|(cid, _)| u64::from(*cid) == control)
+            {
+                let (_, name) = missing.remove(at);
+                guide.say(&format!("      seen: {name}"));
+            }
+            missing.is_empty()
+        });
+        self.step("Every button reports", |_| {
+            result?;
+            let names: Vec<_> = missing.iter().map(|(_, name)| *name).collect();
+            ensure!(names.is_empty(), "not seen: {}", names.join(", "));
+            Ok(String::new())
+        })?;
+        Ok(())
+    }
+
+    fn panel_motion(&mut self) -> Result<()> {
+        self.say(
+            "\nHold the haptic panel down, move the mouse a little, then let go ([Enter] skips).",
+        );
+        let (mut held, mut steps) = (false, 0);
+        let result = self.wait_for(|_, event| {
+            match event["type"].as_str() {
+                Some("button") if event["control"] == PANEL => held = event["pressed"] == true,
+                Some("motion") if held => steps += 1,
+                _ => {}
+            }
+            !held && steps > 0
+        });
+        self.step("Movement while the panel is held", |_| {
+            ensure!(result? == Waited::Done, "no movement was reported");
+            Ok(format!("{steps} steps"))
+        })?;
+        Ok(())
+    }
+
+    fn thumb_wheel(&mut self) -> Result<()> {
+        self.say("\nTurn the thumb wheel a little forward, then backward ([Enter] skips).");
+        let (mut up, mut down) = (false, false);
+        let result = self.wait_for(|_, event| {
+            if event["type"] == "thumb" {
+                let rotation = event["rotation"].as_i64().unwrap_or(0);
+                up |= rotation > 0;
+                down |= rotation < 0;
+            }
+            up && down
+        });
+        self.step("Thumb wheel in both directions", |_| {
+            ensure!(
+                result? == Waited::Done,
+                "seen: one way {up}, other way {down}"
+            );
+            Ok(String::new())
+        })?;
+        Ok(())
+    }
+
+    fn off_and_on(&mut self) -> Result<()> {
+        self.say(
+            "\nSwitch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds ([Enter] skips).",
+        );
+        let mut disconnected = false;
+        let result = self.wait_for(|_, event| {
+            // Over Bluetooth the whole device disappears, which ends the session.
+            disconnected = event["type"] == "stopped";
+            disconnected || event["type"] == "warning" && event["source"].is_null()
+        });
+        let noticed = self.step("Switching off is noticed", |_| {
+            ensure!(result? == Waited::Done, "nothing was noticed");
+            Ok(String::new())
+        })?;
+        if !noticed {
+            return Ok(());
+        }
+        self.step("The buttons come back after switching on", |guide| {
+            if disconnected {
+                guide.ask(
+                    "Switch the mouse ON, wait until the pointer moves, then press [Enter].",
+                )?;
+                guide.scan()?;
+                guide.listen()?;
+            } else {
+                guide.say("\nSwitch the mouse ON again and move it ([Enter] skips).");
+                let back = guide.wait_for(|_, event| event["reconnected"] == true)?;
+                ensure!(back == Waited::Done, "the mouse did not come back");
+            }
+            guide.say("\nPress and release the back button once more ([Enter] skips).");
+            let pressed = guide.wait_for(|_, event| {
+                event["type"] == "button" && event["control"] == 83 && event["pressed"] == false
+            })?;
+            ensure!(pressed == Waited::Done, "the back button did not report");
+            Ok(String::new())
+        })?;
+        Ok(())
+    }
+
+    fn print_summary(&mut self) {
+        let mut lines = vec![format!(
+            "\n===== Summary, please paste this =====\nMX4 Linux {} hardware check",
+            env!("CARGO_PKG_VERSION")
+        )];
+        lines.append(&mut self.summary);
+        lines.push(match self.failed {
+            0 => "RESULT: everything passed".to_owned(),
+            failed => format!("RESULT: {failed} failed"),
+        });
+        if let Some(log) = &self.log {
+            lines.push(format!("Log of all reports: {}", log.display()));
+        }
+        lines.push("===== End =====".to_owned());
+        self.say(&lines.join("\n"));
+        if self.service_stopped {
+            self.say("Start the installed version again: systemctl --user start mx4-linux.service");
+        }
+    }
+}
+
+fn text(value: &Json) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn list(value: &Json) -> &[Json] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn settings(mouse: &Json) -> impl Iterator<Item = (&str, &Json)> {
+    list(&mouse["settings"])
+        .iter()
+        .filter_map(|setting| Some((setting["name"].as_str()?, &setting["value"])))
+}
+
+/// The scanned setting, or null.
+fn descriptor(mouse: &Json, setting: Setting) -> &Json {
+    list(&mouse["settings"])
+        .iter()
+        .find(|found| found["name"] == setting.name())
+        .unwrap_or(&Json::Null)
+}
+
+/// The value a setting has now, and another one that the mouse offers.
+fn plan(descriptor: &Json, setting: Setting) -> Result<(Original, Json)> {
+    let other_choice = |choices: &Json, now: &Json| {
+        let values: Vec<_> = list(choices)
+            .iter()
+            .map(|choice| &choice["value"])
+            .collect();
+        let at = values.iter().position(|value| *value == now)?;
+        let before = at.checked_sub(1);
+        let other = values
+            .get(at + 1)
+            .or(before.and_then(|at| values.get(at)))?;
+        Some((*other).clone())
+    };
+    let mut key = None;
+    let mut value = descriptor["value"].clone();
+    let other = match descriptor["kind"].as_str() {
+        Some("toggle") => value.as_bool().map(|on| json!(!on)),
+        Some("range") => value.as_i64().map(|now| {
+            let below_maximum = descriptor["maximum"].as_i64().is_some_and(|max| now < max);
+            json!(if below_maximum { now + 1 } else { now - 1 })
+        }),
+        Some("choice") => other_choice(&descriptor["choices"], &value),
+        Some("map_choice") => list(&descriptor["keys"])
+            .iter()
+            .find(|key| key["value"] == 83)
+            .and_then(|back| {
+                key = Some(83);
+                value = value["83"].clone();
+                // Forward is easier on the user than a left click.
+                let forward = list(&back["choices"])
+                    .iter()
+                    .map(|choice| &choice["value"])
+                    .find(|choice| **choice == 86 && **choice != value);
+                forward
+                    .cloned()
+                    .or_else(|| other_choice(&back["choices"], &value))
+            }),
+        _ => bail!("the mouse does not offer this setting"),
+    };
+    let other = other.ok_or_else(|| anyhow!("no other value is available"))?;
+    let original = Original {
+        setting,
+        key,
+        value,
+    };
+    Ok((original, other))
+}
+
+/// Other programs that use the mouse.
+fn running(proc: &Path) -> BTreeSet<&'static str> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(proc).into_iter().flatten().flatten() {
+        let Ok(command) = fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        // The program, or the script that an interpreter runs.
+        for argument in command.split(|byte| *byte == 0).take(3) {
+            let argument = String::from_utf8_lossy(argument);
+            let name = argument.rsplit('/').next().unwrap_or_default();
+            if name == "solaar" {
+                found.insert("Solaar");
+            } else if name == "mx4-linux" || name.starts_with("mx4_linux") {
+                found.insert("MX4 Linux");
+            }
+        }
+    }
+    found
+}
