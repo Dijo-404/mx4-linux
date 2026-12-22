@@ -435,10 +435,9 @@ Read [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBU
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked      # automated tests (simulated hardware, throwaway home)
-./scripts/check-clean.sh             # comment rules of CONTRIBUTING.md
-./scripts/test-check-clean.sh        # tests of these rules
-./scripts/test-gui.sh                # window tests on a private Broadway display
-shellcheck --severity=warning install.sh scripts/*.sh
+cargo xtask check-clean              # comment rules of CONTRIBUTING.md
+cargo xtask test-gui                 # window tests on a private Broadway display
+shellcheck --severity=warning install.sh
 udevadm verify data/*.rules
 ```
 
@@ -452,10 +451,10 @@ udevadm verify data/*.rules
 ├── crates/core/    # configuration, actions, profiles, geometry and Niri IPC
 ├── crates/device/  # HID++ protocol and the device process
 ├── crates/app/     # the program: window, ring, editor and command line
+├── crates/xtask/   # packaging and checks for developers
 ├── data/           # udev rules, launcher and login service
 ├── docs/           # user guides, research and validation records
-├── evidence/       # retained installer analysis and hardware smoke records
-└── scripts/        # packaging and checks
+└── evidence/       # retained installer analysis and hardware smoke records
 ```
 
 | Component | Tool |

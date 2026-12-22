@@ -135,7 +135,7 @@ main() {
     work="$(mktemp -d -- "$(dirname -- "$app")/.mx4-linux-install.XXXXXX")"
     local tree="$work/tree"
 
-    if [[ -n "$here" && -d "$here/crates/xtask" ]]; then
+    if [[ -n "$here" && -f "$here/crates/xtask/Cargo.toml" ]]; then
         [[ -z "$ref" ]] || die '--ref only applies when downloading; you are running from a checkout.'
         require missing_to_build build
         say "Building this checkout: $here"
@@ -228,7 +228,7 @@ download() {
         require missing_to_build build
         say "Downloading and building MX4 Linux $ref"
         git clone --quiet --depth 1 --branch "$ref" -- "$repo" "$work/source"
-        [[ -d "$work/source/crates/xtask" ]] || die "$ref is a version before 0.3.0, which this installer cannot build."
+        [[ -f "$work/source/crates/xtask/Cargo.toml" ]] || die "$ref is a version before 0.3.0, which this installer cannot build."
         (cd -- "$work/source" && cargo xtask package "$tree")
     fi
 }

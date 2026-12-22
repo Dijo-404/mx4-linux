@@ -12,14 +12,13 @@ cd mx4-linux
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-./scripts/check-clean.sh
-./scripts/test-check-clean.sh
-./scripts/test-gui.sh
-shellcheck --severity=warning install.sh scripts/*.sh
+cargo xtask check-clean
+cargo xtask test-gui
+shellcheck --severity=warning install.sh
 ```
 
 - `cargo test` uses a simulated mouse and opens no window. Passing it is not a physical-device verification.
-- `scripts/test-gui.sh [FILTER]` runs the tests that open windows on a private Broadway display, without access to your files, Niri or Wayland. It needs `gtk4-broadwayd`, which is part of GTK (`libgtk-4-bin` on Ubuntu). Broadway draws no OpenGL, so it does not cover the 3D view.
+- `cargo xtask test-gui [FILTER]` runs the tests that open windows on a private Broadway display, without access to your files, Niri or Wayland. It needs `gtk4-broadwayd`, which is part of GTK (`libgtk-4-bin` on Ubuntu). Broadway draws no OpenGL, so it does not cover the 3D view.
 - `crates/app/tests/installation.rs` tests the installer and `mx4-linux setup` in a throwaway home with fakes for `systemctl` and `sudo`. Run `cargo test -p mx4-linux --test installation` after changing `install.sh`, `setup_cli.rs` or `data/`.
 - `cargo run -- gui --demo` shows the settings interface without device access. `actions run ID --dry-run` and `ring --preview` show desktop behavior without executing a routine.
 - `gtk4-broadwayd :7 & GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo run -p mx4-linux --example screenshot -- OUT [light] [narrow]` draws all pages into PNG files, without the mouse or your files. Stop `gtk4-broadwayd` afterwards.
@@ -45,7 +44,7 @@ Do not bundle vendor installers, downloaded proprietary binaries, build caches o
 
 - Rust 2024, formatted with `cargo fmt`, without clippy warnings. Each crate takes the lints of the workspace with `[lints] workspace = true`; they reject `unsafe` blocks without a `SAFETY` comment and unused dependencies. Match the touched module's style; keep unrelated formatting out of the diff.
 - Comments minimal to zero, no dead code, nothing unneeded running in the background. Allowed are `// SAFETY:` on unsafe code, a licence note where code is adapted, and rarely one line for a reason the code cannot show, mostly odd mouse firmware or compositor behaviour. Prefer a better name over a comment.
-- `scripts/check-clean.sh` fails on doc comments, on two or more comment lines without code between them, on commented-out code, and when more than 1 percent of the lines of a crate are comments. `SAFETY` and licence notes may be longer; a licence note names the licence in its first line, as in `// Follows Solaar (GPL-2.0-or-later)`. It reads only Rust and shell files; check CSS, data and workflow files by hand.
+- `cargo xtask check-clean` fails on doc comments, on two or more comment lines without code between them, on commented-out code, and when more than 1 percent of the lines of a crate are comments. `SAFETY` and licence notes may be longer; a licence note names the licence in its first line, as in `// Follows Solaar (GPL-2.0-or-later)`. It reads only the Rust files and `install.sh`; check CSS, data and workflow files by hand.
 - Keep the crate boundaries: no GTK in `crates/core` and `crates/device`, and no hidraw access outside the device process and the hardware commands.
 - No `unwrap`, `expect` or indexing on input, I/O or device data. `unsafe` only for libc and GL calls, each with its reason. A panic in a GTK handler ends the window.
 - Keep GTK construction and widget updates on the main thread. Run device I/O and potentially blocking desktop work on the workers in `background.rs`. Do not rescan hardware when a confirmed write response is sufficient.
@@ -76,7 +75,7 @@ Before a release:
 
 Do not push the tag before the merge: the installer of 0.2 on `main` picks the newest tag and cannot install 0.3. The new installer downloads the latest release, so between the merge of 0.3.0 and its release new installations stop with a message and change nothing.
 
-To build the same layout locally, run `scripts/package.sh DIRECTORY`; with `--bundle` it includes gtk4-layer-shell and the licences, and `scripts/check-package.sh DIRECTORY` checks the result. An archive for other systems must be built on Ubuntu 24.04: a build on a newer system can require a newer glibc.
+To build the same layout locally, run `cargo xtask package DIRECTORY`; with `--bundle` it includes gtk4-layer-shell and the licences, and `cargo xtask check-package DIRECTORY` checks the result. An archive for other systems must be built on Ubuntu 24.04: a build on a newer system can require a newer glibc.
 
 ## Bug reports and hardware validation
 

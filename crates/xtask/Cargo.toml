@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+description = "Packaging and checks for developers of MX4 Linux"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+tempfile.workspace = true

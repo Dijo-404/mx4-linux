@@ -10,7 +10,7 @@ Environment: Arch Linux, Python 3.14, GTK 4.24.1, Libadwaita 1.10.0, Niri / Wayl
 | --- | --- |
 | `.venv/bin/python -m pytest -q` | 1,015 tests and 32 subtests passed |
 | `npm test` | Six launcher tests passed |
-| Native `scripts/gtk-smoke.py` | Stylesheet, both themes, simulated settings, wheel, ring groups, reduced motion, editor and cleanup passed |
+| Native GTK smoke test | Stylesheet, both themes, simulated settings, wheel, ring groups, reduced motion, editor and cleanup passed |
 | Ruff, Python compilation, Bash syntax and Git whitespace checks | Passed |
 | `npm run test:package` | Full runtime asset inclusion and installed CLI smoke passed |
 | Python wheel and source distribution | Built; packaged runtime files compared byte for byte with the working tree |

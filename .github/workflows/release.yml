@@ -19,19 +19,26 @@ jobs:
         with:
           persist-credentials: false
       - name: Install build dependencies and Rust
-        run: sudo ./scripts/setup-ubuntu.sh && rustup toolchain install
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl fontconfig git libadwaita-1-dev libgtk-4-dev \
+            libwayland-dev meson ninja-build pkg-config wayland-protocols
+          rustup toolchain install
+      - name: Install gtk4-layer-shell, which Ubuntu 24.04 does not package
+        run: cargo xtask layer-shell
       - name: Name the archive after the version
         run: |
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           echo "NAME=mx4-linux-$version-x86_64-linux" >>"$GITHUB_ENV"
       - name: Build the archive and its checksum
         run: |
-          ./scripts/package.sh --bundle "dist/$NAME"
+          cargo xtask package --bundle "dist/$NAME"
           tar --create --gzip --file "dist/$NAME.tar.gz" --directory dist \
             --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" "$NAME"
           (cd dist && sha256sum "$NAME.tar.gz" >SHA256SUMS)
       - name: Install the archive into an empty home and start the program
-        run: ./scripts/check-package.sh "dist/$NAME"
+        run: cargo xtask check-package "dist/$NAME"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mx4-linux-release

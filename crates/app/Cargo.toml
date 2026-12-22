@@ -1,6 +1,7 @@
 [package]
 name = "mx4-linux"
 description = "Native Linux control panel for the Logitech MX Master 4"
+default-run = "mx4-linux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

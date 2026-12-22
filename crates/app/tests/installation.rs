@@ -312,7 +312,7 @@ fn an_installation_of_the_shell_version_is_updated() {
     let app = &computer.app;
     executable(&app.join("bin/mx4-linux"), "#!/bin/sh\necho old\n");
     executable(&app.join("bin/wtype"), "#!/bin/sh\necho old\n");
-    executable(&app.join("scripts/install-desktop.sh"), "");
+    file(&app.join("scripts/old"), "");
     file(&app.join("data/mx4-linux.service"), "");
     file(&app.join("install.sh"), "");
     computer.install(&["--autostart"]);
@@ -455,7 +455,7 @@ fn work_and_folders_of_the_user_are_kept() {
     assert!(other.join("file").exists());
 
     file(&computer.link, "mine");
-    let other = computer.home.join("else where");
+    let other = computer.home.join("else where a%b$c");
     computer.install(&["--ref", "v9.9.9", "--dir", other.to_str().unwrap()]);
     assert_eq!(text(&computer.link), "mine");
     assert!(other.join("bin/mx4-linux").exists());
@@ -544,6 +544,8 @@ fn the_launcher_and_the_service_start_the_installed_program() {
     let unit = text(&computer.unit);
     let start = format!("\nExecStart=\"{home}/a%%b$c/bin/mx4-linux\" gui --background\n");
     assert!(unit.contains(&start), "{unit}");
+    assert_eq!(unit.matches("\nExecStart=").count(), 1);
+    assert!(unit.contains("\nKillMode=process\n"));
     let data = computer.home.join(".local/share");
     let icon = data.join("icons/hicolor/scalable/apps/io.github.mx4linux.Control.svg");
     assert!(icon.exists());
