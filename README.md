@@ -52,7 +52,7 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 
 - Eight positions around the pointer. Select with a click, the arrow keys or `1`–`8`.
 - Turn any position into a side menu of up to six routines.
-- Choose which ring events give a physical pulse: ring opens, hover, select or routine completes. Battery saving mode stops pulses at 10% battery or lower.
+- Choose which ring events give a physical pulse: ring opens, hover, select or routine completes. Opening the ring with the haptic panel adds no pulse, because the panel clicks by itself. Battery saving mode stops pulses at 10% battery or lower.
 - A live preview in the editor shows the ring as you change it.
 
 **Smart Actions.**
@@ -370,6 +370,7 @@ The installer also applies the rule to devices that are already connected; reloa
 
 - Check that **Haptic strength** is above 0 under **Haptic Feedback**, and click **Apply**. Moving the slider alone changes nothing on the mouse.
 - Check that **Actions Ring feedback** is on, along with the events you want. Only **Action hover** is on by default.
+- **Ring opens** gives no pulse when the haptic panel opens the ring, because the panel clicks by itself.
 
 </details>
 
