@@ -26,8 +26,9 @@ use mx4_device::hidraw::Connection::Bolt;
 use serde_json::Value as Json;
 use support::{Fault, IDENTITY, Sim, Sleep, State};
 
-#[derive(Clone, Default)]
-struct Screen(Arc<Mutex<String>>);
+/// What was printed, and the keyboard of a user who presses Enter once more after every step.
+#[derive(Clone)]
+struct Screen(Arc<Mutex<String>>, Arc<PipeWriter>);
 
 impl Screen {
     fn text(&self) -> String {
@@ -41,7 +42,11 @@ impl Screen {
 impl Write for Screen {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut text = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        text.push_str(&String::from_utf8_lossy(bytes));
+        let new = String::from_utf8_lossy(bytes);
+        text.push_str(&new);
+        if new.starts_with("PASS") {
+            (&*self.1).write_all(b"\n")?;
+        }
         Ok(bytes.len())
     }
 
@@ -118,7 +123,7 @@ fn check_in(journals: &Path, sim: &Sim, read_only: bool, twist: Option<Twist>) -
     let before = sim.lock().mouse.to_recording();
     let (input, mut keyboard) = io::pipe()?;
     let (signals, mut signal) = io::pipe()?;
-    let screen = Screen::default();
+    let screen = Screen(Arc::default(), Arc::new(keyboard.try_clone()?));
     let done = AtomicBool::new(false);
     let passed = thread::scope(|scope| {
         let user = || -> io::Result<()> {
@@ -250,6 +255,72 @@ fn a_setting_that_does_not_go_back_is_tried_again_and_then_named() -> Result<()>
     let outcome = check(&sim, false, None)?;
     let command = r#"mx4-linux set '["/dev/hidraw7",2]' dpi 1000"#;
     assert!(outcome.screen.contains(command), "{}", outcome.screen);
+    Ok(())
+}
+
+#[test]
+fn an_unknown_haptic_level_is_not_changed() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.haptic[1] = 40;
+    // The second scan does not see the level.
+    sim.lock().fail(0x19B0, 0x10, 2, 1, Fault::LoseReply);
+    let outcome = check(&sim, false, None)?;
+    let screen = &outcome.screen;
+    assert_eq!(outcome.after, outcome.before, "{screen}");
+    let reason = "your level is unknown, so it is not changed";
+    assert!(screen.contains(reason), "{screen}");
+    assert!(!screen.contains("NOT PUT BACK"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn stored_values_that_the_settings_do_not_show_are_put_back() -> Result<()> {
+    for (mode, stop) in [(2, None), (1, None), (2, Some("Turn the thumb wheel"))] {
+        let sim = Sim::new(Bolt);
+        {
+            let mouse = &mut sim.lock().mouse;
+            (mouse.mode, mouse.threshold) = (mode, 100);
+            mouse.haptic[..2].copy_from_slice(&[0, 30]);
+        }
+        let outcome = check(&sim, false, stop.and_then(ctrl_c))?;
+        assert_eq!(outcome.passed, stop.is_none(), "{}", outcome.screen);
+        assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
+    }
+
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.haptic[..2].copy_from_slice(&[0, 30]);
+    let twist = Twist {
+        line: "Do they work as usual?",
+        action: |state| state.fail(0x19B0, 0x20, 0, 99, Fault::LoseRequest),
+        ctrl_c: true,
+    };
+    let screen = check(&sim, false, Some(twist))?.screen;
+    let warning = "NOT EXACTLY AS BEFORE  haptic-level: the mouse stored [0, 30]";
+    assert!(screen.contains(warning), "{screen}");
+    assert!(screen.contains("RESULT: 2 failed"), "{screen}");
+    Ok(())
+}
+
+#[test]
+fn one_lost_reply_at_the_end_is_no_changed_setting() -> Result<()> {
+    let twists: [fn(&mut State); 6] = [
+        |state| state.fail(0x19B0, 0x10, 0, 1, Fault::LoseReply),
+        |state| state.fail(0x19B0, 0x10, 1, 1, Fault::LoseReply),
+        |state| state.fail(0x19B0, 0x10, 2, 1, Fault::LoseReply),
+        |state| state.fail(0x19B0, 0x10, 3, 1, Fault::LoseReply),
+        |state| state.fail(0x19B0, 0x10, 4, 1, Fault::LoseReply),
+        |state| state.fail(0x19B0, 0x10, 5, 1, Fault::LoseReply),
+    ];
+    for (skip, action) in twists.into_iter().enumerate() {
+        let sim = Sim::new(Bolt);
+        let twist = Twist {
+            line: "PASS  Stop listening",
+            action,
+            ctrl_c: false,
+        };
+        let outcome = check(&sim, false, Some(twist))?;
+        assert!(outcome.passed, "{skip}: {}", outcome.screen);
+    }
     Ok(())
 }
 
