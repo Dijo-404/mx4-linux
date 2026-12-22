@@ -247,6 +247,7 @@ mod tests {
     use crate::mouse_view::tests::{gui, pump};
 
     #[test]
+    #[ignore = "needs a display"]
     fn the_wheel_coasts_to_a_stop_and_respects_reduced_motion() {
         gui(|| {
             let preview = WheelPreview::default();

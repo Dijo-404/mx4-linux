@@ -1484,13 +1484,9 @@ impl MouseView {
 pub(crate) mod tests {
     use super::*;
 
-    /// Runs a test on the GTK thread. These tests open windows, so they need
-    /// `MX4_GUI_TESTS=1` and a display; Broadway covers all but the 3D view.
+    /// Runs a test on the GTK thread. These tests open windows, so they are ignored unless
+    /// `scripts/test-gui.sh` provides a display; Broadway covers all but the 3D view.
     pub(crate) fn gui(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
-        if std::env::var_os("MX4_GUI_TESTS").is_none() {
-            eprintln!("Skipped: set MX4_GUI_TESTS=1 to open test windows.");
-            return;
-        }
         gtk::test_synced(move || {
             adw::init().unwrap();
             gtk::Settings::default()
@@ -1498,6 +1494,20 @@ pub(crate) mod tests {
                 .set_gtk_enable_animations(true);
             test();
         });
+    }
+
+    /// Reports a skipped 3D test, or fails it where the display offers the OpenGL that
+    /// `ModelRenderer` asks for: there the renderer itself is broken.
+    #[track_caller]
+    pub(crate) fn assert_no_opengl(failure: &str) {
+        let display = gdk::Display::default().unwrap();
+        let context = display.create_gl_context().and_then(|context| {
+            context.set_allowed_apis(gdk::GLAPI::GL);
+            context.set_required_version(3, 3);
+            context.realize()
+        });
+        assert!(context.is_err(), "The 3D view failed: {failure}");
+        eprintln!("Skipped: {failure}");
     }
 
     #[track_caller]
@@ -1560,9 +1570,11 @@ pub(crate) mod tests {
         (picture, window)
     }
 
+    /// Whether a settled picture shows the 3D view; `false` only on a display without OpenGL.
+    #[track_caller]
     fn live(picture: &ModelPicture) -> bool {
         if !picture.ready() {
-            eprintln!("Skipped: {:?}", picture.imp().renderer.failure());
+            assert_no_opengl(&picture.imp().renderer.failure().unwrap());
         }
         picture.ready()
     }
@@ -1647,6 +1659,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn page_turns_reach_side_and_underside_then_park() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1675,6 +1688,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn pause_reduced_motion_and_hiding_stop_the_frame_clock() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1717,6 +1731,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn projected_targets_follow_the_live_page_pose() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1747,6 +1762,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn failure_restores_the_registered_baked_targets_and_bounds_the_cache() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1780,6 +1796,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn wheel_preview_restores_the_live_model_and_cancels_when_hidden() {
         gui(|| {
             let (view, window) = mouse_view();
@@ -1810,6 +1827,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn callouts_select_their_target_and_describe_it() {
         gui(|| {
             let clicked = Rc::new(RefCell::new(Vec::new()));
@@ -1858,6 +1876,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn home_drag_zoom_keyboard_and_reset() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1927,6 +1946,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn home_presents_leans_coasts_and_pause_freezes_the_visible_pose() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1975,6 +1995,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn home_failure_preserves_the_image_and_releases_input() {
         gui(|| {
             let (picture, window) = home_picture();
@@ -1996,6 +2017,7 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "needs a display"]
     fn pictures_and_views_are_freed_with_their_window() {
         gui(|| {
             let (view, first) = mouse_view();
