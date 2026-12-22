@@ -352,6 +352,8 @@ impl ActionsRing {
             .content_width(WIDTH as i32)
             .content_height(HEIGHT as i32)
             .focusable(true)
+            // The default role "generic" has no name, so the label would be lost.
+            .accessible_role(gtk::AccessibleRole::Group)
             .build();
         canvas.update_property(&[Property::Label(
             "Actions Ring. Arrow keys select, Enter opens or runs, keys 1 through 8 choose, Escape goes back or closes. Scroll or drag horizontally on adjustable actions.",

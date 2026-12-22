@@ -1079,6 +1079,8 @@ fn a_click_needs_the_same_face_at_both_ends() {
 #[ignore = "needs a display"]
 fn the_keyboard_returns_to_the_face_that_had_it() {
     let ring = Fixture::new();
+    // Its label explains the keys, and "generic" widgets have no name.
+    assert_eq!(ring.canvas.accessible_role(), gtk::AccessibleRole::Group);
     ring.roots[3].button.grab_focus();
     ring.yield_keyboard();
     assert!(ring.keyboard_yielded.get());
