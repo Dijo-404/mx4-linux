@@ -763,6 +763,9 @@ impl ModelPicture {
             let window = self.root().and_downcast::<gtk::Window>();
             imp.showcase.borrow_mut().sway = enabled && window.is_some_and(|w| w.is_active());
         }
+        if imp.motion.borrow().dragging() {
+            return;
+        }
         let active = !imp.disposed.get()
             && self.is_mapped()
             && !imp.camera_hold.get()
@@ -1872,6 +1875,26 @@ pub(crate) mod tests {
                 assert!(!picture.imp().motion.borrow().dragging() && cursor() == "grab");
                 assert!(!ticking(&picture));
             }
+            window.destroy();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn focus_change_keeps_a_drag() {
+        gui(|| {
+            let (picture, window) = home_picture();
+            let motion = &picture.imp().motion;
+            for animations in [true, false] {
+                set_animations(animations);
+                motion.borrow_mut().begin_drag();
+                window.notify("is-active");
+                assert!(motion.borrow().dragging());
+                picture.drag_end();
+            }
+            motion.borrow_mut().begin_drag();
+            picture.set_visible(false);
+            assert!(!motion.borrow().dragging());
             window.destroy();
         });
     }
