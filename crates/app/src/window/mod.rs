@@ -7,6 +7,8 @@ mod device;
 mod jobs;
 mod profiles;
 mod settings;
+#[cfg(test)]
+mod tests;
 mod wake;
 
 use std::cell::{Cell, RefCell};

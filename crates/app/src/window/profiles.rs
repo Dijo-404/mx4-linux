@@ -154,7 +154,7 @@ impl Window {
         controls
     }
 
-    fn apply_profile(&self, profile: Profile) {
+    pub(super) fn apply_profile(&self, profile: Profile) {
         let Some(device) = self.current() else { return };
         let (backend, operation) = (self.backend(), self.operation.flag());
         self.hardware_job(
