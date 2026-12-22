@@ -76,7 +76,7 @@ class DemoBackend:
                  "kind": "choice", "value": 1000,
                  "choices": [{"value": v, "label": str(v)} for v in [400, 800, 1000, 1600, 3200, 8000]]},
                 {"name": "smart-shift", "label": "SmartShift threshold", "description": "Wheel speed that switches to free spin.",
-                 "kind": "range", "value": 20, "minimum": 0, "maximum": 50},
+                 "kind": "range", "value": 20, "minimum": 1, "maximum": 50},
                 {"name": "scroll-ratchet", "label": "Wheel mode", "description": "Ratchet or free spin.",
                  "kind": "choice", "value": 2, "choices": [{"value": 1, "label": "Free spin"}, {"value": 2, "label": "Ratchet"}]},
                 {"name": "hires-smooth-invert", "label": "Reverse vertical scrolling", "description": "Reverse the wheel direction.",

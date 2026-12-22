@@ -571,7 +571,7 @@ class MouseView(Gtk.Overlay):
         self.callouts = {}
         self.markers = {}
         for key, (label, _anchor, _offset) in specs.items():
-            button = Gtk.ToggleButton(label=label, tooltip_text=f'Configure {label}')
+            button = Gtk.ToggleButton(label=label)
             button.add_css_class('mouse-callout')
             button.set_can_shrink(True)
             text = button.get_child()
@@ -581,9 +581,8 @@ class MouseView(Gtk.Overlay):
             button.connect('clicked', lambda *_, key=key: self.selected(key))
             self.callout_layer.put(button, 0, 0)
             self.callouts[key] = button
-            marker = Gtk.ToggleButton(tooltip_text=f'Configure {label}')
+            marker = Gtk.ToggleButton()
             marker.add_css_class('surface-marker')
-            marker.update_property([Gtk.AccessibleProperty.LABEL], [f'{label} surface control'])
             marker.connect('clicked', lambda *_, key=key: self.selected(key))
             marker.set_size_request(32, 32)
             self.callout_layer.put(marker, 0, 0)
@@ -596,15 +595,20 @@ class MouseView(Gtk.Overlay):
     def set_selected(self, target):
         self.current_target = target
         for key, button in self.callouts.items():
+            label = self.specs[key][0]
             if key == target:
                 button.add_css_class('selected')
-                button.set_tooltip_text(f'Selected: {button.get_label()}')
-                button.set_label("✓ " + self.specs[key][0])
+                button.set_tooltip_text(f'Selected: {label}')
+                button.set_label("✓ " + label)
                 button.set_active(True)
             else:
                 button.remove_css_class('selected')
-                button.set_label(self.specs[key][0])
+                button.set_tooltip_text(f'Configure {label}')
+                button.set_label(label)
                 button.set_active(False)
+            marker = self.markers[key]
+            marker.set_tooltip_text(f'Configure {label}')
+            marker.update_property([Gtk.AccessibleProperty.LABEL], [f'{label} surface control'])
         self.picture.set_margin_start(40 if target else 0)
         self.picture.set_margin_end(0 if target else 50)
         self.allocate_art(self.space, self.get_width(), self.get_height())

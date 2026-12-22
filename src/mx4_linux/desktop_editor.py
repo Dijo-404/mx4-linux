@@ -424,10 +424,11 @@ class DesktopEditor(Adw.Window):
             "Used in every app. For one app, switch from General on the device page."))
         self.trigger_row = Adw.ActionRow(use_markup=False, title="Button that opens the ring")
         behavior.add(self.trigger_row)
-        feedback = Adw.ActionRow(use_markup=False, title="Haptic feedback",
-                                 subtitle="Feel a pulse when the ring opens.")
+        feedback = Adw.ActionRow(use_markup=False, title="Actions Ring feedback",
+                                 subtitle="Turns all ring pulses on or off. Choose events on the Haptic feedback page.",
+                                 subtitle_lines=0)
         self.haptics = Gtk.Switch(active=self.config["haptic_feedback"], valign=Gtk.Align.CENTER)
-        self.haptics.update_property([Gtk.AccessibleProperty.LABEL], ["Haptic feedback when the ring opens"])
+        self.haptics.update_property([Gtk.AccessibleProperty.LABEL], ["Actions Ring feedback"])
         self.haptics.connect("notify::active", self._haptics_changed)
         feedback.add_suffix(self.haptics)
         feedback.set_activatable_widget(self.haptics)
@@ -923,7 +924,9 @@ class DesktopEditor(Adw.Window):
             self.loading = True
             self.json_toggle.set_active(not use_json)
             self.loading = False
-            self._show_step_error(str(exc))
+            # Only date, clipboard, pointer and local steps lack the fields the builder reads.
+            self._show_step_error("This routine uses steps the builder can't edit (date, clipboard, pointer or local). "
+                                  "Keep editing it as JSON." if isinstance(exc, KeyError) else str(exc))
             return
         draft["json_mode"] = use_json
         self.steps_group.set_visible(not use_json)
@@ -1119,14 +1122,15 @@ class DesktopEditor(Adw.Window):
                 return
             del self.drafts[action_id]
             self.config["actions"].pop(action_id, None)
-            self.config["ring"] = [fallback if item == action_id else item for item in self.config["ring"]]
-            self.config["button_bindings"] = {cid: item for cid, item in self.config["button_bindings"].items()
-                                               if item != action_id}
-            if "ring_groups" in self.config:
-                self.config["ring_groups"] = {
-                    position: remaining for position, children in self.config["ring_groups"].items()
-                    if (remaining := [item for item in children if item != action_id])
-                }
+            for assignments in (self.config, *self.config.get("assignment_profiles", {}).values()):
+                assignments["ring"] = [fallback if item == action_id else item for item in assignments["ring"]]
+                assignments["button_bindings"] = {cid: item for cid, item in assignments["button_bindings"].items()
+                                                  if item != action_id}
+                if "ring_groups" in assignments:
+                    assignments["ring_groups"] = {
+                        position: remaining for position, children in assignments["ring_groups"].items()
+                        if (remaining := [item for item in children if item != action_id])
+                    }
             self.selected_id = fallback
             self._mark_dirty()
             self._refresh_choices()
@@ -1163,11 +1167,12 @@ class DesktopEditor(Adw.Window):
             actions[action_id] = action
             renames[original_id] = action_id
         candidate["actions"] = actions
-        candidate["ring"] = [renames[item] for item in candidate["ring"]]
-        candidate["button_bindings"] = {cid: renames[item] for cid, item in candidate["button_bindings"].items()}
-        if "ring_groups" in candidate:
-            candidate["ring_groups"] = {position: [renames[item] for item in children]
-                                        for position, children in candidate["ring_groups"].items()}
+        for assignments in (candidate, *candidate.get("assignment_profiles", {}).values()):
+            assignments["ring"] = [renames[item] for item in assignments["ring"]]
+            assignments["button_bindings"] = {cid: renames[item] for cid, item in assignments["button_bindings"].items()}
+            if "ring_groups" in assignments:
+                assignments["ring_groups"] = {position: [renames[item] for item in children]
+                                              for position, children in assignments["ring_groups"].items()}
         return candidate
 
     def _save(self, *_):
@@ -1291,6 +1296,8 @@ def present_desktop_editor(parent, store, on_saved, cid=None, page="ring"):
         target = next((choice for key, choice in window.binding_choices if key == cid), window.ring_preview)
         if page == "ring":
             window.connect("map", lambda *_: target.grab_focus())
+        elif bound := window.config["button_bindings"].get(str(cid)):
+            window.action_choice.set_selected(window.choice_ids.index(bound))
         window.window_title.set_subtitle(f"General · {BUTTON_NAMES.get(cid, f'button {cid}')}")
     window.present()
     return window

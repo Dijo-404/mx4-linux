@@ -518,6 +518,15 @@ def _write(request, api):
                 raise ValueError("Setting is not editable on the connected device")
             value, key = request["value"], request.get("key")
             _validate_value(descriptor, value, key)
+            # Solaar reports 1 in free spin whatever threshold is stored, so a write could never be confirmed.
+            if name == "smart-shift" and descriptor["value"] == 1:
+                ratchet = next((item for item in settings if item.name == "scroll-ratchet"), None)
+                if ratchet is not None and _read_live(ratchet, dev, api) == 1:
+                    raise ValueError("The wheel is in free spin. Switch it to Ratcheted to change the SmartShift threshold")
+            if name == "haptic-play":
+                status = dev.feature_request(api.hidpp20_constants.SupportedFeature.HAPTIC, 0x10)
+                if isinstance(status, bytes) and status and not status[0] & 1:
+                    raise ValueError("Haptics are off. Raise the haptic strength above 0 to play a waveform")
             lock = Ownership(identity) if name == "reprogrammable-keys" else contextlib.nullcontext()
             with lock as ownership:
                 if ownership and ownership.read() is not None:

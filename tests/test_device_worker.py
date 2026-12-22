@@ -83,12 +83,15 @@ class FakeDevice:
         self.ping = Mock(return_value=True)
         self.battery = Mock(return_value=SimpleNamespace(to_str=lambda: "Battery: 82% (discharging)"))
         self.mappings = {80: 80, 81: 81}
+        self.haptic_status = b"\x01\x32"
         self.keys = KeyList(SimpleNamespace(cid=cid, _mapped_to=999, _mapping_flags=None) for cid in self.mappings)
         self.feature_request = Mock(side_effect=self._feature_request)
 
     def _feature_request(self, _feature, function, *data):
         if _feature == 3 and function == 0:
             return b'\0' + bytes.fromhex(self.id) + b'\0' * 8
+        if _feature == 0x19B0 and function == 0x10:
+            return self.haptic_status
         assert function == 0x20, "Tests must not issue a physical write"
         cid = int.from_bytes(bytes(data))
         return struct.pack("!HBH", cid, 0, self.mappings[cid])
@@ -107,7 +110,7 @@ def fake_api(settings=None, devices=None, receiver=False):
         base=base,
         configuration=SimpleNamespace(persister=Mock(side_effect=AssertionError("Persistent config accessed"))),
         hidpp10=SimpleNamespace(set_configuration_pending_flags=Mock(side_effect=AssertionError("Receiver startup write"))),
-        hidpp20_constants=SimpleNamespace(SupportedFeature=SimpleNamespace(REPROG_CONTROLS_V4=0x1B04)),
+        hidpp20_constants=SimpleNamespace(SupportedFeature=SimpleNamespace(REPROG_CONTROLS_V4=0x1B04, HAPTIC=0x19B0)),
     )
     templates = [SimpleNamespace(name=setting.name, feature=True, instance=setting) for setting in settings]
     api.settings_templates = SimpleNamespace(SETTINGS=templates, check_feature=Mock(side_effect=lambda dev, template: template.instance))
@@ -305,6 +308,16 @@ class WorkerTests(unittest.TestCase):
         self.assertFalse(unrelated.reads)
         self.assertFalse(ratchet.writes)
 
+    def test_smart_shift_write_in_free_spin_is_refused_before_the_threshold_changes(self):
+        shift, ratchet = FakeSetting(value=1), FakeSetting("scroll-ratchet", value=1)
+        api, _, _ = fake_api([shift, ratchet])
+        response = self.request_write(api, "smart-shift", 25)
+        self.assertFalse(response["ok"])
+        self.assertIn("free spin", response["error"])
+        self.assertEqual(shift.writes, [])
+        ratchet.hardware = 2  # A real threshold of 1 in ratchet mode stays editable.
+        self.assertTrue(self.request_write(api, "smart-shift", 25)["ok"])
+
     def test_failed_related_wheel_read_requires_refresh_without_failing_confirmed_write(self):
         for result in (None, RuntimeError("Related wheel read timed out")):
             with self.subTest(result=result):
@@ -472,6 +485,15 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(response, {"ok": True, "value": 1})
         self.assertEqual(setting.writes, [(1, False)])
         self.assertEqual(setting.reads, [False])
+
+    def test_haptic_play_while_haptics_are_off_explains_why_nothing_plays(self):
+        setting = FakeSetting("haptic-play", 2, None, [Named(0, "Click"), Named(1, "Pulse")])
+        api, dev, _ = fake_api([setting])
+        dev.haptic_status = b"\x00\x32"
+        response = self.request_write(api, setting.name, 1)
+        self.assertFalse(response["ok"])
+        self.assertIn("Haptics are off", response["error"])
+        self.assertEqual(setting.writes, [])
 
     def test_force_sensing_adapts_singleton_map_to_range_and_confirms_readback(self):
         # Use Solaar's actual new Settings class: unlike legacy settings, this

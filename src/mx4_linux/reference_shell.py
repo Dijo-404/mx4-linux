@@ -9,7 +9,7 @@ from .actions import SHOW_RING, resolve_config
 from .cli import install_script
 from .gtk_support import Adw, Gdk, Gtk
 from .mouse_view import ASSETS, BUTTONS, ModelPicture, MouseView
-from gi.repository import Pango
+from gi.repository import GObject, Pango
 
 DEVICE_ROUTES = {'buttons': 'Buttons', 'point': 'Point, Scroll, Press', 'haptics': 'Haptic Feedback',
                  'easy-switch': 'Easy-Switch', 'settings': 'Settings'}
@@ -542,10 +542,8 @@ class ReferenceShell:
 
     def update_context(self):
         config = self.window.desktop.config or {}
-        app_ids = sorted({p['app_id'] for p in config.get('assignment_profiles', {}).values() if p['app_id'] != '*'})
-        current = self.window.desktop.context or {}
-        if current.get('app_id') and current['app_id'] not in app_ids:
-            app_ids.append(current['app_id'])
+        # Without an active profile, edits for an application would land in General.
+        app_ids = sorted(app_id for app_id in config.get('active_profiles', {}) if app_id != '*')
         self.context_ids = [None, *app_ids]
         self.updating_context = True
         labels = ['General', *app_ids]
@@ -719,7 +717,6 @@ class ReferenceShell:
         self.art_notice.set_halign(Gtk.Align.CENTER)
         art_column.append(self.art_notice)
         self.art = MouseView(window.select_target)
-        self.art.set_motion_enabled(self.motion_enabled)
         window.wheel = self.art
         art_column.append(self.art)
         foot = Gtk.Box(spacing=10, margin_start=18, margin_end=18, margin_bottom=14)
@@ -730,6 +727,7 @@ class ReferenceShell:
         self.art_preview = button('Preview wheel', self.preview_art)
         self.art_preview.add_css_class('mx4-secondary')
         foot.append(self.art_preview)
+        self.sync_motion()
         art_column.append(foot)
         workspace.append(art_column)
         self.inspector.set_content(workspace)
@@ -881,6 +879,10 @@ class ReferenceShell:
         handler = power.connect('notify::active', lambda row, _p: self.window.save_local_preference('haptic_power_save', row.get_active()))
         self.preference_widgets[('haptic_power_save', None)] = (power, handler, power.set_active)
         group.add(power)
+        if supported:
+            for (name, _source), (row, _handler, _setter) in self.preference_widgets.items():
+                if name in ('haptic_events', 'haptic_power_save'):
+                    master.bind_property('active', row, 'sensitive', GObject.BindingFlags.SYNC_CREATE)
         ring = button('Open Actions Ring', lambda: self.window.navigate('ring'))
         ring.add_css_class('mx4-secondary')
         ring.set_halign(Gtk.Align.START)
@@ -1090,6 +1092,7 @@ class ReferenceShell:
         self.home_picture.set_motion_enabled(self.motion_enabled)
         if self.art:
             self.art.set_motion_enabled(self.motion_enabled)
+            self.art_preview.set_sensitive(enabled and self.motion_enabled)
         if getattr(self, 'connect_picture', None):
             self.connect_picture.set_motion_enabled(self.motion_enabled)
 

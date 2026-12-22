@@ -195,4 +195,65 @@ def test_equal_profile_skips_whole_plan_but_coupled_plan_keeps_later_writes():
         return original(*args)
     backend.write = write
     assert apply_profile(backend, backend.device, profile, demo=True) == 2
-    assert writes == ['smart-shift', 'scroll-ratchet']
+    assert writes == ['scroll-ratchet', 'smart-shift']
+
+
+class WheelBackend(DemoBackend):
+    """Copies the mouse: SmartShift reads 1 and cannot be confirmed while the wheel free-spins."""
+
+    def __init__(self, mode, threshold=30):
+        super().__init__()
+        self.threshold = threshold
+        self.settings = {s['name']: s for s in self.device['settings']}
+        self.set_mode(mode)
+
+    def set_mode(self, mode):
+        self.settings['scroll-ratchet']['value'] = mode
+        self.settings['smart-shift']['value'] = 1 if mode == 1 else self.threshold
+
+    def write(self, device_id, setting, value, key=None):
+        if setting == 'smart-shift':
+            if self.settings['scroll-ratchet']['value'] == 1:
+                raise BackendError('free spin')
+            self.threshold = value
+        result = super().write(device_id, setting, value, key)
+        if setting == 'scroll-ratchet':
+            self.set_mode(value)
+        return result
+
+
+@pytest.mark.parametrize('current,stored,saved,threshold', [
+    (2, 2, 20, 20), (1, 2, 20, 20),        # ends in ratchet mode: the saved threshold is restored
+    (2, 1, 20, 20), (1, 1, 20, 30),        # ends in free spin: restored only while still in ratchet mode
+    (2, 1, 1, 30), (1, 1, 1, 30),          # saved in free spin by 0.2.0: 1 is only a placeholder
+    (2, None, 20, 20), (1, None, 20, 30),  # no stored mode: the current mode decides
+])
+@pytest.mark.parametrize('ratchet_first', [False, True])
+def test_profile_restores_every_setting_in_each_wheel_mode(current, stored, saved, threshold, ratchet_first):
+    backend = WheelBackend(current)
+    settings = {'dpi': 1600, 'smart-shift': saved, 'scroll-ratchet': stored, 'haptic-level': 35}
+    if ratchet_first:
+        settings['smart-shift'] = settings.pop('smart-shift')
+    if stored is None:
+        del settings['scroll-ratchet']
+    profile = {'model': 'MX Master 4', 'demo': True, 'settings': settings}
+    apply_profile(backend, backend.device, profile, demo=True)
+    values = {name: item['value'] for name, item in backend.settings.items()}
+    assert (values['dpi'], values['haptic-level']) == (1600, 35)
+    assert values['scroll-ratchet'] == (stored or current)
+    assert backend.threshold == threshold
+    # The restored state counts as equal, so the next replay writes nothing.
+    assert apply_profile(backend, backend.device, profile, demo=True) == 0
+
+
+def test_free_spin_placeholder_never_replaces_the_remembered_threshold(tmp_path):
+    from mx4_linux.profiles import RememberedSettingsStore, settings_snapshot
+    store = RememberedSettingsStore(tmp_path / 'remembered.json')
+    device = WheelBackend(2).device
+    store.set_enabled(device, True, demo=True)
+    store.update_confirmed(device['stable_id'], {'scroll-ratchet': 1, 'smart-shift': 1}, demo=True)
+    saved = store.get(device, demo=True)['settings']
+    assert (saved['scroll-ratchet'], saved['smart-shift']) == (1, 30)
+    store.update_confirmed(device['stable_id'], {'scroll-ratchet': 2, 'smart-shift': 25}, demo=True)
+    assert store.get(device, demo=True)['settings']['smart-shift'] == 25
+    assert 'smart-shift' not in settings_snapshot(WheelBackend(1).device)

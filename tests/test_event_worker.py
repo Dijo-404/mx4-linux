@@ -407,32 +407,97 @@ def test_haptic_disabled_or_unreadable_status_never_plays_or_changes_hardware_se
     assert len([call for call in dev.feature_request.call_args_list if call.args[0] == HAPTIC]) == 1
 
 
-def test_haptic_identity_precondition_failure_remains_fatal():
+def haptic_session():
     dev, api, commands, events = setup_session()
     setting = SimpleNamespace(choices=[0], write=Mock(return_value=0))
     api.settings_templates.SETTINGS = [SimpleNamespace(name="haptic-play")]
-    feedback_pending = [False]
+    api.settings_templates.check_feature.return_value = setting
+    return dev, api, commands, events, setting
 
-    def discover(*_args):
-        feedback_pending[0] = True
-        return setting
 
-    original_identity = worker.require_identity
+def run_haptic_steps(monkeypatch, dev, api, commands, events, steps, **config):
+    """Request one pulse per (time, action) step on a fake clock, then stop."""
+    clock, pending = [1000.0], list(steps)
+    monkeypatch.setattr(worker, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
-    def identity(*args):
-        if feedback_pending[0]:
-            feedback_pending[0] = False
-            raise RuntimeError("Mouse identity is unavailable or changed.")
-        return original_identity(*args)
+    def read(*_args):
+        if not pending:
+            commands.put({"op": "stop"})
+            return
+        clock[0], action = pending.pop(0)
+        if action:
+            action()
+        commands.put({"op": "haptic", "waveform": 0})
 
-    api.settings_templates.check_feature.side_effect = discover
-    commands.put({"op": "haptic", "waveform": 0})
-    with patch.object(worker, "require_identity", side_effect=identity):
-        assert not run(dev, api, commands, events)
-    assert events[1] == {"type": "error", "message": "Mouse identity is unavailable or changed."}
-    assert not any(event["type"] == "warning" for event in events)
+    api.base.read.side_effect = read
+    return run(dev, api, commands, events, **config)
+
+
+def test_one_lost_haptic_identity_reply_skips_only_that_pulse(monkeypatch):
+    dev, api, commands, events, setting = haptic_session()
+    original, lost = dev._feature_request, [False]
+
+    def request(feature, function, *data):
+        if feature == 3 and lost[0]:
+            lost[0] = False
+            return None
+        return original(feature, function, *data)
+
+    dev.feature_request.side_effect = request
+    assert run_haptic_steps(monkeypatch, dev, api, commands, events, [
+        (1000, lambda: lost.__setitem__(0, True)), (1001, setting.write.assert_not_called), (1003, None)])
+    assert [event["type"] for event in events] == ["ready", "warning", "stopped"]
+    assert "Mouse identity is unavailable" in events[1]["message"]
     assert events[-1] == {"type": "stopped", "restored": True}
-    setting.write.assert_not_called()
+    setting.write.assert_called_once_with(0, save=False)
+
+
+@pytest.mark.parametrize("played_before", [False, True])
+def test_raising_haptic_level_from_zero_restores_pulses_in_the_same_session(monkeypatch, played_before):
+    dev, api, commands, events, setting = haptic_session()
+    level, original = [60 if played_before else 0], dev._feature_request
+
+    def request(feature, function, *data):
+        if feature == HAPTIC:
+            return bytes((bool(level[0]), level[0] or 50, 0))
+        return original(feature, function, *data)
+
+    def play(value, save):
+        if not level[0]:
+            raise RuntimeError("Playback rejected while disabled")
+        return value
+
+    dev.feature_request.side_effect = request
+    setting.write.side_effect = play
+    off, on = lambda: level.__setitem__(0, 0), lambda: level.__setitem__(0, 60)
+    steps = [(1000, None)] if played_before else []
+    steps += [(1001, off), (1002, None), (1005, None), (1006, on), (1008, None)]
+    assert run_haptic_steps(monkeypatch, dev, api, commands, events, steps)
+    # One warning for the outage, not one per hover; the last pulse plays.
+    assert [event["type"] for event in events] == ["ready", "warning", "stopped"]
+    assert setting.write.call_count == (3 if played_before else 1)
+    assert events[-1] == {"type": "stopped", "restored": True}
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_only_a_confirmed_missing_haptic_feature_is_never_retried(monkeypatch, answered):
+    dev, api, commands, events, _setting = haptic_session()
+    api.settings_templates.check_feature.return_value = None
+    if answered:
+        dev.features[HAPTIC] = False  # Solaar records an absent feature; a lost reply leaves no entry.
+    assert run_haptic_steps(monkeypatch, dev, api, commands, events, [(1000, None), (1010, None), (1020, None)])
+    assert [event["type"] for event in events] == ["ready", "warning", "stopped"]
+    assert api.settings_templates.check_feature.call_count == (1 if answered else 3)
+
+
+def test_wake_retries_haptic_feedback_without_waiting(monkeypatch):
+    dev, api, commands, events, setting = haptic_session()
+    setting.write.side_effect = [None, 0]
+    dev.ping.side_effect = [True, False] + [True] * 10  # Discovery pings first.
+    monkeypatch.setattr(worker, "_HAPTIC_RETRY_SECONDS", 1000)
+    # The first pulse fails, 1006 finds the mouse asleep and 1008 wakes it before the last pulse.
+    assert run_haptic_steps(monkeypatch, dev, api, commands, events, [(1000, None), (1006, None), (1008, None)])
+    assert setting.write.call_count == 2
 
 
 @pytest.mark.parametrize("stage", ["discovery", "playback"])

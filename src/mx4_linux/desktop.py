@@ -13,7 +13,7 @@ import time
 from .actions import (BUTTON_IDS, BUTTON_NAMES, DesktopActions, DesktopConfigStore, apply_local_assignment, ExecutionSelection, ToggleState,
                       focused_context, resolve_config, restore_focus, steps_send_input)
 from .context import NiriFocusObserver
-from .event_session import EventSession
+from .event_session import EventSession, _reporting_request
 from .gtk_support import GLib
 from .reporting_state import atomic_json, private_dir, read_json, valid_identity
 
@@ -270,8 +270,8 @@ class DesktopController:
 
     def disable(self):
         """Explicit user Disable; internal stop() calls keep the saved intent."""
-        self._save_intent(False)
         self.stop()
+        self._save_intent(False)  # Last, so its failure message is not replaced.
 
     def restore_intent(self):
         """Re-request integration saved by an explicit Enable and wait for that mouse."""
@@ -302,6 +302,7 @@ class DesktopController:
 
     def stop(self, preserve_intent=False):
         self.cancelled.set()
+        active = self.integration_active()
         if not preserve_intent:
             self.hardware_paused = False
             self.requested_enabled = False
@@ -321,6 +322,12 @@ class DesktopController:
         if self.session.running:
             self.session.stop()
             self.notify("Restoring the mouse's previous button behavior…")
+        elif active and not preserve_intent:
+            # No listener will report "stopped", so refresh the controls here.
+            if getattr(self.session, "process", None) is not None and self.restoration_confirmed is not True:
+                self.notify("Mouse integration disabled; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.")
+            else:
+                self.notify(self.error or "Mouse integration disabled.")
 
     def _stop_context(self):
         self.starting = False
@@ -367,11 +374,14 @@ class DesktopController:
         if not self.config or not self.session.ready or self.session.stopping:
             return
         resolved = resolve_config(self.config, self.context.get("app_id") if self.context else None)
-        if not self._pending_configs and resolved == self.effective_config:
-            # A new focused window often uses the same General assignments.
-            # They are already acknowledged: rereading hardware here would
-            # suppress the next press and could interrupt reporting mid-click.
+        if (not self._pending_configs and self.effective_config is not None
+                and _reporting_request(resolved) == _reporting_request(self.effective_config)):
+            # A new focused window often diverts the same controls, and labels,
+            # actions or haptic choices never reach the mouse. That reporting is
+            # already acknowledged: rereading hardware here would suppress the
+            # next press and could interrupt reporting mid-click.
             # A pending different profile must still reach a worker boundary.
+            self.effective_config = resolved
             self._active_revision = self._context_revision
             self._run_pending_binding()
             return
@@ -700,18 +710,19 @@ class DesktopController:
     def feedback(self, source, *, config=None, preview=False):
         config = config or self.effective_config or self.config
         current = self.window.current
-        if (self.closed or preview or self.window.demo or not current or not current.get("online")
-                or not self.session.ready or self.session.stopping
-                or current.get("id") != self.session.device_id or not config.get("haptic_feedback", True)
+        # No current device means a scan is pending or failed; the ready listener still owns its mouse.
+        if (self.closed or preview or self.window.demo or not self.session.ready or self.session.stopping
+                or current and (not current.get("online") or current.get("id") != self.session.device_id)
+                or not config.get("haptic_feedback", True)
                 or not config.get("haptic_events", {}).get(source, source == "hover")):
             return
-        if config.get("haptic_power_save"):
+        if current and config.get("haptic_power_save"):
             percent, observed = current.get("battery_percent"), current.get("battery_observed_at")
             if (type(percent) in (int, float) and math.isfinite(percent) and 0 <= percent <= 10
                     and type(observed) in (int, float) and math.isfinite(observed)
                     and 0 <= time.time() - observed <= 60):
                 return
-        self.session.feedback(config.get("haptic_waveforms", {}).get(source, 0))
+        self.session.feedback(config.get("haptic_waveforms", {}).get(source, 0), force=source != "hover")
 
     def _stop_ring_context(self):
         self._ring_context_token = getattr(self, "_ring_context_token", 0) + 1

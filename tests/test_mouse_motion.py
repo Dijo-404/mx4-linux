@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 
@@ -108,6 +109,20 @@ def pump_until(condition, seconds=2):
     assert condition(), 'Native mouse condition timed out'
 
 
+def play(picture, condition, seconds=5):
+    """Step the frame callback itself: a compositor sends a hidden window about one frame per second."""
+    now = max(monotonic(), picture.next_frame)
+    for _ in range(int(seconds * 60)):
+        if condition():
+            return
+        source = picture.ambient_tick_id
+        assert source, 'Native mouse stopped before the condition was met'
+        if not picture._tick(picture, SimpleNamespace(get_frame_time=lambda: now * 1_000_000)):
+            picture.remove_tick_callback(source)
+        now += 1 / 60
+    assert condition(), 'Native mouse condition timed out'
+
+
 def require_live_model(picture):
     if not picture.ready:
         pytest.skip(f'Native OpenGL unavailable: {picture.renderer.failure}')
@@ -126,10 +141,10 @@ def test_native_page_transitions_reach_side_and_underside_then_park(native_view)
         assert picture.motion.orientation == before  # No image swap at page entry.
         assert picture.motion.active and picture.ambient_tick_id
         assert not view.markers['target'].get_visible()
-        pump_until(lambda: picture.motion.orientation != before)
+        play(picture, lambda: picture.motion.orientation != before)
         assert picture.motion.orientation != POSES[scene]
         assert picture.motion.active
-        pump_until(lambda: picture.ambient_tick_id == 0)
+        play(picture, lambda: picture.ambient_tick_id == 0)
         assert picture.motion.orientation == pytest.approx(POSES[scene])
         assert not picture.motion.active and view.markers['target'].get_visible()
         assert picture.fallback.ambient_tick_id == 0
@@ -142,7 +157,7 @@ def test_native_pause_resume_reduced_motion_and_unmap_stop_frame_clock(native_vi
     require_live_model(picture)
     picture.set_view('haptic')
     before = picture.motion.orientation
-    pump_until(lambda: picture.motion.orientation != before)
+    play(picture, lambda: picture.motion.orientation != before)
     view.set_motion_enabled(False)
     paused = picture.motion.orientation
     assert picture.ambient_tick_id == 0 and picture.motion.active
@@ -151,7 +166,7 @@ def test_native_pause_resume_reduced_motion_and_unmap_stop_frame_clock(native_vi
     assert view.tick_id == view.pulse_source == 0
     view.set_motion_enabled(True)
     assert picture.motion.orientation == paused and picture.ambient_tick_id
-    pump_until(lambda: not picture.motion.active)
+    play(picture, lambda: not picture.motion.active)
     assert picture.motion.orientation == pytest.approx(POSES['haptic'])
     picture.set_view('underside')
     assert picture.ambient_tick_id
@@ -168,7 +183,7 @@ def test_native_pause_resume_reduced_motion_and_unmap_stop_frame_clock(native_vi
     hidden = picture.motion.orientation
     view.set_visible(True)
     assert picture.motion.orientation == hidden
-    pump_until(lambda: not picture.motion.active)
+    play(picture, lambda: not picture.motion.active)
     assert picture.motion.orientation == pytest.approx(POSES['overview'])
 
 
@@ -233,7 +248,6 @@ def test_native_wheel_preview_restores_live_model_and_cancels_on_hide(native_vie
 
 
 def test_native_home_drag_zoom_keyboard_and_reset_keep_navigation_independent(native_picture):
-    from types import SimpleNamespace
     from unittest.mock import Mock
     from mx4_linux.gtk_support import Gdk, Gtk
     from mx4_linux.model_motion import MAX_ZOOM, MIN_ZOOM
@@ -306,7 +320,7 @@ def test_native_home_presents_leans_coasts_and_pause_freezes_visible_pose(native
     require_live_model(picture)
     assert picture.showcase.sway and picture.ambient_tick_id
     assert picture.showcase.reveal < REVEAL_SECONDS  # The card turns into place when shown.
-    pump_until(lambda: picture.showcase.reveal >= REVEAL_SECONDS, seconds=3)
+    play(picture, lambda: picture.showcase.reveal >= REVEAL_SECONDS)
     picture._hover(None, picture.get_width(), 0)
     assert picture.showcase.target[0] > 0 > picture.showcase.target[1]
     picture._hover(None, None, None)
@@ -317,9 +331,9 @@ def test_native_home_presents_leans_coasts_and_pause_freezes_visible_pose(native
         sleep(.015)
     picture._drag_end(None, 60, 0)
     assert picture.motion.spin and picture.motion.spin[0] > 0 and picture.ambient_tick_id
-    pump_until(lambda: picture.motion.spin is None, seconds=3)
+    play(picture, lambda: picture.motion.spin is None)
     picture._hover(None, 0, picture.get_height())
-    pump_until(lambda: picture.showcase.tilt != (0, 0))
+    play(picture, lambda: picture.showcase.tilt != (0, 0))
     shown = picture.renderer.orientation
     picture.set_motion_enabled(False)
     assert picture.ambient_tick_id == 0 and not picture.showcase.active

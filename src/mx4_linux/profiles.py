@@ -12,11 +12,18 @@ from .reporting_state import MISSING, Ownership, atomic_json, configuration_lock
 COMMAND_SETTINGS = {"haptic-play", "change-host", "switch_host", "recover", "pair", "unpair"}
 
 
+def _without_free_spin_threshold(settings):
+    """In free spin the mouse reports SmartShift as 1, which is not the user's threshold."""
+    if settings.get("scroll-ratchet") != 1:
+        return settings
+    return {name: value for name, value in settings.items() if name != "smart-shift"}
+
+
 def settings_snapshot(device):
-    return {
+    return _without_free_spin_threshold({
         s["name"]: s["value"] for s in device["settings"]
         if s["name"] not in COMMAND_SETTINGS and s.get("value") is not None
-    }
+    })
 
 
 class ProfileStore:
@@ -109,6 +116,13 @@ def _apply_profile_plan(backend, device, profile, demo, cancelled, remember, ide
         else:
             validate_value(setting, value)
             plan.append((name, value, None))
+    # The threshold can only be confirmed in ratchet mode: write it after entering that mode, or before leaving it.
+    current_mode = settings.get("scroll-ratchet", {}).get("value")
+    ends_free = profile["settings"].get("scroll-ratchet", current_mode) == 1
+    if ends_free:
+        # A stored 1 is the free-spin placeholder, not a threshold.
+        plan = [step for step in plan if step[0] != "smart-shift" or current_mode != 1 and step[1] != 1]
+    plan.sort(key=lambda step: step[0] == "smart-shift", reverse=ends_free)
     def current_value(name, key):
         value = settings[name].get("value")
         return value.get(str(key), value.get(key)) if key is not None and isinstance(value, dict) else value
@@ -228,7 +242,7 @@ class RememberedSettingsStore:
             entry = entries.get(identity)
             if entry is None:
                 return False
-            for name, value in values.items():
+            for name, value in _without_free_spin_threshold(values).items():
                 if name == 'reprogrammable-keys' and key is not None:
                     entry['settings'].setdefault(name, {})[str(key)] = value
                 else:

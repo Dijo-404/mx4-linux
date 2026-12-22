@@ -202,12 +202,17 @@ class EventSession:
             self._stop_process(self.process, self.session_id)
             return None
 
-    def feedback(self, waveform=0):
+    def feedback(self, waveform=0, force=False):
+        """Send a pulse; only repeated unforced (hover) pulses throttle each other."""
         with self._lock:
-            now = time.monotonic()
-            if self.ready and not self.stopping and now - self._feedback_time >= .075:
+            if not self.ready or self.stopping:
+                return
+            if not force:
+                now = time.monotonic()
+                if now - self._feedback_time < .075:
+                    return
                 self._feedback_time = now
-                self.send({"op": "haptic", "waveform": waveform})
+            self.send({"op": "haptic", "waveform": waveform})
 
     def _stop_process(self, process, session_id):
         with self._lock:

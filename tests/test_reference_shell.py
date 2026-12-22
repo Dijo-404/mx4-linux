@@ -15,7 +15,7 @@ from mx4_linux.gui import ControlWindow
 def settle(window):
     deadline = monotonic() + 3
     context = GLib.MainContext.default()
-    while window.busy and monotonic() < deadline:
+    while (window.busy or window.polling) and monotonic() < deadline:
         while context.pending():
             context.iteration(False)
         sleep(.001)
@@ -221,6 +221,53 @@ def test_application_binding_updates_only_actual_active_profile(window):
     assert saved['assignment_profiles']['general']['button_bindings'] == {}
     assert saved['button_bindings'] == {}
     assert 'Copy' in window.shell.art.callouts['button:83'].get_label()
+
+
+def test_only_applications_with_an_active_profile_are_offered_as_context(window):
+    config = deepcopy(window.desktop.config)
+    profile = {'ring': config['ring'][:], 'button_bindings': {}}
+    config['assignment_profiles'] = {'editor': {**profile, 'label': 'Editor', 'app_id': 'org.example.Editor'},
+                                     'unused': {**profile, 'label': 'Unused', 'app_id': 'org.example.Unused'}}
+    config['active_profiles'] = {'org.example.Editor': 'editor'}
+    window.desktop.store.save(config)
+    window.desktop.reload_config()
+    window.desktop.context = {'app_id': 'kitty'}
+    window.shell.update_context()
+    assert window.shell.context_ids == [None, 'org.example.Editor']
+    for dropdown in (window.shell.context, window.shell.header_context):
+        model = dropdown.get_model()
+        assert [model.get_string(i) for i in range(model.get_n_items())] == ['General', 'org.example.Editor']
+
+
+def test_feedback_event_rows_follow_the_master_switch(window):
+    window.navigate('haptics')
+    window.select_target('haptics')
+    widgets = window.shell.preference_widgets
+    master = widgets[('haptic_feedback', None)][0]
+    rows = [widgets[key][0] for key in widgets if key[0] in ('haptic_events', 'haptic_power_save')]
+    assert len(rows) == 5 and all(row.get_sensitive() for row in rows)
+    master.set_active(False)
+    settle(window)
+    assert not any(row.get_sensitive() for row in rows)
+    window.desktop.config['haptic_feedback'] = True
+    window.shell.sync_local_preferences()
+    assert all(row.get_sensitive() for row in rows)
+
+
+def test_readback_refreshes_callout_and_marker_descriptions(window, monkeypatch):
+    window.navigate('haptics')
+    window.select_target('haptics')
+    art = window.shell.art
+    names = []
+    monkeypatch.setattr(art.markers['haptics'], 'update_property', lambda _properties, values: names.extend(values))
+    level = next(s for s in window.current['settings'] if s['name'] == 'haptic-level')
+    level['value'] = 33
+    window.shell.update_readback()
+    assert art.callouts['haptics'].get_tooltip_text() == 'Selected: Haptic feedback · 33'
+    assert art.markers['haptics'].get_tooltip_text() == 'Configure Haptic feedback · 33'
+    assert names[-1] == 'Haptic feedback · 33 surface control'
+    window.close_inspector()
+    assert art.callouts['haptics'].get_tooltip_text() == 'Configure Haptic feedback · 33'
 
 
 def test_failed_local_policy_save_reverts_switch_without_hardware_write(window):
@@ -565,6 +612,26 @@ def test_paused_mouse_previews_stay_paused_across_workspace_rebuild(window):
         assert window.has_css_class('reduced-motion')
         assert not shell.motion_button.get_sensitive()
         assert shell.home_picture.ambient_tick_id == shell.art.picture.ambient_tick_id == 0
+    finally:
+        settings.set_property('gtk-enable-animations', original)
+
+
+def test_illustration_preview_is_disabled_while_motion_is_off(window):
+    shell = window.shell
+    settings = Gtk.Settings.get_default()
+    original = settings.get_property('gtk-enable-animations')
+    try:
+        settings.set_property('gtk-enable-animations', True)
+        window.navigate('point')
+        assert shell.art_preview.get_sensitive()
+        shell.motion_button.set_active(True)
+        assert not shell.art_preview.get_sensitive()
+        window.render_workspace()
+        assert not shell.art_preview.get_sensitive()
+        shell.motion_button.set_active(False)
+        assert shell.art_preview.get_sensitive()
+        settings.set_property('gtk-enable-animations', False)
+        assert not shell.art_preview.get_sensitive()
     finally:
         settings.set_property('gtk-enable-animations', original)
 

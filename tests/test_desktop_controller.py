@@ -269,7 +269,7 @@ def test_opening_editor_preserves_enabled_integration_and_cancels_popup(runtime,
 def test_editor_save_updates_live_assignments_at_worker_boundary_without_disabling(runtime):
     runtime.requested_enabled = True
     document = deepcopy(runtime.config)
-    document['assignment_profiles']['general']['button_bindings'] = {'82': 'paste'}
+    document['assignment_profiles']['general']['button_bindings'] = {'82': 'paste', '83': 'copy'}
     runtime.store = SimpleNamespace(read=lambda: deepcopy(document))
     runtime.window.desktop_config_changed = Mock()
     runtime.saved()
@@ -282,6 +282,21 @@ def test_editor_save_updates_live_assignments_at_worker_boundary_without_disabli
     runtime.event({'type': 'button', 'control': 82, 'pressed': True})
     assert runtime.execute.call_args.args == ('paste',)
     runtime.window.desktop_config_changed.assert_called_once()
+
+
+def test_changes_that_keep_the_same_controls_apply_without_rereading_the_mouse(runtime):
+    runtime.open_ring = Mock()
+    document = deepcopy(runtime.config)
+    document['haptic_events'] = {'select': True}
+    document['assignment_profiles']['general']['button_bindings'] = {'82': 'paste'}
+    runtime.store = SimpleNamespace(read=lambda: deepcopy(document))
+    runtime.reconcile_config()
+    runtime.session.configure.assert_not_called()
+    assert runtime.effective_config['haptic_events'] == {'select': True}
+    runtime.event({'type': 'button', 'control': 82, 'pressed': True})
+    assert runtime.execute.call_args.args == ('paste',)
+    runtime.event({'type': 'button', 'control': 416, 'pressed': True})
+    runtime.open_ring.assert_called_once_with(from_button=True)
 
 
 def test_closing_editor_releases_only_its_own_controller_reference(runtime):
@@ -372,7 +387,7 @@ def test_feedback_source_defaults_and_waveforms(runtime, source, events, expecte
     runtime.feedback(source, config=runtime.config)
     assert runtime.session.feedback.called == expected
     if expected:
-        runtime.session.feedback.assert_called_once_with(3)
+        runtime.session.feedback.assert_called_once_with(3, force=source != 'hover')
 
 
 @pytest.mark.parametrize('percent,suppressed', [(0, True), (10, True), (11, False),
@@ -496,7 +511,7 @@ def test_real_action_snapshot_completion_feedback_and_runner_cleanup(runtime, mo
     callbacks.pop()()
     assert constructed[0]['actions']['copy']['label'] == original_label
     runner.close.assert_called_once()
-    runtime.session.feedback.assert_called_once_with(0)
+    runtime.session.feedback.assert_called_once_with(0, force=True)
 
 
 @pytest.mark.parametrize('outcome', ['cancelled', 'preview', 'skipped', 'failed'])
@@ -610,6 +625,13 @@ def test_stop_before_executor_dispatch_does_not_restore_focus_or_run_action(runt
         queued.pop()()
     runner.assert_not_called()
     restore.assert_not_called()
+
+
+def test_feedback_continues_while_a_scan_has_no_current_device(runtime):
+    runtime.config['haptic_power_save'] = True
+    runtime.window.current = None
+    runtime.feedback('hover', config=runtime.config)
+    runtime.session.feedback.assert_called_once_with(0, force=False)
 
 
 def test_feedback_rejects_device_selection_changed_while_session_ready(runtime):
@@ -1482,7 +1504,18 @@ def pending_held_context_query(runtime, monkeypatch, trigger=416):
     return future, scheduled
 
 
-@pytest.mark.parametrize('trigger', [None, 83, 416])
+def test_async_fresh_focus_with_the_same_trigger_opens_the_new_application_ring(runtime, monkeypatch):
+    future, scheduled = pending_held_context_query(runtime, monkeypatch)
+    runtime.event({'type': 'button', 'control': 416, 'pressed': True})
+    future.set_result({'app_id': 'app.b', 'window_id': 2})
+    scheduled.pop()()
+    runtime.session.configure.assert_not_called()
+    assert runtime._active_revision == runtime._context_revision
+    shown = runtime.ring.show_ring.call_args.args[0]
+    assert shown['ring'] == runtime.config['assignment_profiles']['b']['ring']
+
+
+@pytest.mark.parametrize('trigger', [None, 83])
 def test_async_fresh_focus_must_reconcile_before_old_trigger_can_open(runtime, monkeypatch, trigger):
     future, scheduled = pending_held_context_query(runtime, monkeypatch, trigger)
     runtime.requested_enabled = True
@@ -2099,6 +2132,19 @@ def test_explicit_enable_and_disable_persist_intent_but_internal_stops_do_not(ru
     assert _intent()['enabled'] is False
     assert read_integration_intent() is None
     assert runtime.requested_enabled is False
+
+
+@pytest.mark.parametrize('process,confirmed,expected', [
+    (None, None, 'Mouse integration disabled.'), (object(), True, 'Mouse integration disabled.'),
+    (object(), None, 'Mouse integration disabled; previous button behavior was not confirmed.')])
+def test_disable_while_waiting_for_the_mouse_refreshes_the_controls(runtime, process, confirmed, expected):
+    runtime.session.running = False
+    runtime.session.process, runtime.restoration_confirmed = process, confirmed
+    runtime.requested_enabled = True
+    states = []
+    runtime.notify = lambda message: states.append((message, runtime.integration_active()))
+    runtime.disable()
+    assert len(states) == 1 and states[0][0].startswith(expected) and states[0][1] is False
 
 
 @pytest.mark.parametrize('document', [{'enabled': True, 'stable_id': '/dev/hidraw3'},

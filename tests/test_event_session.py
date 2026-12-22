@@ -287,9 +287,23 @@ def test_feedback_throttle_and_stop_prevent_more_haptics(processes):
     session.feedback(1)
     session.feedback(2)
     assert [json.loads(line) for line in process.stdin.lines][1:] == [{"op": "haptic", "waveform": 1}]
+    session.feedback(7, force=True)  # A selection right after a hover pulse is still confirmed.
+    assert json.loads(process.stdin.lines[-1]) == {"op": "haptic", "waveform": 7}
     session.stop()
     session.feedback(3)
-    assert len(process.stdin.lines) == 3
+    session.feedback(3, force=True)
+    assert len(process.stdin.lines) == 4
+
+
+def test_forced_feedback_does_not_throttle_the_next_hover(processes):
+    session = EventSession(lambda _event: None)
+    session.start("fake", default_config())
+    process = processes[0]
+    process.stdout.put({"type": "ready"})
+    wait_for(lambda: session.ready)
+    session.feedback(7, force=True)
+    session.feedback(1)
+    assert [json.loads(line)["waveform"] for line in process.stdin.lines[1:]] == [7, 1]
 
 
 def test_read_error_requests_restoration(processes):

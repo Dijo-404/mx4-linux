@@ -31,6 +31,7 @@ _MAX_LINE = 65536
 _POLL_SECONDS = 0.05
 _HEARTBEAT_SECONDS = 5.0
 _WAKE_POLL_SECONDS = 1.0
+_HAPTIC_RETRY_SECONDS = 3.0
 _LINK_NOTIFICATION = 0x41  # HID++ 1.0 receiver device connection/disconnection
 _LOG = logging.getLogger(__name__)
 
@@ -41,6 +42,10 @@ class _StopRequested(Exception):
 
 class _HapticUnavailable(RuntimeError):
     """Optional feedback failed without changing button reporting ownership."""
+
+
+class _HapticUnsupported(_HapticUnavailable):
+    """The mouse answered that it has no haptic playback; retrying cannot help."""
 
 
 class _FDLines:
@@ -230,13 +235,19 @@ def _play_haptic(dev, api, waveform, cached, expected_stable_id=None):
         except Exception as error:
             raise _HapticUnavailable(format_hardware_error(error)) from error
     if not cached:
-        raise _HapticUnavailable("Haptic playback is not supported by this device.")
+        # Solaar stores False for an absent feature, but nothing when the lookup reply was lost.
+        if dev.features.get(api.hidpp20_constants.SupportedFeature.HAPTIC) is None:
+            raise _HapticUnavailable("The mouse did not report its haptic feedback capability.")
+        raise _HapticUnsupported("Haptic playback is not supported by this device.")
     setting = cached[0]
     if waveform not in [int(choice) for choice in setting.choices]:
         raise ValueError("This waveform is not supported by the device")
-    # Identity failures must stop the listener, never become optional feedback
-    # warnings. Keep this precondition outside the playback exception boundary.
-    require_identity(dev, expected_stable_id)
+    # One lost identity reply must only skip this pulse: nothing has been written,
+    # and every reporting change still makes its own fatal identity check.
+    try:
+        require_identity(dev, expected_stable_id)
+    except RuntimeError as error:
+        raise _HapticUnavailable(str(error)) from error
     try:
         acknowledged = setting.write(waveform, save=False)
     except OwnershipConflict:
@@ -343,7 +354,7 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
     diversion = api.hidpp20.MappingFlag.DIVERTED.value
     raw = api.hidpp20.MappingFlag.RAW_XY_DIVERTED.value
     haptic = []
-    haptic_unavailable = False
+    haptic_retry_at, haptic_warned = 0.0, False
     thumb_snapshot, thumb_expected, thumb_details = None, None, None
     def transition(selected, selected_ring, selected_raw, selected_thumb=False):
         nonlocal thumb_snapshot, thumb_expected, thumb_details
@@ -456,18 +467,24 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     stop_event.set()
                     break
                 elif command.get("op") == "haptic":
-                    if haptic_unavailable or asleep:
+                    if asleep or time.monotonic() < haptic_retry_at:
                         continue
                     try:
                         _play_haptic(dev, api, command.get("waveform"), haptic, ownership.stable_id)
                     except _HapticUnavailable as error:
-                        haptic_unavailable = True
+                        # Recheck the mouse later: its level may be raised or the link may recover.
+                        haptic.clear()
+                        haptic_retry_at = (float("inf") if isinstance(error, _HapticUnsupported)
+                                           else time.monotonic() + _HAPTIC_RETRY_SECONDS)
                         _LOG.debug("Optional haptic feedback unavailable", exc_info=True)
-                        emit({"type": "warning", "source": "haptic", "message":
-                              "Haptic feedback is unavailable for this session. Mouse integration remains enabled. "
-                              + str(error)})
+                        if not haptic_warned:
+                            haptic_warned = True
+                            emit({"type": "warning", "source": "haptic", "message":
+                                  "Haptic feedback is unavailable. Mouse integration remains enabled. " + str(error)})
                     except ValueError as error:
                         emit({"type": "warning", "source": "haptic", "message": str(error)})
+                    else:
+                        haptic_warned = False
                 elif command.get("op") == "configure":
                     if (set(command) - {"thumb_wheel"} != {"op", "config_id", "controls", "ring_button", "raw_xy"}
                             or type(command.get("config_id")) is not int
@@ -523,6 +540,9 @@ def _listen(dev, api, controls, ring, raw_xy, commands, emit, stop_event, owners
                     decoder.release()
                     transition(sorted(active), decoder.ring, decoder.raw_xy, selected_thumb)
                     asleep = False
+                    haptic.clear()
+                    if haptic_retry_at != float("inf"):
+                        haptic_retry_at = 0.0
                     emit({"type": "warning", "message": "The mouse reconnected; configured buttons are active again."})
     except BaseException as error:
         primary = error

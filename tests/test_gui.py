@@ -15,11 +15,11 @@ from mx4_linux.gui import ControlWindow
 def settle(window):
     context = GLib.MainContext.default()
     deadline = monotonic() + 3
-    while window.busy and monotonic() < deadline:
+    while (window.busy or window.polling) and monotonic() < deadline:
         while context.pending():
             context.iteration(False)
         sleep(0.001)
-    assert not window.busy
+    assert not window.busy and not window.polling
 
 
 
@@ -196,11 +196,11 @@ def test_failed_toggle_refreshes_uncertain_hardware_state_without_retry(window):
 
 
 def test_related_wheel_readback_updates_controls_without_another_write(window):
-    window.backend.write = Mock(return_value={"ok": True, "value": 1, "values": {"smart-shift": 0}})
+    window.backend.write = Mock(return_value={"ok": True, "value": 1, "values": {"smart-shift": 1}})
     window.setting_widgets[("scroll-ratchet", None)][0].set_selected(0)
     settle(window)
-    assert setting(window, "smart-shift")["value"] == 0
-    assert window.setting_widgets[("smart-shift", None)][0].get_value_as_int() == 0
+    assert setting(window, "smart-shift")["value"] == 1
+    assert window.setting_widgets[("smart-shift", None)][0].get_value_as_int() == 1
     assert window.wheel.free_spin
     window.backend.write.assert_called_once()
     window.backend.scan.assert_not_called()
@@ -261,6 +261,106 @@ def test_device_job_reenables_integration_in_visible_editor(window, monkeypatch)
             settle(window)
         window.desktop.editor = None
         editor.close()
+
+
+def test_range_apply_writes_even_when_the_displayed_value_is_stale(window):
+    window.backend.device["settings"][5]["value"] = 0  # Changed outside this window.
+    assert setting(window, "haptic-level")["value"] == 50
+    window.setting_widgets[("haptic-level", None)][0].get_next_sibling().emit("clicked")
+    settle(window)
+    assert window.backend.device["settings"][5]["name"] == "haptic-level"
+    assert window.backend.device["settings"][5]["value"] == 50
+
+
+def test_enter_applies_a_range_draft_and_apply_is_highlighted_until_confirmed(window):
+    spin = window.setting_widgets[("haptic-level", None)][0]
+    apply_button = spin.get_next_sibling()
+    assert not apply_button.has_css_class("suggested-action")
+    spin.set_value(70)
+    assert apply_button.has_css_class("suggested-action")
+    spin.get_delegate().set_text("30")
+    spin.get_delegate().emit("activate")
+    settle(window)
+    assert window.backend.device["settings"][5]["value"] == 30
+    assert setting(window, "haptic-level")["value"] == 30
+    assert not apply_button.has_css_class("suggested-action")
+
+
+def test_battery_poll_keeps_controls_usable_and_runs_before_a_user_change(window):
+    import threading
+    release, order = threading.Event(), []
+    def battery(*_args):
+        assert release.wait(3)
+        order.append("battery")
+        return {"ok": True, "battery": "75%", "battery_percent": 75, "battery_observed_at": 1}
+    write = window.backend.write
+    window.backend.battery = Mock(side_effect=battery)
+    window.backend.write = lambda *args, **kwargs: order.append("write") or write(*args, **kwargs)
+    try:
+        window.refresh_battery()
+        window.refresh_battery()  # A slow read must not queue another one.
+        assert not window.busy and window.controls.get_sensitive()
+        assert not window.cancel_device.get_visible() and not window.spinner.get_visible()
+        window.change(setting(window, "dpi"), 1600)
+        assert window.busy and order == []
+    finally:
+        release.set()
+    settle(window)
+    assert order == ["battery", "write"]
+    assert setting(window, "dpi")["value"] == 1600 and window.current["battery_percent"] == 75
+
+
+def focused(window, monkeypatch, **values):
+    from copy import deepcopy
+    monkeypatch.setattr(window, "demo", False)
+    monkeypatch.setattr(window, "is_active", lambda: True)
+    device = deepcopy(window.current)
+    for item in device["settings"]:
+        item["value"] = values.get(item["name"].replace("-", "_"), item["value"])
+    window.backend.scan = Mock(return_value={"ok": True, "devices": [device], "diagnostics": []})
+    window._resynced_at = -60
+
+
+def test_focus_shows_changes_made_on_the_mouse_without_rebuilding(window, monkeypatch):
+    mapping = {str(cid): cid for cid in (82, 83, 86, 195, 196, 416)}
+    focused(window, monkeypatch, scroll_ratchet=1, haptic_level=0, reprogrammable_keys={**mapping, "83": 86})
+    window.backend.write = Mock()
+    wheel, level = (window.setting_widgets[(name, None)][0] for name in ("scroll-ratchet", "haptic-level"))
+    window.notify("is-active")
+    assert not window.busy and window.controls.get_sensitive()
+    settle(window)
+    assert wheel.get_selected() == 0 and level.get_value_as_int() == 0
+    assert window.setting_widgets[("scroll-ratchet", None)][0] is wheel
+    assert window.setting_widgets[("reprogrammable-keys", 83)][0].get_selected() == 2
+    assert setting(window, "scroll-ratchet")["value"] == 1 and window.wheel.free_spin
+    window.backend.write.assert_not_called()
+    window.resync_settings()  # Rate-limited.
+    window.backend.scan.assert_called_once()
+
+
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_focus_never_replaces_an_unsaved_draft(window, monkeypatch, when):
+    focused(window, monkeypatch, haptic_level=0)
+    spin = window.setting_widgets[("haptic-level", None)][0]
+    if when == "before":
+        spin.get_delegate().set_text("7")  # Typed, not committed.
+        window.resync_settings()
+        window.backend.scan.assert_not_called()
+    else:
+        window.resync_settings()
+        spin.set_value(70)
+    settle(window)
+    assert spin.get_text() == ("7" if when == "before" else "70")
+    assert setting(window, "haptic-level")["value"] == 50
+
+
+def test_focus_read_is_dropped_when_a_user_change_started(window, monkeypatch):
+    focused(window, monkeypatch, dpi=400)
+    window.resync_settings()
+    window.backend.write = Mock(return_value={"ok": True, "value": 1600})
+    window.change(setting(window, "dpi"), 1600)
+    settle(window)
+    assert setting(window, "dpi")["value"] == 1600
 
 
 def test_unchanged_value_does_not_write(window):
@@ -441,6 +541,82 @@ def test_native_remap_waits_for_restoration_before_any_write(window):
     settle(window)
     window.backend.write.assert_called_once()
     assert mapping['value']['83'] == 86
+
+
+@pytest.mark.parametrize('outcome', ['unconfirmed', 'cancelled'])
+def test_remap_that_was_never_written_shows_the_confirmed_mapping_again(window, outcome):
+    pending = []
+    window.desktop.wait_stopped = lambda callback, **_kw: pending.append(callback)
+    window.backend.write = Mock()
+    dropdown = window.setting_widgets[('reprogrammable-keys', 83)][0]
+    assert dropdown.get_selected() == 1
+    dropdown.set_selected(2)
+    if outcome == 'cancelled':
+        window.cancel_hardware()
+    pending[0](outcome == 'cancelled')
+    assert dropdown.get_selected() == 1
+    assert not window.busy
+    window.backend.write.assert_not_called()
+
+
+def test_failed_computer_switch_keeps_integration_requested(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    window.backend.switch_host = Mock(side_effect=BackendError('Mouse is busy'))
+    window.request_host_switch(1)
+    settle(window)
+    assert window.status.get_text() == 'Mouse is busy'
+    assert window.desktop.requested_enabled and window.desktop.hardware_paused is False
+    assert window.replay_suppressed_identity is None
+    window.desktop._schedule_reconnect.assert_called_once()
+
+
+def test_sent_computer_switch_stops_integration_for_this_session(window, monkeypatch):
+    requested_integration(window, monkeypatch)
+    window.request_host_switch(1)
+    settle(window)
+    assert not window.desktop.requested_enabled and window.desktop.hardware_paused is False
+    assert window.replay_suppressed_identity == window.current['stable_id']
+    window.desktop.start.assert_not_called()
+
+
+def test_preference_changed_during_a_device_job_is_saved_after_it(window):
+    import threading
+    release = threading.Event()
+    window.navigate('application')
+    row = window.shell.preference_widgets[('background', None)][0]
+    try:
+        window.job(lambda: release.wait(3), lambda _: None, 'Reading…')
+        row.set_active(False)
+        assert not row.get_active()
+    finally:
+        release.set()
+    context = GLib.MainContext.default()
+    deadline = monotonic() + 3
+    while window.desktop.config.get('background', True) and monotonic() < deadline:
+        context.iteration(False)
+    assert window.desktop.store.read()['background'] is False
+    assert not row.get_active() and window.status.get_text() == 'Local preference saved.'
+
+
+def test_add_device_shows_pairing_guidance_and_scans_after_a_running_job(window, monkeypatch):
+    import threading
+    release = threading.Event()
+    try:
+        window.job(lambda: release.wait(3), lambda _: None, 'Working…')
+        window.add_device()
+        assert window.status.get_text().startswith('Pair in')
+        assert window.device_refresh_source
+    finally:
+        release.set()
+    settle(window)
+    window.backend.scan.assert_not_called()
+    window.backend.scan = Mock(return_value={'ok': True, 'devices': [window.backend.device], 'diagnostics': []})
+    assert window.refresh_after_device_change() == GLib.SOURCE_REMOVE
+    settle(window)
+    window.backend.scan.assert_called_once()
+    window.add_device()
+    assert window.busy and window.status.get_text().startswith('Pair in')
+    settle(window)
 
 
 def test_profile_operation_resumes_only_after_matching_refresh(window):
@@ -735,6 +911,26 @@ def test_stale_success_retains_confirmed_count_without_applying_old_readback(win
     assert window.current is None and window.setting_widgets == {}
     done.assert_not_called()
     failed.assert_not_called()
+
+
+@pytest.mark.parametrize('read', [False, True])
+def test_cancelled_operation_rereads_the_device_but_a_cancelled_read_stays_cancelled(window, read):
+    import threading
+    started, release = threading.Event(), threading.Event()
+    result = {'ok': True, 'devices': [window.backend.device], 'diagnostics': []}
+    def work():
+        started.set()
+        assert release.wait(3)
+        return result
+    window.backend.scan = Mock(side_effect=work if read else None, return_value=result)
+    window.reload() if read else window.job(work, Mock(), 'Applying…')
+    assert started.wait(1)
+    window.cancel_hardware()
+    release.set()
+    settle(window)
+    window.backend.scan.assert_called_once()
+    assert (window.current is None) is read
+    assert window.status.get_text().startswith('Previous device operation finished')
 
 
 def test_background_start_stays_hidden_once_and_signals_use_explicit_quit(monkeypatch):

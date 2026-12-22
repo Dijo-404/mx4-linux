@@ -16,7 +16,7 @@ except ValueError as exc:
 
 from gi.repository import Adw, Gdk, GLib, GObject, Gtk
 
-from mx4_linux.actions import BUTTON_NAMES, default_config, validate_config
+from mx4_linux.actions import BUTTON_NAMES, CLIPBOARD_OPERATIONS, default_config, validate_config
 from mx4_linux.desktop_editor import ApplicationPicker, DesktopEditor, _DraftError, _step_values, _values_step
 
 
@@ -208,6 +208,44 @@ def test_deleting_routine_removes_group_references_and_empty_groups(editor):
     assert "copy" not in candidate["ring"]
     assert candidate["button_bindings"] == {}
     assert editor.store.saved is None
+
+
+@pytest.mark.parametrize("editor", [{**default_config(), "assignment_profiles": {"term": {
+    "label": "Terminal", "app_id": "kitty", "ring": ["copy"] * 8, "button_bindings": {"83": "copy", "86": "paste"},
+    "ring_groups": {"0": ["copy", "paste"], "1": ["copy"]}}}}], indirect=True)
+def test_assignment_profiles_follow_routine_renames_and_deletion(editor):
+    select(editor, "copy")
+    editor.id_entry.set_text("copy-x")
+    profile = validate_config(editor._candidate())["assignment_profiles"]["term"]
+    assert profile["ring"] == ["copy-x"] * 8
+    assert profile["button_bindings"] == {"83": "copy-x", "86": "paste"}
+    assert profile["ring_groups"] == {"0": ["copy-x", "paste"], "1": ["copy-x"]}
+    editor._delete_selected()
+    answer(editor.delete_dialog, "delete")
+    profile = validate_config(editor._candidate())["assignment_profiles"]["term"]
+    assert profile["ring"] == [editor.selected_id] * 8
+    assert profile["button_bindings"] == {"86": "paste"}
+    assert profile["ring_groups"] == {"0": ["paste"]}
+
+
+def test_json_only_steps_explain_why_the_builder_cannot_open(editor):
+    select(editor, "copy")
+    editor.json_toggle.set_active(True)
+    editor.steps_buffer.set_text('[{"type": "clipboard", "operation": "%s"}]' % sorted(CLIPBOARD_OPERATIONS)[0])
+    assert not editor.step_error.get_visible()
+    editor.json_toggle.set_active(False)
+    assert editor.json_toggle.get_active()
+    assert "Keep editing it as JSON" in editor.step_error.get_text()
+
+
+@pytest.mark.parametrize("editor", [{**default_config(), "button_bindings": {"83": "paste"}}], indirect=True)
+def test_smart_actions_opens_the_routine_bound_to_the_button(editor, monkeypatch):
+    import mx4_linux.desktop_editor as module
+    monkeypatch.setattr(module, "DesktopEditor", lambda *_: editor)
+    monkeypatch.setattr(editor, "present", lambda: None)
+    module.present_desktop_editor(None, editor.store, lambda: None, cid=83, page="actions")
+    assert editor.selected_id == "paste" and editor.name_entry.get_text() == "Paste"
+    assert not editor.dirty
 
 
 @pytest.mark.parametrize("editor", [{**default_config(), "ring_groups": {"7": ["paste", "copy"]}}], indirect=True)

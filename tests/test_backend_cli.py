@@ -113,3 +113,9 @@ def test_doctor_reports_installed_rule_and_docs_fallback(monkeypatch, tmp_path, 
     result = json.loads(capsys.readouterr().out)
     assert result["udev_rule"] == str(rule) and result["solaar_running"] is False
     assert cli.DOCS_URL in result["permission_help"]
+
+
+def test_demo_smart_shift_range_matches_the_mouse():
+    from mx4_linux.backend import DemoBackend
+    shift = next(s for s in DemoBackend().device["settings"] if s["name"] == "smart-shift")
+    assert (shift["minimum"], shift["maximum"]) == (1, 50)

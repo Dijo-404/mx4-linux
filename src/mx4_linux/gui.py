@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import threading
 from copy import deepcopy
+from time import monotonic
 
 from .gtk_support import Adw, Gdk, Gio, GLib, Gtk
 
@@ -27,6 +28,8 @@ class ControlWindow(Adw.ApplicationWindow):
         self.replay_suppressed_identity = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mx4-device")
         self.busy = False
+        self.polling = False
+        self._resynced_at = 0.0
         self.pending_hardware = None
         self._hardware_resume = None
         self.devices = []
@@ -98,6 +101,7 @@ class ControlWindow(Adw.ApplicationWindow):
         if not demo:
             self.desktop.restore_intent()
         self.battery_source = GLib.timeout_add_seconds(30, self.refresh_battery)
+        self.connect("notify::is-active", self.resync_settings)
 
     def on_close(self, *_):
         if self.closed:
@@ -245,6 +249,8 @@ class ControlWindow(Adw.ApplicationWindow):
                     progress = f" with {count} confirmed changes" if type(count) is int and 0 <= count <= 65535 else ""
                     message = f"Previous device operation finished{progress} before cancellation."
                 self.status.set_text(message + " Refresh to read current settings.")
+                if work != self.backend.scan:  # A cancelled read must not start itself again.
+                    self.reload(message)
                 return GLib.SOURCE_REMOVE
             try:
                 result = future.result()
@@ -259,7 +265,22 @@ class ControlWindow(Adw.ApplicationWindow):
 
         future.add_done_callback(lambda _: GLib.idle_add(finish))
 
-    def reload(self, notice=None):
+    def background(self, work, done, failed):
+        """Queue work behind any device job without blocking the controls."""
+        future = self.executor.submit(work)
+        def finish():
+            if self.closed:
+                return GLib.SOURCE_REMOVE
+            try:
+                result = future.result()
+            except Exception as exc:
+                failed(str(exc))
+            else:
+                done(result)
+            return GLib.SOURCE_REMOVE
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def reload(self, notice=None, message="Reading connected devices… Wake the mouse if it is asleep."):
         def loaded(result):
             # Consume a paused hardware job's resume even if rendering raises,
             # so hardware_paused cannot stick and block every reconnect.
@@ -287,8 +308,8 @@ class ControlWindow(Adw.ApplicationWindow):
             resume, self._hardware_resume = self._hardware_resume, None
             if resume:
                 resume(False)
-            self.status.set_text(error)
-        self.job(self.backend.scan, loaded, "Reading connected devices… Wake the mouse if it is asleep.", failed=failed)
+            self.status.set_text(f"{notice} {error}" if notice else error)
+        self.job(self.backend.scan, loaded, message, failed=failed)
 
     def clear_controls(self):
         self.setting_widgets.clear()
@@ -360,8 +381,13 @@ class ControlWindow(Adw.ApplicationWindow):
 
     def add_device(self):
         self.navigate("home")
-        self.status.set_text("Pair in your desktop's Bluetooth settings or connect a Logi Bolt receiver, then wake the mouse. Checking connected devices…")
-        self.reload()
+        guidance = "Pair in your desktop's Bluetooth settings or connect a Logi Bolt receiver, then wake the mouse. Checking connected devices…"
+        if self.busy or self.pending_hardware:
+            self.status.set_text(guidance)
+            if not self.device_refresh_source:
+                self.device_refresh_source = GLib.timeout_add(750, self.refresh_after_device_change)
+            return
+        self.reload(message=guidance)
 
     def open_support(self):
         launcher = Gtk.UriLauncher.new("https://github.com/Dijo-404/mx4-linux#readme")
@@ -371,7 +397,7 @@ class ControlWindow(Adw.ApplicationWindow):
         if self.desktop.config is None:
             self.status.set_text(self.desktop.error or "Local action configuration is unavailable.")
             return
-        if self.busy or self.pending_hardware or self.closed or self.quitting:
+        if self.closed or self.quitting:
             self.shell.sync_local_preferences()
             return
         def mutate(document):
@@ -383,8 +409,12 @@ class ControlWindow(Adw.ApplicationWindow):
             self.local_config_finished("Local preference saved.")
         def failed(error):
             self.local_config_finished(error)
-        self.job(lambda: self.desktop.store.update(mutate), saved, "Saving local preference…",
-                 failed=failed, device_bound=False)
+        def work():
+            return self.desktop.store.update(mutate)
+        if self.busy or self.pending_hardware:
+            self.background(work, saved, failed)  # Application Settings stays usable during device jobs.
+            return
+        self.job(work, saved, "Saving local preference…", failed=failed, device_bound=False)
 
     def save_button_assignment(self, cid, action_id, app_id=None):
         if self.desktop.config is None:
@@ -585,13 +615,24 @@ class ControlWindow(Adw.ApplicationWindow):
             confirmed = Gtk.Label(label=f"Current: {value}" if value is not None else "Current value unavailable",
                                   xalign=0, wrap=True, hexpand=True)
             confirmed.add_css_class("dim-label")
-            def update(confirmed_value):
-                widget.set_value(confirmed_value)
-                confirmed.set_text(f"Current: {confirmed_value}")
-            self.setting_widgets[(setting["name"], None)] = (widget, None, update)
             apply_button = Gtk.Button(label="Apply", sensitive=value is not None, valign=Gtk.Align.CENTER)
             apply_button.set_tooltip_text(f"Apply {setting['label'].lower()}")
             apply_button.connect("clicked", lambda *_, spin=widget: self.change(setting, spin.get_value_as_int()))
+            def mark_draft(*_):
+                if widget.get_value_as_int() != setting.get("value"):
+                    apply_button.add_css_class("suggested-action")
+                else:
+                    apply_button.remove_css_class("suggested-action")
+            widget.connect("value-changed", mark_draft)
+            def entered(*_):
+                widget.update()  # Commit the typed text before reading it.
+                self.change(setting, widget.get_value_as_int())
+            widget.get_delegate().connect("activate", entered)  # SpinButton::activate needs GTK 4.14.
+            def update(confirmed_value):
+                widget.set_value(confirmed_value)
+                confirmed.set_text(f"Current: {confirmed_value}")
+                mark_draft()
+            self.setting_widgets[(setting["name"], None)] = (widget, None, update)
             content.append(confirmed)
             widget.set_hexpand(True)
             box.append(widget)
@@ -644,9 +685,16 @@ class ControlWindow(Adw.ApplicationWindow):
         return dropdown
 
     def change(self, setting, value, key=None):
-        if self.busy:
+        def revert():
+            # Nothing was written: show the confirmed value again, but keep a range draft.
+            item = next((s for s in (self.current or {}).get("settings", []) if s["name"] == setting["name"]), None)
+            if item is not None and setting.get("kind") != "range":
+                self.sync_setting(item, key)
+        if self.busy or self.pending_hardware:
+            revert()
             return
         if not self.demo and (not self.current or not valid_identity(self.current.get("stable_id"))):
+            revert()
             self.status.set_text("Wake and refresh this mouse to verify its identity before changing settings.")
             return
         previous = setting.get("value")
@@ -656,7 +704,8 @@ class ControlWindow(Adw.ApplicationWindow):
         app_id = self.shell.context_app
         local = self.shell.effective_config() if mapping else {}
         masked = mapping and (key == local.get("ring_button") or str(key) in local.get("button_bindings", {}))
-        if setting["name"] != "haptic-play" and previous == value and not masked:
+        # A range changes only on an explicit Apply, which must also correct a stale displayed value.
+        if setting["name"] != "haptic-play" and setting.get("kind") != "range" and previous == value and not masked:
             return
         device = deepcopy(self.current)
         device_id = device["id"]
@@ -722,7 +771,7 @@ class ControlWindow(Adw.ApplicationWindow):
                     raise RuntimeError(f"Local assignment cleared; mouse mapping was not confirmed: {exc}") from exc
                 raise
         if setting["name"] == "reprogrammable-keys":
-            self.hardware_job(work, applied, f"Applying {setting['label']}…", failed=failed)
+            self.hardware_job(work, applied, f"Applying {setting['label']}…", failed=failed, aborted=revert)
         else:
             self.job(work, applied, f"Applying {setting['label']}…", failed=failed)
 
@@ -749,7 +798,7 @@ class ControlWindow(Adw.ApplicationWindow):
         self.desktop._reconnect_busy = False
         self.status.set_text("Cancelling device operation after the current request…")
 
-    def hardware_job(self, work, done, message, failed=None, resume=True):
+    def hardware_job(self, work, done, message, failed=None, resume=True, aborted=lambda: None):
         """Pause temporary reporting and await confirmed child cleanup before mapping/profile changes."""
         if self.busy or self.pending_hardware or self.closed or self.quitting:
             return
@@ -763,9 +812,13 @@ class ControlWindow(Adw.ApplicationWindow):
         def stopped(restored):
             if self.pending_hardware is wait_token:
                 self.set_hardware_wait(None)
-            if self.closed or epoch != self.operation_epoch or generation != self.desktop._intent_generation:
+            if self.closed:
+                return
+            if epoch != self.operation_epoch or generation != self.desktop._intent_generation:
+                aborted()
                 return
             if restored is not True:
+                aborted()
                 self.desktop.hardware_paused = False
                 if wanted:
                     self.desktop._schedule_reconnect()  # Reconnect recovers this unit before restarting.
@@ -806,10 +859,11 @@ class ControlWindow(Adw.ApplicationWindow):
     def refresh_battery(self):
         if self.closed:
             return GLib.SOURCE_REMOVE
-        if self.busy or self.pending_hardware or not self.current or not self.current.get("online") or not valid_identity(self.current.get("stable_id")):
+        if self.busy or self.polling or self.pending_hardware or self.quitting or not self.current or not self.current.get("online") or not valid_identity(self.current.get("stable_id")):
             return GLib.SOURCE_CONTINUE
         identity, device_id = self.current["stable_id"], self.current["id"]
         def loaded(result):
+            self.polling = False
             result = result if isinstance(result, dict) else {}
             if self.current and self.current.get("stable_id") == identity and self.current["id"] == device_id:
                 for name in ("battery", "battery_percent", "battery_observed_at"):
@@ -823,9 +877,49 @@ class ControlWindow(Adw.ApplicationWindow):
             self._observed_online.discard((identity, device_id))
             loaded({})
         # The battery labels already display the result. Periodic reads must not
-        # replace the last operation notice with a status that never completes.
-        self.job(lambda: self.backend.battery(device_id, identity), loaded, None, failed=failed)
+        # disable the controls or replace the last operation notice.
+        self.polling = True
+        self.background(lambda: self.backend.battery(device_id, identity), loaded, failed)
         return GLib.SOURCE_CONTINUE
+
+    def resync_settings(self, *_):
+        """On focus, show changes made on the mouse, by the CLI or by another computer, without a rebuild."""
+        def idle():
+            if (self.busy or self.polling or self.pending_hardware or self.quitting or self.desktop.starting
+                    or self.desktop.session.stopping or not self.current or not self.current.get("online")
+                    or not valid_identity(self.current.get("stable_id"))):
+                return False
+            values = {s["name"]: s.get("value") for s in self.current["settings"]}
+            return not any(isinstance(entry[0], Gtk.SpinButton) and values.get(name) is not None
+                           and entry[0].get_text() != str(values[name])  # An unsaved or half-typed draft.
+                           for (name, _key), entry in self.setting_widgets.items())
+        if self.demo or self.closed or not self.is_active() or monotonic() - self._resynced_at < 10 or not idle():
+            return
+        self._resynced_at = monotonic()
+        identity, device_id = self.current["stable_id"], self.current["id"]
+        def loaded(result):
+            self.polling = False
+            if not idle() or (self.current["stable_id"], self.current["id"]) != (identity, device_id):
+                return
+            device = next((d for d in result["devices"] if d.get("online") and d["id"] == device_id
+                           and d.get("stable_id") == identity), None)
+            live = {s["name"]: s.get("value") for s in device["settings"]} if device else {}
+            items = {s["name"]: s for s in self.current["settings"]}
+            for name, key in list(self.setting_widgets):
+                value = live.get(name) if key is None else (live.get(name) or {}).get(str(key))
+                if value is None:
+                    continue
+                if key is None:
+                    items[name]["value"] = value
+                else:
+                    items[name]["value"][str(key)] = value
+                self.sync_setting(items[name], key)
+            self.update_wheel()
+            self.shell.update_readback()
+        def failed(_message):
+            self.polling = False  # The battery poll reports an unreachable mouse.
+        self.polling = True
+        self.background(self.backend.scan, loaded, failed)
 
     def recover_current(self, replay=False, automatic=False):
         if automatic and self.desktop.reacquire_blocked:
@@ -884,26 +978,17 @@ class ControlWindow(Adw.ApplicationWindow):
             return
         device = deepcopy(self.current)
         epoch = self.operation_epoch
-        wait_token = object()
-        self.set_hardware_wait(wait_token)
-        self.replay_suppressed_identity = device.get("stable_id")
-        self.desktop.stop()  # Explicit switching suppresses automatic resume and replay.
-        generation = self.desktop._intent_generation
-        def stopped(restored):
-            if self.pending_hardware is wait_token:
-                self.set_hardware_wait(None)
-            if (self.closed or epoch != self.operation_epoch or generation != self.desktop._intent_generation
-                    or not self.current or self.current.get("stable_id") != device.get("stable_id")):
-                return
-            if restored is not True:
-                self.status.set_text("Button restoration was not confirmed. Recover this mouse before switching computers.")
-                return
-            def work():
-                if self.closed or epoch != self.operation_epoch or self.hardware_cancelled.is_set():
-                    raise RuntimeError("Computer switch cancelled")
-                return self.backend.switch_host(device["id"], index, device.get("stable_id"))
-            self.job(work, lambda result: self.status.set_text(result["message"]), "Requesting computer switch…")
-        self.desktop.wait_stopped(stopped, preserve_intent=True)
+        def work():
+            if self.closed or epoch != self.operation_epoch or self.hardware_cancelled.is_set():
+                raise RuntimeError("Computer switch cancelled")
+            return self.backend.switch_host(device["id"], index, device.get("stable_id"))
+        def switched(result):
+            if result.get("requested") is not False:
+                # Only a sent switch suppresses automatic resume and replay.
+                self.replay_suppressed_identity = device.get("stable_id")
+                self.desktop.stop()
+            self.status.set_text(result["message"])
+        self.hardware_job(work, switched, "Requesting computer switch…")
 
     def add_device_policies(self, parent=None, host_parent=None):
         parent = parent or self.controls
