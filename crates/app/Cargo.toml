@@ -12,7 +12,7 @@ mx4-core.workspace = true
 mx4-device.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
-adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 clap = { version = "4", features = ["derive"] }
 glow = "0.18"
 glib-unix = "0.22"
