@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::bail;
 use mx4_core::config::{Action, Adjustment, HapticSource, Profile, Step, default_config};
-use mx4_core::execute::Direction;
 use mx4_core::profiles::read_integration_intent;
+use mx4_core::ring_model::Direction;
 use serde_json::{Value, json};
 
 use super::fake::{Fixture, fixture};
@@ -202,6 +202,16 @@ impl Fixture<'_> {
             _ => panic!("no operation: {request}"),
         };
         self.process.sent().into_iter().map(describe).collect()
+    }
+
+    /// What the window reads from the controller at every change of the status.
+    fn watch<T: 'static>(&self, read: fn(&Controller) -> T) -> Rc<RefCell<Vec<T>>> {
+        let seen = Rc::<RefCell<Vec<T>>>::default();
+        let (controller, log) = (Rc::downgrade(&self.controller), seen.clone());
+        self.host.status.replace(Some(Box::new(move || {
+            log.borrow_mut().push(read(&controller.upgrade().unwrap()));
+        })));
+        seen
     }
 
     fn called(&self, name: &str) -> usize {
@@ -890,6 +900,20 @@ fn a_dead_observer_leaves_the_general_assignments_and_is_restarted() {
 }
 
 #[test]
+fn a_new_start_forgets_that_the_last_observer_was_dead() {
+    listening(|test| {
+        test.focus(ContextEvent::Unavailable);
+        test.controller.stop(false);
+        test.event(STOPPED);
+        test.controller.start(false);
+        test.settle(|| test.controller.session.running());
+        test.event(Event::Ready);
+        let message = test.controller.message();
+        assert!(message.ends_with("then click an action."), "{message}");
+    });
+}
+
+#[test]
 fn the_observer_is_restarted_with_a_backoff_until_the_integration_stops() {
     listening(|test| {
         // Nobody can connect to niri any more.
@@ -933,6 +957,27 @@ fn feedback_follows_the_sources_and_waveforms_of_the_document() {
             assert_eq!(!sent.is_empty(), expected, "{source:?}");
             assert!(sent.iter().all(|request| request["waveform"] == 3));
             test.time.advance(SECOND);
+        }
+    });
+}
+
+#[test]
+fn the_ring_is_felt_when_it_opens_moves_and_is_left() {
+    use HapticSource::{Open, Select};
+    listening(|test| {
+        test.edit(|config| {
+            config.haptic_events = Some([(Open, true), (Select, true)].into_iter().collect());
+        });
+        for preview in [false, true] {
+            test.controller.open_ring(preview, false);
+            test.settle(|| test.ring.visible());
+            test.ring.hover();
+            test.ring.choose("copy");
+            let pulses = if preview { 0 } else { 3 };
+            assert_eq!(test.sent(), vec!["haptic"; pulses]);
+            test.time.advance(UNMAP);
+            test.settle(|| !test.controller.ring_in_use());
+            assert_eq!(test.launched().len(), usize::from(!preview));
         }
     });
 }
@@ -1017,15 +1062,15 @@ fn a_burst_of_wheel_steps_is_bounded_and_returns_the_keyboard() {
         let controller = &test.controller;
         test.show_ring();
         assert!(
-            !controller.adjusted("paste", Direction::Increase),
+            !test.ring.adjust("paste", Direction::Increase),
             "it has no adjustment"
         );
-        assert!(controller.adjusted("copy", Direction::Increase));
+        assert!(test.ring.adjust("copy", Direction::Increase));
         assert!(test.ring.yielded.get() && !controller.action_busy());
         test.time.advance(UNMAP);
         assert!(controller.action_busy());
         for _ in 0..1000 {
-            assert!(controller.adjusted("copy", Direction::Increase));
+            assert!(test.ring.adjust("copy", Direction::Increase));
         }
         let pending = || {
             controller
@@ -1037,11 +1082,11 @@ fn a_burst_of_wheel_steps_is_bounded_and_returns_the_keyboard() {
         };
         assert_eq!(pending(), Some(4));
         for _ in 0..4 {
-            controller.adjusted("copy", Direction::Decrease);
+            test.ring.adjust("copy", Direction::Decrease);
         }
         assert_eq!(pending(), None);
         for _ in 0..2 {
-            controller.adjusted("copy", Direction::Decrease);
+            test.ring.adjust("copy", Direction::Decrease);
         }
         test.settle(|| !controller.adjusting.active.get());
         assert_eq!(test.launched(), ["up", "down", "down"]);
@@ -1051,12 +1096,15 @@ fn a_burst_of_wheel_steps_is_bounded_and_returns_the_keyboard() {
 }
 
 #[test]
-fn nothing_is_adjusted_in_a_preview_or_without_a_ring() {
+fn nothing_is_adjusted_in_a_preview_or_after_the_ring() {
     configured(|test| {
-        assert!(!test.controller.adjusted("copy", Direction::Increase));
         test.controller.open_ring(true, false);
         test.settle(|| test.ring.visible());
-        assert!(!test.controller.adjusted("copy", Direction::Increase));
+        assert!(!test.ring.adjust("copy", Direction::Increase));
+        test.ring.dismiss();
+        test.show_ring();
+        test.ring.dismiss();
+        assert!(!test.ring.adjust("copy", Direction::Increase));
         assert!(!test.ring.yielded.get());
     });
 }
@@ -1067,7 +1115,7 @@ fn a_choice_waits_for_the_cancelled_adjustment_and_for_the_unmapped_ring() {
         configured(|test| {
             let controller = &test.controller;
             test.show_ring();
-            controller.adjusted("undo", Direction::Increase);
+            test.ring.adjust("undo", Direction::Increase);
             test.time.advance(UNMAP);
             assert!(controller.adjusting.running.get());
             test.ring.choose("copy");
@@ -1091,9 +1139,9 @@ fn a_choice_waits_for_the_cancelled_adjustment_and_for_the_unmapped_ring() {
 fn a_dismissal_ends_running_and_pending_adjustments() {
     configured(|test| {
         test.show_ring();
-        test.controller.adjusted("undo", Direction::Increase);
+        test.ring.adjust("undo", Direction::Increase);
         test.time.advance(UNMAP);
-        test.controller.adjusted("undo", Direction::Increase);
+        test.ring.adjust("undo", Direction::Increase);
         test.ring.dismiss();
         assert!(test.controller.adjusting.pending.borrow().is_none());
         test.settle(|| !test.controller.action_busy());
@@ -1108,7 +1156,7 @@ fn a_dismissal_ends_running_and_pending_adjustments() {
 fn another_window_ends_adjustments_but_the_pinned_one_does_not() {
     listening(|test| {
         test.show_ring();
-        test.controller.adjusted("copy", Direction::Increase);
+        test.ring.adjust("copy", Direction::Increase);
         test.focus(ContextEvent::Focus(Some(window(7, "editor"))));
         test.focus(ContextEvent::Focus(None));
         assert!(test.controller.adjusting.active.get());
@@ -1121,7 +1169,7 @@ fn another_window_ends_adjustments_but_the_pinned_one_does_not() {
     configured(|test| {
         test.show_ring();
         test.controller.ring.observer.take();
-        test.controller.adjusted("copy", Direction::Increase);
+        test.ring.adjust("copy", Direction::Increase);
         test.niri.focus(Some(8));
         test.time.advance(UNMAP);
         test.settle(|| !test.ring.visible());
@@ -1133,7 +1181,7 @@ fn another_window_ends_adjustments_but_the_pinned_one_does_not() {
 fn a_button_cannot_take_the_turn_of_an_adjustment() {
     listening(|test| {
         test.show_ring();
-        test.controller.adjusted("copy", Direction::Increase);
+        test.ring.adjust("copy", Direction::Increase);
         test.event(press(BACK));
         assert!(test.controller.message().contains("already running"));
         test.time.advance(UNMAP);
@@ -1146,7 +1194,7 @@ fn a_button_cannot_take_the_turn_of_an_adjustment() {
 fn a_refused_adjustment_does_not_block_later_choices() {
     configured(|test| {
         test.show_ring();
-        test.controller.adjusted("copy", Direction::Increase);
+        test.ring.adjust("copy", Direction::Increase);
         std::fs::write(&test.controller.store.path, "{").unwrap();
         test.controller.reconcile_config();
         test.time.advance(UNMAP);
@@ -1356,9 +1404,11 @@ fn disabling_without_a_listener_says_whether_the_buttons_are_restored() {
                 test.controller.want(true);
             }
             assert!(test.controller.integration_active());
+            let seen =
+                test.watch(|controller| (controller.message(), controller.integration_active()));
             test.controller.disable();
-            assert!(test.controller.message().starts_with(expected));
-            assert!(!test.controller.integration_active());
+            let seen = seen.borrow();
+            assert!(seen.len() == 1 && seen[0].0.starts_with(expected) && !seen[0].1);
         });
     }
 }
@@ -1375,7 +1425,9 @@ fn a_waiter_gets_the_final_outcome_once() {
             test.controller.wait_stopped(false, waiter(&outcomes));
             assert_eq!(test.sent(), ["stop"]);
             assert!(outcomes.borrow().is_empty());
+            let seen = test.watch(Controller::restoration_confirmed);
             test.event(Event::Stopped { restored });
+            assert_eq!(*seen.borrow(), [restored], "together with its message");
             assert_eq!(*outcomes.borrow(), [restored]);
             assert_eq!(test.controller.restoration_confirmed(), restored);
             let unknown = test.controller.message().contains("not confirmed");
@@ -1708,6 +1760,7 @@ fn the_integration_of_the_last_login_is_resumed() {
 fn an_automatic_start_polls_a_broken_file_and_not_the_mouse() {
     configured(|test| {
         let controller = &test.controller;
+        test.mouse("mouse");
         std::fs::write(&controller.store.path, "{\"version\": 1,").unwrap();
         controller.config.take(); // It was broken from the beginning.
         controller.start(false);
@@ -1727,7 +1780,6 @@ fn an_automatic_start_polls_a_broken_file_and_not_the_mouse() {
         test.reconnects_after(5 * SECOND);
         assert!(!controller.reconnect_scheduled());
 
-        test.mouse("mouse");
         test.host.run_job();
         assert!(controller.starting() && controller.error().is_none());
         assert_eq!(test.called("config_loaded"), 1);
@@ -1800,5 +1852,36 @@ fn changes_of_actions_and_jobs_are_passed_on() {
         assert_eq!(test.called("desktop_config_changed"), 1);
         test.controller.receive(Message::AssignmentCleared);
         assert_eq!(test.called("local_assignment_cleared"), 1);
+    });
+}
+
+// With the real window and ring, by scripts/test-gui.sh.
+
+#[test]
+fn the_preview_shows_the_real_ring_and_never_the_mouse() {
+    use crate::testing::{application, gui, pump};
+    gui(|| {
+        let window =
+            crate::window::Window::new(&application(), crate::setup::Setup::demo().unwrap())
+                .unwrap();
+        pump(|| !window.busy());
+        let controller = Rc::downgrade(&window.controller);
+        window.controller.start(false);
+        assert!(window.controller.message().starts_with("Preview mode"));
+        assert!(!window.controller.integration_active() && !window.controller.restore_intent());
+
+        window.controller.open_ring(false, false);
+        pump(|| window.controller.ring_visible());
+        assert!(
+            window.controller.ring_is_preview(),
+            "everything is a preview here"
+        );
+        window.controller.open_ring(false, false);
+        assert!(!window.controller.ring_visible());
+        window.controller.open_ring(true, false);
+        pump(|| window.controller.ring_visible());
+        window.request_quit(true);
+        drop(window);
+        pump(|| controller.upgrade().is_none());
     });
 }
