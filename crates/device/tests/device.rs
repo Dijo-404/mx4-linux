@@ -14,7 +14,7 @@ use mx4_device::{
     thumb_wheel,
 };
 use serde_json::{Value as Json, json};
-use support::{BLUETOOTH_ID, BOLT_ID, Fault, IDENTITY, Mouse, Sim, Sleep};
+use support::{BLUETOOTH_ID, BOLT_ID, Fault, IDENTITY, Mouse, SLOT, Sim, Sleep, State};
 
 const REPROG: u16 = features::REPROG_CONTROLS;
 const DPI: u16 = features::ADJUSTABLE_DPI;
@@ -558,7 +558,7 @@ fn only_paired_mice_are_contacted() {
         .filter(|report| report[1..4] == [0xFF, 0x83, 0xB5] && report[4] & 0xF0 == 0x50);
     assert_eq!(
         slots.count(),
-        4,
+        5, // The empty slot 3 is asked twice.
         "slots after the last paired device were read"
     );
     assert!(
@@ -568,6 +568,17 @@ fn only_paired_mice_are_contacted() {
             .all(|report| report[1] != 0xFF || report[2] & 1 != 0),
         "receiver register written"
     );
+}
+
+#[test]
+fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
+    let foreign = |state: &mut State| state.push(vec![0x10, 0xFF, 0x8F, 0x83, 0xB5, 3, 0]);
+    for fault in [Fault::Meanwhile(foreign), Fault::LoseRequest] {
+        let sim = Sim::new(Bolt);
+        sim.lock().fail(0x83B5, 0x50 + SLOT, 0, 1, fault);
+        let (devices, diagnostics) = scan(&sim);
+        assert_eq!((devices.len(), diagnostics), (1, vec![]));
+    }
 }
 
 #[test]
