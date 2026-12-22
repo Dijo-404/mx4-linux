@@ -16,3 +16,6 @@ libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+# The virtual pointer of pointer steps.
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
