@@ -1559,7 +1559,7 @@ mod files {
             test.change("dpi", 1600, None);
             let background = Preference::Background(false);
             test.window.save_local_preference(background);
-            assert_eq!(test.document().background.unwrap_or(true), true);
+            assert!(test.document().background.unwrap_or(true));
             drop(gate);
             pump(|| test.status() == "Local preference saved.");
             assert_eq!(test.document().background, Some(false));
