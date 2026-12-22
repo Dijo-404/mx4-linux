@@ -89,3 +89,7 @@ Environment: Arch Linux, Niri / Wayland, MX Master 4 on a Bolt receiver.
 - **Automated checks:** 1309 Python tests and 32 subtests, Ruff, compilation, shell syntax, both udev rules, Node launcher tests and the npm package check passed.
 
 A code audit on the same day found two user-visible defects in 0.2.0, fixed in 0.2.1. First, the event worker stopped ring haptics for the rest of the session after one failed pulse, including when strength was 0 at the first pulse. Second, a SmartShift write while the wheel free-spun failed readback, which could stop a remembered or profile restore at that step. Simulated tests cover the fixes; they still need a hardware check. Bluetooth, physical DPI, wheel and press-force changes remain unchecked.
+
+## Rust version 0.3.0 · in progress
+
+VALIDATION
