@@ -92,7 +92,21 @@ A code audit on the same day found two user-visible defects in 0.2.0, fixed in 0
 
 ## Rust version 0.3.0 · in progress · 2026-12-22
 
-**No check on a real mouse is recorded for this version.** The results above were made with the Python version and do not carry over: 0.3 has its own HID++ code. Its tests use a simulated mouse and compare the exchange with recordings of version 0.2.1 and Solaar on a simulated mouse.
+The results above were made with the Python version and do not carry over: 0.3 has its own HID++ code.
+
+### Real mouse
+
+MX Master 4 on a Bolt receiver, Arch Linux, Niri.
+
+- **Command line:** `devices` and `doctor` print the same as 0.2.1. Nine settings were changed, read back by 0.2.1 and restored. 13 invalid commands were refused with the same messages and changed nothing. Saving, listing and applying a profile passed.
+- **Background and window:** one application and one device process, no measurable CPU time in 40 seconds without the window, 53 MiB of memory together (PSS). The window opened with the live 3D view. After quitting, the buttons were given back and no process stayed.
+- **Actions Ring:** a preview opened as a layer surface above the desktop and a second call closed it.
+- **Guided check** (`hardware_check`, on a build before the last cleanup): all six buttons, a felt pulse, a setting changed while listening, and recovery after switching the mouse off and on passed. Movement with the panel held and the thumb wheel were reported by the mouse, but outside their steps of the guide.
+- **Update from 0.2.1** with a running login service: the new version took over the buttons and left the settings files unchanged.
+
+### Automated checks
+
+The tests use a simulated mouse and compare the exchange with recordings of version 0.2.1 and Solaar on a simulated mouse.
 
 Environment of the checks: containers on one Arch Linux computer, without access to its mouse, session bus or Niri. The container checks were made before the parts of the application were merged and have to be repeated for the release.
 
@@ -104,7 +118,7 @@ Environment of the checks: containers on one Arch Linux computer, without access
 
 Not checked yet:
 
-- Everything on a real mouse: reading and writing settings, the buttons, haptics, Easy-Switch, sleep and reconnect, over Bolt and Bluetooth. `cargo run -p mx4-device --example hardware_check` guides through most of it.
-- The Actions Ring, focus handling and keyboard input in a real Niri session. Broadway has neither layer-shell nor OpenGL, so the 3D view is not covered by these checks either.
-- An update from 0.2.1 on a real computer with a running login service, the login after a reboot, and the udev rule scripts beyond their dry run.
+- On a real mouse: Bluetooth, Easy-Switch and sleep.
+- Running actions from the ring, focus handling and keyboard input in a real Niri session.
+- The login after a reboot, and the udev rule scripts beyond their dry run.
 - The hosted GitHub workflows and the download from a published release. The archive was served from a local folder.

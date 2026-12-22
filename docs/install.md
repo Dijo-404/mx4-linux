@@ -4,6 +4,9 @@ Each GitHub release carries one archive, `mx4-linux-VERSION-x86_64-linux.tar.gz`
 
 ## One-command install
 
+> [!IMPORTANT]
+> 0.3 is not released yet, so the command below stops without changing anything. Install 0.2.1 with `curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/v0.2.1/install.sh | bash -s -- --ref v0.2.1 --deps --autostart`, or add `--ref main` to the command below to build 0.3 from source.
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/main/install.sh | bash -s -- --deps --autostart
 ```

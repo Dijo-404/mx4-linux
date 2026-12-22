@@ -4,7 +4,7 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
-Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. The automated tests use a simulated mouse; the checks on a real mouse have not been repeated with this version yet.
+Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. It was checked on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet.
 
 ### Changed
 
