@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Add the launcher, icon and font of this installation, and its login service if asked.
 set -euo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 autostart=0
@@ -28,16 +27,14 @@ if [[ ! -x "$program" ]]; then
     printf 'This is not an installation. Run install.sh first; it uses this script.\n' >&2
     exit 1
 fi
-# Replace the line of a template that starts with KEY=. The value is used as it is.
 fill() {
-    local line
+    local template="$1" key="$2" value="$3" line
     while IFS= read -r line; do
-        if [[ "$line" == "$2="* ]]; then line="$2=$3"; fi
+        if [[ "$line" == "$key="* ]]; then line="$key=$value"; fi
         printf '%s\n' "$line"
-    done <"$1"
+    done <"$template"
 }
 
-# A unit that an earlier version left must not keep starting the program of that version.
 if (( autostart )) || [[ -f "$unit" ]]; then
     # systemd rejects these in an executable path; spaces are quoted, $ is literal there and % is a specifier.
     if [[ "$program" == *[\"\\$'\n']* ]]; then
@@ -46,7 +43,6 @@ if (( autostart )) || [[ -f "$unit" ]]; then
     fi
     mkdir -p -- "$(dirname -- "$unit")"
     fill "$project_dir/data/mx4-linux.service" ExecStart "\"${program//%/%%}\" gui --background" >"$unit"
-    # Without a user session, as over SSH, systemd reads the unit at the next login anyway.
     systemctl --user daemon-reload || (( ! autostart ))
 fi
 
@@ -66,7 +62,6 @@ mkdir -p -- "$data_home/applications"
 fill "$project_dir/data/io.github.mx4linux.Control.desktop" Exec "\"${quoted//%/%%}\"" \
     >"$data_home/applications/io.github.mx4linux.Control.desktop"
 
-# Fontconfig answers with another family or weight when the font is missing.
 has_font() { [[ "$(fc-match --format '%{family}|%{weight}|%{slant}' "JetBrains Mono:weight=$1:slant=0" 2>/dev/null)" == *"JetBrains Mono"*"|$1|0" ]]; }
 if ! has_font 80 || ! has_font 200; then
     install -Dm644 -t "$data_home/fonts/mx4-linux-jetbrains-mono" "$project_dir"/fonts/*

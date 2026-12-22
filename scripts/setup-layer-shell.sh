@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build the pinned gtk4-layer-shell for systems without a package of it, such as Ubuntu 24.04.
 # Source: https://github.com/wmww/gtk4-layer-shell (MIT), release v1.3.0.
 set -euo pipefail
 

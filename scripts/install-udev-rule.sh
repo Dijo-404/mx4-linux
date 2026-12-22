@@ -15,14 +15,6 @@ if (( ! dry_run && EUID != 0 )); then
     exec sudo -- "$project_dir/scripts/install-udev-rule.sh"
 fi
 source "$project_dir/scripts/lib-device-access.sh"
-run_command() {
-    if (( dry_run )); then
-        printf '%q ' "$@"
-        printf '\n'
-    else
-        "$@"
-    fi
-}
 run_command install -m 0644 "$project_dir/data/70-mx4-linux.rules" /etc/udev/rules.d/70-mx4-linux.rules
 run_command udevadm control --reload-rules
 mapfile -d '' -t device_paths < <(mx4_hidraw_paths)

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build the native Wayland keyboard helper next to the installed program, where it is found without PATH.
-# Only for systems without a wtype package.
 # Source: https://github.com/atx/wtype (MIT), release v0.4.
 set -euo pipefail
 
@@ -41,8 +39,7 @@ source_dir="$work/wtype-$wtype_commit"
 meson setup "$work/build" "$source_dir" --buildtype=release
 meson compile -C "$work/build"
 
-# v0.4 has no --help or --version option. With no arguments it prints Usage
-# and exits before connecting to Wayland. Never send a test keystroke here.
+# v0.4 has no --version; without arguments it prints its usage before it connects to Wayland.
 if usage_output="$(WAYLAND_DISPLAY=mx4-wtype-build-check-no-display "$work/build/wtype" 2>&1)"; then
     printf 'Unexpected wtype usage-check result.\n' >&2
     exit 1

@@ -19,6 +19,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+unused_workspace_dependencies = "deny"
+
 [profile.dev]
 debug = "line-tables-only"
 

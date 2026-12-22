@@ -435,6 +435,7 @@ Read [docs/architecture.md](docs/architecture.md) and [CONTRIBUTING.md](CONTRIBU
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked      # automated tests (simulated hardware)
+./scripts/check-clean.sh             # comment rules of CONTRIBUTING.md
 ./scripts/test-gui.sh                # window tests on a private Broadway display
 ./scripts/test-install.sh            # installer tests in a throwaway home
 shellcheck --severity=warning install.sh scripts/*.sh

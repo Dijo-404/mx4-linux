@@ -14,14 +14,7 @@ fi
 if (( ! dry_run && EUID != 0 )); then
     exec sudo -- "$project_dir/scripts/install-input-access.sh"
 fi
-run_command() {
-    if (( dry_run )); then
-        printf '%q ' "$@"
-        printf '\n'
-    else
-        "$@"
-    fi
-}
+source "$project_dir/scripts/lib-device-access.sh"
 run_command modprobe uinput
 run_command install -m 0644 "$project_dir/data/71-mx4-input.rules" /etc/udev/rules.d/71-mx4-input.rules
 run_command udevadm control --reload-rules
