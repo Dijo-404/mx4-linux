@@ -4,6 +4,32 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-22
+
+Bug-fix release after a full audit of the application, installer and documentation.
+
+### Changed
+
+- Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+Grave and Alt+F4, now need `/dev/uinput` access even when wtype is installed. Niri ignores wtype input for its own key bindings, so on Niri these shortcuts did nothing but were reported as completed; without access they now report an error. Run `scripts/install-input-access.sh`, or use a Niri or **Run command** step instead.
+- `mx4-linux gui --demo` starts from default settings, never reads or writes your own configuration, and discards changes on exit.
+- The context selector lists only General and applications with an active profile. Before, choosing another application there changed the buttons for every application.
+- `setup.sh` always uses pip, so the distribution's evdev, D-Bus and GObject packages are reused instead of compiled.
+
+### Fixed
+
+- Haptics: Actions Ring pulses come back by themselves after a failed pulse or after you raise the strength from 0, and "Action selected" pulses are no longer dropped.
+- Haptics: **Apply** always writes the value you see, Enter in the number box applies it, and unsaved values are marked. Playing a waveform at strength 0 explains why nothing happens.
+- The battery check every 30 seconds no longer blocks the controls or interrupts a slider.
+- SmartShift: changing the threshold in free spin is refused with a clear message, and profiles and remembered settings no longer stop at that step.
+- Remembered settings that the mouse lost during sleep or a power cycle are applied again while mouse integration runs.
+- Mouse integration survives one lost reply from the mouse, resumes after a failed computer switch, and Home shows its real state after **Disable**.
+- A damaged `desktop.json` is explained in the window, and integration resumes once the file is repaired. A damaged `remembered.json` no longer makes successful changes look failed.
+- Shift shortcuts type the shifted character.
+- Actions Ring: groups near a screen edge stay open while you move to an item, and tiny pointer movements no longer cancel a keyboard selection.
+- 3D view: touchpad zoom is gradual, page changes no longer freeze the window, and the Home animation stops while the window is unfocused.
+- Renaming or deleting a routine also updates application profiles, so saving no longer fails.
+- Running the installer again starts the login service again when autostart is enabled.
+
 ## [0.2.0] — 2026-12-21
 
 First public release, in early development. Tested on Arch Linux with Niri / Wayland and an MX Master 4 on a Bolt receiver.
@@ -55,5 +81,6 @@ First public release, in early development. Tested on Arch Linux with Niri / Way
 - Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
 - Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...main
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...main
+[0.2.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Dijo-404/mx4-linux/releases/tag/v0.2.0

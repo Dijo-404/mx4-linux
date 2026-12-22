@@ -1,6 +1,6 @@
 # Installation
 
-MX4 Linux supports a one-command installer, source installation and a self-contained npm package that launches the native Python/GTK application. Version 0.2.0 is the first GitHub release; its page carries the Python wheel, source archive, npm archive and `SHA256SUMS`. Nothing is published to PyPI or the npm registry. The validated environment is Arch Linux with Python 3.14, GTK 4.24, Libadwaita 1.10 and Niri / Wayland. Other distributions need equivalent packages and remain unverified.
+MX4 Linux supports a one-command installer, source installation and a self-contained npm package that launches the native Python/GTK application. Each GitHub release page carries the Python wheel, source archive, npm archive and `SHA256SUMS`. Nothing is published to PyPI or the npm registry. The validated environment is Arch Linux with Python 3.14, GTK 4.24, Libadwaita 1.10 and Niri / Wayland. Other distributions need equivalent packages and remain unverified.
 
 ## One-command install
 
