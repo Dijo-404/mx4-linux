@@ -1,16 +1,11 @@
-.venv/
-.tools/
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-build/
+target/
 dist/
-node_modules/
-*.tgz
-.ruff_cache/
 evidence/artifacts/
 evidence/*.png
 /videos
 
-target/
+# Left by a 0.2 checkout; safe to delete.
+.venv/
+.tools/
+*.egg-info/
+__pycache__/
