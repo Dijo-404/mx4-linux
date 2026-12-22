@@ -3,13 +3,14 @@
 //! It builds and routes widgets only. Every change of the mouse or of a file goes through
 //! [`Window`]; no animation performs device I/O.
 
-#![allow(dead_code, unused_variables, reason = "skeleton")]
-
 mod appearance;
 mod connect;
 mod context;
 mod home;
+mod inspectors;
 mod pages;
+#[cfg(test)]
+mod tests;
 mod workspace;
 
 use std::cell::{Cell, RefCell};
@@ -17,12 +18,14 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::glib;
-use mx4_core::config::Config;
+use gtk::accessible::Property;
+use gtk::{glib, pango};
+use mx4_core::config::{Config, resolve_config};
+use mx4_core::gltf::View;
 
 use crate::controller::Controller;
 use crate::route::{Route, Target};
-use crate::widgets;
+use crate::widgets::{self, button, label};
 use crate::window::Window;
 
 pub use connect::Disconnected;
@@ -49,7 +52,8 @@ pub struct Shell {
     pub toolbar: adw::ToolbarView,
     pub header: adw::HeaderBar,
     stack: gtk::Stack,
-    /// The device page: a workspace or a page about connecting.
+    /// The device page: a workspace or a page about connecting. Disabled while a job about the
+    /// mouse or a file runs or waits.
     pub controls: gtk::Box,
     /// The body of the actions page and of the profiles page, filled by the window.
     pub actions_box: gtk::Box,
@@ -57,20 +61,25 @@ pub struct Shell {
 
     back: gtk::Button,
     heading: gtk::Label,
+    /// Pauses all drawings of the mouse while it is pressed.
+    pause: gtk::ToggleButton,
+    /// Shortcuts to pages, hidden in a narrow window.
+    utility_buttons: [gtk::Button; 3],
+    menu: gtk::MenuButton,
     home: home::Home,
     context: context::ContextBar,
     /// The device page of an awake mouse, rebuilt with every scan.
     workspace: RefCell<Option<Rc<workspace::Workspace>>>,
-    connect: RefCell<Option<connect::ConnectPage>>,
+    connect: RefCell<Option<Rc<connect::ConnectPage>>>,
+    /// The page pose of the last workspace.
+    pose: Cell<View>,
     /// The switches of the application page; those of a workspace are in the workspace.
-    preferences: RefCell<Vec<pages::PreferenceRow>>,
+    preferences: Vec<pages::PreferenceRow>,
 
     /// The application whose assignments the workspace shows; `None` for General.
     context_app: RefCell<Option<String>>,
     /// The window is narrower than 760 pixels.
     narrow: Cell<bool>,
-    /// The user's own pause; the system setting counts as well.
-    motion_enabled: Cell<bool>,
     provider: gtk::CssProvider,
     /// Handlers on objects that outlive the window, disconnected by [`Self::close`].
     global_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
@@ -85,21 +94,73 @@ impl glib::clone::Downgrade for Shell {
     }
 }
 
+/// A handler that calls the window. The window owns its widgets, so it is held weakly.
+fn with_window<F: Fn(&Window) + 'static>(
+    window: &Weak<Window>,
+    action: F,
+) -> impl Fn() + 'static + use<F> {
+    let window = window.clone();
+    move || {
+        if let Some(window) = window.upgrade() {
+            action(&window);
+        }
+    }
+}
+
+fn link_to(window: &Weak<Window>, route: Route) -> impl Fn() + 'static + use<> {
+    with_window(window, move |window| window.navigate(route))
+}
+
+/// Columns stand side by side unless the window is narrow.
+fn orientation(narrow: bool) -> gtk::Orientation {
+    if narrow {
+        gtk::Orientation::Vertical
+    } else {
+        gtk::Orientation::Horizontal
+    }
+}
+
+fn narrow_breakpoint() -> adw::Breakpoint {
+    let (kind, unit) = (
+        adw::BreakpointConditionLengthType::MaxWidth,
+        adw::LengthUnit::Px,
+    );
+    adw::Breakpoint::new(adw::BreakpointCondition::new_length(kind, 759.0, unit))
+}
+
+/// Pages with shortcuts in the header and in its menu.
+const UTILITIES: [(Route, &str); 3] = [
+    (Route::SmartActions, "view-list-ordered-symbolic"),
+    (Route::Ring, "view-grid-symbolic"),
+    (Route::Application, "emblem-system-symbolic"),
+];
+
 impl Shell {
     pub fn new(parts: ShellParts) -> Rc<Self> {
+        let window = &parts.window.clone();
+        let config = parts.controller.config();
+        let (application, preferences) = pages::application(window, config.as_deref());
+        let home = home::Home::new(window, &parts.controller, parts.demo);
+        let stack = gtk::Stack::builder()
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(200)
+            .build();
+        stack.add_named(&home.page, Some(Route::Home.page()));
+        stack.add_named(&application, Some(Route::Application.page()));
+        let configuration = pages::configuration(
+            parts.demo,
+            &parts.controller.store.path,
+            &parts.profiles,
+            &parts.remembered,
+        );
+        stack.add_named(&configuration, Some(Route::Configuration.page()));
+        stack.add_named(&pages::guide(window), Some(Route::Guide.page()));
         let shell = Rc::new_cyclic(|this| Self {
             this: this.clone(),
-            window: parts.window,
-            widget: parts.widget,
-            controller: parts.controller,
-            demo: parts.demo,
             toolbar: adw::ToolbarView::new(),
             header: adw::HeaderBar::new(),
-            stack: gtk::Stack::builder()
-                .vexpand(true)
-                .transition_type(gtk::StackTransitionType::Crossfade)
-                .transition_duration(200)
-                .build(),
+            stack,
             controls: gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .hexpand(true)
@@ -107,62 +168,156 @@ impl Shell {
                 .build(),
             actions_box: widgets::page_box(18, 24),
             profile_controls: gtk::Box::new(gtk::Orientation::Vertical, 24),
-            back: gtk::Button::from_icon_name("go-previous-symbolic"),
-            heading: widgets::label("MX4 Linux", Some("mx4-heading")),
-            home: home::Home::default(),
-            context: context::ContextBar::default(),
+            back: button(
+                "Back",
+                Some("go-previous-symbolic"),
+                with_window(window, Window::go_back),
+            ),
+            heading: label("MX4 Linux", Some("mx4-heading")),
+            pause: gtk::ToggleButton::new(),
+            utility_buttons: UTILITIES
+                .map(|(route, icon)| button(route.title(), Some(icon), link_to(window, route))),
+            menu: gtk::MenuButton::builder()
+                .icon_name("open-menu-symbolic")
+                .tooltip_text("Application menu")
+                .build(),
+            home,
+            context: context::ContextBar::new(window),
             workspace: RefCell::default(),
             connect: RefCell::default(),
-            preferences: RefCell::default(),
+            pose: Cell::default(),
+            preferences,
             context_app: RefCell::default(),
             narrow: Cell::default(),
-            motion_enabled: Cell::new(true),
             provider: gtk::CssProvider::new(),
             global_handlers: RefCell::default(),
+            window: parts.window,
+            widget: parts.widget,
+            controller: parts.controller,
+            demo: parts.demo,
         });
         shell.load_style();
-        shell.build(&parts.profiles, &parts.remembered);
+        shell.build_header();
+        shell.build_pages();
+        shell.update_context();
+        shell.sync_motion();
         shell
     }
 
-    /// The header and the pages of the stack.
-    fn build(&self, profiles: &std::path::Path, remembered: &std::path::Path) {
-        // SKELETON: empty pages. The agent adds the header buttons, the menu, the breakpoints and
-        // the build_* functions of the submodules.
-        self.back.connect_clicked(glib::clone!(
+    fn build_header(&self) {
+        self.header.pack_start(&self.back);
+        self.heading.set_wrap(false);
+        self.heading.set_single_line_mode(true);
+        self.heading.set_ellipsize(pango::EllipsizeMode::End);
+        self.heading.set_max_width_chars(30);
+        self.header.pack_start(&self.heading);
+        self.header.set_title_widget(Some(&self.context.header));
+
+        let utilities = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        self.pause.connect_toggled(glib::clone!(
             #[weak(rename_to = shell)]
             self,
-            move |_| {
-                if let Some(window) = shell.window() {
-                    window.go_back();
-                }
-            }
+            move |_| shell.sync_motion()
         ));
-        self.header.pack_start(&self.back);
-        self.header.pack_start(&self.heading);
-        self.toolbar.add_top_bar(&self.header);
-        for route in [
-            Route::Home,
-            Route::Application,
-            Route::Configuration,
-            Route::Guide,
-        ] {
-            let page = widgets::page_box(18, 24);
-            page.append(&widgets::label(route.title(), Some("mx4-heading")));
-            self.stack
-                .add_named(&widgets::clamped(&page, 760), Some(route.page()));
+        utilities.append(&self.pause);
+        let menu = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .margin_start(8)
+            .margin_end(8)
+            .margin_top(8)
+            .margin_bottom(8)
+            .build();
+        for ((route, _), shortcut) in UTILITIES.into_iter().zip(&self.utility_buttons) {
+            utilities.append(shortcut);
+            let open = glib::clone!(
+                #[weak(rename_to = shell)]
+                self,
+                move || {
+                    shell.menu.popdown();
+                    if let Some(window) = shell.window() {
+                        window.navigate(route);
+                    }
+                }
+            );
+            menu.append(&button(route.title(), None, open));
         }
-        self.stack
-            .add_named(&self.controls, Some(Route::Buttons.page()));
+        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let quit = |window: &Window| window.request_quit(false);
+        let quit = button("Quit MX4 Linux", None, with_window(&self.window, quit));
+        quit.set_tooltip_text(Some("Stop mouse integration and quit · Ctrl+Q"));
+        menu.append(&quit);
+        self.menu
+            .update_property(&[Property::Label("Application menu")]);
+        self.menu
+            .set_popover(Some(&gtk::Popover::builder().child(&menu).build()));
+        utilities.append(&self.menu);
+        self.header.pack_end(&utilities);
+        self.header.pack_end(&self.home.add_device);
+        self.toolbar.add_top_bar(&self.header);
+    }
+
+    /// The other pages of the stack, and the reactions to a changed width or choice.
+    fn build_pages(&self) {
+        let device = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        device.append(&self.context.bar);
+        device.append(&self.controls);
+        self.stack.add_named(&device, Some(Route::Buttons.page()));
+        self.actions_box.append(&label(
+            "Your shortcuts, one gesture away",
+            Some("mx4-heading"),
+        ));
+        self.actions_box.append(&label(
+            "Customize the ring and build local routines. Selecting or editing an action never runs it.",
+            Some("mx4-subtle"),
+        ));
         self.stack.add_named(
             &widgets::clamped(&self.actions_box, 760),
             Some(Route::Ring.page()),
         );
+        let profiles = widgets::page_box(18, 24);
+        profiles.append(&label("A setup for every task", Some("mx4-heading")));
+        profiles.append(&label(
+            "Save confirmed hardware settings for this mouse. Button shortcuts and ring positions are configured separately.",
+            Some("mx4-subtle"),
+        ));
+        profiles.append(&self.profile_controls);
         self.stack.add_named(
-            &widgets::clamped(&self.profile_controls, 760),
+            &widgets::clamped(&profiles, 760),
             Some(Route::Profiles.page()),
         );
-        self.toolbar.set_content(Some(&self.stack));
+
+        let responsive = adw::BreakpointBin::builder()
+            .child(&self.stack)
+            .width_request(280)
+            .height_request(280)
+            .build();
+        let narrow = narrow_breakpoint();
+        narrow.connect_apply(glib::clone!(
+            #[weak(rename_to = shell)]
+            self,
+            move |_| shell.set_narrow(true)
+        ));
+        narrow.connect_unapply(glib::clone!(
+            #[weak(rename_to = shell)]
+            self,
+            move |_| shell.set_narrow(false)
+        ));
+        responsive.add_breakpoint(narrow);
+        self.toolbar.set_content(Some(&responsive));
+
+        self.home.selector.connect_selected_notify(glib::clone!(
+            #[weak(rename_to = shell)]
+            self,
+            move |_| shell.device_selected()
+        ));
+        for dropdown in &self.context.dropdowns {
+            dropdown.connect_selected_notify(glib::clone!(
+                #[weak(rename_to = shell)]
+                self,
+                move |dropdown| shell.context_changed(dropdown)
+            ));
+        }
     }
 
     /// `None` only while the window is built or after it is gone.
@@ -174,6 +329,11 @@ impl Shell {
         self.workspace.borrow().clone()
     }
 
+    /// A job runs or a hardware job waits for the listener.
+    fn working(&self) -> bool {
+        !self.controls.get_sensitive()
+    }
+
     /// The application of the assignments shown, `None` for General.
     pub fn context_app(&self) -> Option<String> {
         self.context_app.borrow().clone()
@@ -182,8 +342,9 @@ impl Shell {
     /// The assignments that the workspace shows and edits, or `None` while `desktop.json` cannot
     /// be read: then the pages show the native functions and preserve the invalid file.
     pub fn effective_config(&self) -> Option<Config> {
-        crate::not_ported("Shell::effective_config");
-        self.controller.config().map(|config| (*config).clone())
+        let config = self.controller.config()?;
+        // The document in memory is valid, so this cannot fail.
+        resolve_config(&config, self.context_app().as_deref(), true).ok()
     }
 
     /// Whether the present workspace has an inspector for it.
@@ -194,37 +355,51 @@ impl Shell {
 
     /// Show the window's route and target: page, heading, callouts, inspector.
     pub fn update_route(&self) {
-        // SKELETON: only the page and the heading.
         let Some(window) = self.window() else { return };
         let route = window.route();
         self.back.set_visible(route != Route::Home);
+        self.home.add_device.set_visible(route == Route::Home);
         self.heading.set_text(if route.is_device() {
             "MX Master 4"
         } else {
             route.title()
         });
         self.stack.set_visible_child_name(route.page());
-    }
-
-    /// Show changed values and assignments without a rebuild.
-    pub fn update_readback(&self) {
-        crate::not_ported("Shell::update_readback");
+        self.sync_context_reveal();
+        self.update_workspace(&window);
     }
 
     /// `desktop.json` could be read: enable the preferences and show their values.
     pub fn config_loaded(&self) {
-        crate::not_ported("Shell::config_loaded");
+        let Some(config) = self.controller.config() else {
+            return;
+        };
+        for row in &self.preferences {
+            row.widget.set_sensitive(true);
+        }
+        self.sync_local_preferences();
+        self.apply_appearance(appearance::preferred(Some(&config)));
     }
 
     /// Show the saved preferences again, after a change that was refused.
     pub fn sync_local_preferences(&self) {
-        crate::not_ported("Shell::sync_local_preferences");
+        let Some(config) = self.controller.config() else {
+            return;
+        };
+        for row in &self.preferences {
+            row.sync(&config);
+        }
+        if let Some(workspace) = self.workspace() {
+            for row in &workspace.inspectors.preferences {
+                row.sync(&config);
+            }
+        }
     }
 
     /// Disconnect from everything that outlives the window and stop its drawings.
     pub fn close(&self) {
         self.clear_workspace();
-        self.connect.take();
+        self.home.picture.dispose_art();
         for (object, handler) in self.global_handlers.take() {
             object.disconnect(handler);
         }
