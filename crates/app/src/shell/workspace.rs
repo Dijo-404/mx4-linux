@@ -1,5 +1,3 @@
-//! The device page of an awake mouse: sidebar, artwork with callouts, and the inspectors.
-
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -17,18 +15,15 @@ use crate::window::Window;
 use super::inspectors::Inspectors;
 use super::{Shell, link_to, with_window};
 
-/// The widgets of one build. Dropping it stops the artwork.
 pub(super) struct Workspace {
     pub art: MouseView,
     pub split: adw::OverlaySplitView,
     pub sidebar: gtk::Revealer,
     nav: Vec<(Route, gtk::Button)>,
-    /// The pages when the window is too narrow for the sidebar.
     pub compact_nav: gtk::DropDown,
     compact_handler: glib::SignalHandlerId,
     pub notice: gtk::Label,
     pub battery: gtk::Label,
-    /// Animates the illustration only.
     pub preview: gtk::Button,
     pub title: gtk::Label,
     pub inspectors: Inspectors,
@@ -46,7 +41,6 @@ impl Drop for Workspace {
     }
 }
 
-/// A row of the sidebar. The marker is decoration.
 fn nav_button(title: &str, marker: &str, clicked: impl Fn() + 'static) -> gtk::Button {
     let item = button(title, None, clicked);
     let content = gtk::Box::new(gtk::Orientation::Horizontal, 9);
@@ -59,8 +53,6 @@ fn nav_button(title: &str, marker: &str, clicked: impl Fn() + 'static) -> gtk::B
 }
 
 impl Shell {
-    /// Build the page of the shown mouse into `controls`. The artwork keeps its present pose
-    /// instead of repeating the page turn.
     pub fn build_workspace(&self) {
         let Some((window, device)) = self
             .window()
@@ -164,8 +156,6 @@ impl Shell {
             .enable_show_gesture(false)
             .content(&content)
             .build();
-        // Backdrop and Escape dismissal in narrow mode must update the state at once, just like
-        // the explicit Back button of the inspector.
         split.connect_show_sidebar_notify(glib::clone!(
             #[strong(rename_to = window)]
             self.window,
@@ -229,8 +219,6 @@ impl Shell {
         (sidebar, nav)
     }
 
-    /// Forget the workspace or the page about connecting. The window removes its widgets from
-    /// `controls`.
     pub fn clear_workspace(&self) {
         if let Some(workspace) = self.workspace.take() {
             self.pose.set(workspace.art.picture().view());
@@ -238,7 +226,6 @@ impl Shell {
         self.connect.take();
     }
 
-    /// Move the keyboard focus into the inspector that was opened.
     pub fn focus_inspector(&self) {
         if let Some(workspace) = self.workspace() {
             let stack = &workspace.inspectors.stack;
@@ -246,7 +233,6 @@ impl Shell {
         }
     }
 
-    /// The device page follows the route and the target of the window.
     pub(super) fn update_workspace(&self, window: &Window) {
         let (Some(workspace), Some(device)) = (self.workspace(), window.current()) else {
             return;
@@ -293,9 +279,7 @@ impl Shell {
         let split = &workspace.split;
         let show = settings || target.is_some();
         if split.width() == 0 {
-            // A rebuild can enter a selected inspector before its first allocation. Set the split
-            // state while it is hidden, so that its reveal animation cannot divide a zero-sized
-            // content area.
+            // libadwaita divides by the width when it reveals the sidebar of a view without a size.
             let visible = split.get_visible();
             split.set_visible(false);
             split.set_show_sidebar(show);
@@ -314,7 +298,6 @@ impl Shell {
         }
     }
 
-    /// The inspector and the compact pages replace the sidebar.
     pub(super) fn sync_sidebar(&self) {
         if let (Some(workspace), Some(window)) = (self.workspace(), self.window()) {
             let room = !self.narrow.get() && window.selected_target().is_none();
@@ -338,7 +321,6 @@ impl Shell {
         workspace.art.set_targets(callouts, target.as_deref(), view);
     }
 
-    /// The labels on the mouse for the present page, with their assignments and values.
     fn callouts(&self, window: &Window, device: &Device, workspace: &Workspace) -> Vec<Callout> {
         let callout = |target: Target, label: String, anchor, offset| {
             workspace.has(target).then(|| Callout {
@@ -426,7 +408,6 @@ impl Shell {
         }
     }
 
-    /// Show changed values and assignments without a rebuild.
     pub fn update_readback(&self) {
         let shown = self.window().zip(self.workspace());
         if let Some((window, workspace)) = shown
@@ -443,7 +424,6 @@ impl Shell {
     }
 }
 
-/// The local assignment of a button.
 fn assigned_label(config: &Config, cid: u16) -> Option<String> {
     if config.ring_button == Some(cid) {
         return Some("Show Actions Ring".to_owned());
@@ -452,7 +432,6 @@ fn assigned_label(config: &Config, cid: u16) -> Option<String> {
     Some(action.label.clone())
 }
 
-/// The function that the mouse itself reports for a button.
 fn native_label(device: &Device, cid: u16) -> &str {
     let own = Target::Button(cid).title();
     let Some(setting) = device.setting("reprogrammable-keys") else {
@@ -465,7 +444,6 @@ fn native_label(device: &Device, cid: u16) -> &str {
     if mapped == i64::from(cid) {
         return own;
     }
-    // A label that only repeats the number says nothing.
     super::inspectors::key_choices(setting, cid)
         .and_then(|key| key.choices.iter().find(|choice| choice.value == mapped))
         .map(|choice| choice.label.as_str())

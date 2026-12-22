@@ -1,8 +1,3 @@
-//! The frame of the window: header, pages, the workspace around the mouse and its inspectors.
-//!
-//! It builds and routes widgets only. Every change of the mouse or of a file goes through
-//! [`Window`]; no animation performs device I/O.
-
 mod appearance;
 mod connect;
 mod context;
@@ -30,13 +25,11 @@ use crate::window::Window;
 
 pub use connect::Disconnected;
 
-/// What the shell is built from. The window does not exist yet: `window` upgrades only later.
 pub struct ShellParts {
     pub window: Weak<Window>,
     pub widget: adw::ApplicationWindow,
     pub controller: Rc<Controller>,
     pub demo: bool,
-    /// Shown on the configuration page.
     pub profiles: PathBuf,
     pub remembered: PathBuf,
 }
@@ -44,7 +37,6 @@ pub struct ShellParts {
 pub struct Shell {
     this: Weak<Self>,
     window: Weak<Window>,
-    /// The window's widget, for its style classes.
     widget: adw::ApplicationWindow,
     controller: Rc<Controller>,
     demo: bool,
@@ -52,40 +44,28 @@ pub struct Shell {
     pub toolbar: adw::ToolbarView,
     pub header: adw::HeaderBar,
     stack: gtk::Stack,
-    /// The device page: a workspace or a page about connecting. Disabled while a job about the
-    /// mouse or a file runs or waits.
     pub controls: gtk::Box,
-    /// The body of the actions page and of the profiles page, filled by the window.
     pub actions_box: gtk::Box,
     pub profile_controls: gtk::Box,
 
     back: gtk::Button,
     heading: gtk::Label,
-    /// Pauses all drawings of the mouse while it is pressed.
     pause: gtk::ToggleButton,
-    /// Shortcuts to pages, hidden in a narrow window.
     utility_buttons: [gtk::Button; 3],
     menu: gtk::MenuButton,
     home: home::Home,
     context: context::ContextBar,
-    /// The device page of an awake mouse, rebuilt with every scan.
     workspace: RefCell<Option<Rc<workspace::Workspace>>>,
     connect: RefCell<Option<Rc<connect::ConnectPage>>>,
-    /// The page pose of the last workspace.
     pose: Cell<View>,
-    /// The switches of the application page; those of a workspace are in the workspace.
     preferences: Vec<pages::PreferenceRow>,
 
-    /// The application whose assignments the workspace shows; `None` for General.
     context_app: RefCell<Option<String>>,
-    /// The window is narrower than 760 pixels.
     narrow: Cell<bool>,
     provider: gtk::CssProvider,
-    /// Handlers on objects that outlive the window, disconnected by [`Self::close`].
     global_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
 }
 
-/// Lets `glib::clone!` capture `self` weakly in methods that take `&self`.
 impl glib::clone::Downgrade for Shell {
     type Weak = Weak<Self>;
 
@@ -94,7 +74,6 @@ impl glib::clone::Downgrade for Shell {
     }
 }
 
-/// A handler that calls the window. The window owns its widgets, so it is held weakly.
 fn with_window<F: Fn(&Window) + 'static>(
     window: &Weak<Window>,
     action: F,
@@ -111,7 +90,6 @@ fn link_to(window: &Weak<Window>, route: Route) -> impl Fn() + 'static + use<> {
     with_window(window, move |window| window.navigate(route))
 }
 
-/// Columns stand side by side unless the window is narrow.
 fn orientation(narrow: bool) -> gtk::Orientation {
     if narrow {
         gtk::Orientation::Vertical
@@ -128,7 +106,6 @@ fn narrow_breakpoint() -> adw::Breakpoint {
     adw::Breakpoint::new(adw::BreakpointCondition::new_length(kind, 759.0, unit))
 }
 
-/// Pages with shortcuts in the header and in its menu.
 const UTILITIES: [(Route, &str); 3] = [
     (Route::SmartActions, "view-list-ordered-symbolic"),
     (Route::Ring, "view-grid-symbolic"),
@@ -257,7 +234,6 @@ impl Shell {
         self.toolbar.add_top_bar(&self.header);
     }
 
-    /// The other pages of the stack, and the reactions to a changed width or choice.
     fn build_pages(&self) {
         let device = gtk::Box::new(gtk::Orientation::Vertical, 0);
         device.append(&self.context.bar);
@@ -320,7 +296,6 @@ impl Shell {
         }
     }
 
-    /// `None` only while the window is built or after it is gone.
     fn window(&self) -> Option<Rc<Window>> {
         self.window.upgrade()
     }
@@ -329,31 +304,24 @@ impl Shell {
         self.workspace.borrow().clone()
     }
 
-    /// A job runs or a hardware job waits for the listener.
     fn working(&self) -> bool {
         !self.controls.get_sensitive()
     }
 
-    /// The application of the assignments shown, `None` for General.
     pub fn context_app(&self) -> Option<String> {
         self.context_app.borrow().clone()
     }
 
-    /// The assignments that the workspace shows and edits, or `None` while `desktop.json` cannot
-    /// be read: then the pages show the native functions and preserve the invalid file.
     pub fn effective_config(&self) -> Option<Config> {
         let config = self.controller.config()?;
-        // The document in memory is valid, so this cannot fail.
         resolve_config(&config, self.context_app().as_deref(), true).ok()
     }
 
-    /// Whether the present workspace has an inspector for it.
     pub fn has_target(&self, target: Target) -> bool {
         self.workspace()
             .is_some_and(|workspace| workspace.has(target))
     }
 
-    /// Show the window's route and target: page, heading, callouts, inspector.
     pub fn update_route(&self) {
         let Some(window) = self.window() else { return };
         let route = window.route();
@@ -369,7 +337,6 @@ impl Shell {
         self.update_workspace(&window);
     }
 
-    /// `desktop.json` could be read: enable the preferences and show their values.
     pub fn config_loaded(&self) {
         let Some(config) = self.controller.config() else {
             return;
@@ -381,7 +348,6 @@ impl Shell {
         self.apply_appearance(appearance::preferred(Some(&config)));
     }
 
-    /// Show the saved preferences again, after a change that was refused.
     pub fn sync_local_preferences(&self) {
         let Some(config) = self.controller.config() else {
             return;
@@ -396,7 +362,6 @@ impl Shell {
         }
     }
 
-    /// Disconnect from everything that outlives the window and stop its drawings.
     pub fn close(&self) {
         self.clear_workspace();
         self.home.picture.dispose_art();

@@ -1,5 +1,3 @@
-//! The home page: the mouse's card, the integration switch and the ways into the settings.
-
 use std::cell::Cell;
 use std::rc::{Rc, Weak};
 
@@ -16,14 +14,11 @@ use crate::window::Window;
 
 use super::{Shell, link_to, with_window};
 
-/// Its widgets that change later.
 pub(super) struct Home {
     pub page: gtk::ScrolledWindow,
-    /// Shown in the header.
     pub add_device: gtk::Button,
     pub picture: ModelPicture,
     grid: gtk::Box,
-    /// The one dark surface: a product "terminal" with a status line and key hints.
     pub card: gtk::Box,
     pub name: gtk::Label,
     pub battery: gtk::Label,
@@ -31,18 +26,14 @@ pub(super) struct Home {
     pub integration: gtk::Label,
     pub empty: gtk::Label,
 
-    /// Choosing between several mice.
     pub chooser: gtk::Box,
     pub selector: gtk::DropDown,
-    /// The program, not the user, changes the selection.
     selecting: Cell<bool>,
 
-    /// The message of the controller and the switch of the integration.
     pub status: gtk::Label,
     pub toggle: gtk::Button,
 }
 
-/// One line that is cut off at the end.
 fn line(text: &str, style: &str) -> gtk::Label {
     let line = label(text, Some(style));
     line.set_wrap(false);
@@ -75,12 +66,11 @@ impl Home {
         let picture = ModelPicture::new(true);
         picture.set_filename("overview.png");
         let status = label("", Some("mx4-prompt-token"));
-        status.set_max_width_chars(24); // Natural width must not widen the home column.
+        status.set_max_width_chars(24);
         let toggle = gtk::Button::builder()
             .label("Enable")
             .valign(gtk::Align::Center)
             .build();
-        // Not `css_classes`, which would replace `text-button` of GTK.
         toggle.add_css_class("mx4-secondary");
         toggle.connect_clicked(glib::clone!(
             #[weak]
@@ -149,7 +139,6 @@ impl Home {
         status.append(&self.integration);
         card.append(&status);
         let hints = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-        hints.add_css_class("mx4-hints");
         for (key, action) in [("drag", "rotate"), ("scroll", "zoom")] {
             let pair = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             pair.append(&label(key, Some("mx4-key")));
@@ -178,13 +167,11 @@ impl Home {
         card.append(&hints);
     }
 
-    /// The column beside the card.
     fn note(&self, window: &Weak<Window>, demo: bool) -> gtk::Box {
         let note = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(20)
             .valign(gtk::Align::Center)
-            .css_classes(["mx4-home-note"])
             .build();
         let eyebrow = if demo {
             "[ preview ]  simulated device"
@@ -200,10 +187,9 @@ impl Home {
         lede.set_max_width_chars(38);
         note.append(&lede);
 
-        // Every local action depends on mouse integration, so its switch lives on Home.
         let integration = gtk::Box::builder()
             .spacing(12)
-            .css_classes(["mx4-prompt", "mx4-integration"])
+            .css_classes(["mx4-prompt"])
             .build();
         let copy = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -217,7 +203,6 @@ impl Home {
         integration.append(&self.toggle);
         note.append(&integration);
 
-        // Equal halves keep both edges flush with the shortcut list below.
         let actions = gtk::Box::builder().spacing(12).homogeneous(true).build();
         let start = button("Customize mouse", None, link_to(window, Route::Buttons));
         start.add_css_class("suggested-action");
@@ -262,14 +247,12 @@ impl Home {
             .set_tooltip_text(narrow.then_some("Add device"));
         self.grid.set_orientation(super::orientation(narrow));
         self.grid.set_spacing(if narrow { 32 } else { 48 });
-        // 400px keeps the card wide enough for its status line once the note column grows taller.
         let (width, height) = if narrow { (280, 260) } else { (400, 330) };
         self.picture.set_size_request(width, height);
     }
 }
 
 impl Shell {
-    /// The user chose a mouse on the home page.
     pub(super) fn device_selected(&self) {
         let Some(window) = self.window().filter(|_| !self.home.selecting.get()) else {
             return;
@@ -291,7 +274,6 @@ impl Shell {
         self.home.selecting.set(false);
     }
 
-    /// Offer the mice of a scan, if there are several.
     pub fn update_devices(&self, scan: &Scan) {
         let Some(window) = self.window() else { return };
         let names: Vec<_> = scan.devices.iter().map(|d| d.name.as_str()).collect();
@@ -301,7 +283,6 @@ impl Shell {
         self.home.chooser.set_visible(names.len() > 1);
     }
 
-    /// How the shown mouse is connected.
     pub(super) fn connection_summary(&self) -> String {
         if self.demo {
             return "Preview · simulated connection".to_owned();
@@ -315,7 +296,6 @@ impl Shell {
         }
     }
 
-    /// Follow the shown mouse and the state of the integration.
     pub fn update_home(&self) {
         let Some(window) = self.window() else { return };
         let home = &self.home;
@@ -360,13 +340,11 @@ impl Shell {
         };
         home.toggle.set_label(text);
         home.toggle.update_property(&[Property::Label(name)]);
-        // The preview never takes over the buttons.
         let available = active || (!working && window.awake().is_some());
         home.toggle
             .set_sensitive(!self.demo && !self.controller.session.stopping() && available);
     }
 
-    /// The labels on the home card and in the workspace, with a new battery reading.
     pub fn update_battery(&self) {
         let device = self.window().and_then(|window| window.current());
         let battery = device.and_then(|device| device.battery.battery.clone());

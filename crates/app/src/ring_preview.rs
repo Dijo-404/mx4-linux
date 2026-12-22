@@ -1,5 +1,3 @@
-//! Accessible diagram of the ring assignments for the editor, with finite native motion.
-
 use std::f64::consts::PI;
 
 use gtk::glib;
@@ -9,15 +7,11 @@ use mx4_core::config::Config;
 
 use crate::mouse_view::{animations_enabled, monotonic};
 
-/// The editor diagram keeps its roomier labeled layout; the popup ring is compact.
 const ORBIT_RADIUS: f64 = 116.0;
 const BUTTON_RADIUS: f64 = 26.0;
 const CENTER_RADIUS: f64 = 16.0;
-/// Clears the selection halo (radius + 4) by about 6px around the selected pill.
 const LABEL_GAP: f64 = 12.0;
-/// Top/bottom pills have 6px less padding toward their face than side pills (2px vs 8px).
 const CAPTION_LIFT: f64 = 6.0;
-/// The width for which the diagram asks.
 const NATURAL_WIDTH: i32 = 620;
 
 fn button_center(index: usize) -> (f64, f64) {
@@ -37,7 +31,8 @@ mod imp {
     use crate::mouse_view::{
         Connection, animations_enabled, connect_animations, disconnect, monotonic,
     };
-    use crate::ring::{digit_index, load_style, set_css_class, step_index};
+    use crate::ring::{digit_index, load_style, step_index};
+    use crate::widgets::set_css_class;
 
     pub struct Slot {
         pub button: gtk::Button,
@@ -51,7 +46,6 @@ mod imp {
         pub selection: Transition,
     }
 
-    /// Scale and vertical centre of the diagram for a width.
     struct Scene {
         scale: f64,
         center_y: f64,
@@ -141,7 +135,6 @@ mod imp {
             preview.update_property(&[Property::Label(
                 "Actions Ring assignment preview. Arrow keys or numbers 1 through 8 select; Enter or Space edits the assignment.",
             )]);
-            // Each caption is its face's next sibling, so the style can lift the matching name.
             for (index, slot) in self.slots.iter().enumerate() {
                 slot.button.set_parent(&*preview);
                 slot.label.set_parent(&*preview);
@@ -213,7 +206,6 @@ mod imp {
             if orientation == gtk::Orientation::Horizontal {
                 return (0, NATURAL_WIDTH, -1, -1);
             }
-            // The height follows the scale that the offered width gives.
             let width = [for_size, self.obj().width(), NATURAL_WIDTH]
                 .into_iter()
                 .find(|&width| width > 0);
@@ -233,8 +225,6 @@ mod imp {
                 let (x, y) = (cx + x * scale, cy + y * scale);
                 slot.icon.set_pixel_size(whole(24.0 * scale));
                 allocate_circle(&slot.button, x, y, whole(radius * 2.0));
-                // Like the overlay callout: captions sit on the face's outward side at a fixed
-                // gap, keep their font size and ellipsize rather than wrap.
                 let (minimum, natural, ..) = slot.label.measure(gtk::Orientation::Horizontal, -1);
                 let room = match index {
                     0 | 4 => width - 4.0,
@@ -264,7 +254,6 @@ mod imp {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let (width, height) = (self.obj().width(), self.obj().height());
             let bounds = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
-            // A Cairo error only leaves the decoration out.
             let _ = self.draw(&snapshot.append_cairo(&bounds), width);
             self.parent_snapshot(snapshot);
         }
@@ -283,10 +272,8 @@ mod imp {
 
     impl RingPreview {
         fn scene(&self, width: i32) -> Scene {
-            // Fit the entire scaled scene; keep text readable rather than scaling fonts.
             let scale = self.ring_scale.get().min(f64::from(width.max(1)) / 640.0);
             let outward = BUTTON_RADIUS * scale + LABEL_GAP;
-            // Room above the top caption; the scene is symmetric, so the bottom gets the same.
             let caption = &self.slots[0].label;
             let (_, caption, ..) = caption.measure(gtk::Orientation::Vertical, -1);
             let room = ORBIT_RADIUS * scale + outward + CAPTION_LIFT + f64::from(caption);
@@ -308,7 +295,6 @@ mod imp {
                 let progress = self.motion.get().selection.value(monotonic());
                 cr.set_source_rgba(0.467, 0.675, 0.875, 0.35 + 0.35 * progress);
                 cr.set_line_width(1.5);
-                // Grows outward to radius + 4 so it never crosses the selected caption.
                 let radius = BUTTON_RADIUS * scale + 2.0 + 2.0 * progress;
                 cr.arc(cx + x * scale, center_y + y * scale, radius, 0.0, TAU);
                 cr.stroke()?;
@@ -316,7 +302,6 @@ mod imp {
             Ok(())
         }
 
-        /// Returns whether the key was used.
         pub fn key_pressed(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> bool {
             use gdk::ModifierType as Modifier;
             if modifiers
@@ -335,8 +320,6 @@ mod imp {
                 },
             };
             self.slots[index].button.grab_focus();
-            // Selection stays inside the preview. Native activation (Enter/Space or a click) alone
-            // moves focus to the editor's assignment control.
             self.obj().select(index);
             true
         }
@@ -389,14 +372,12 @@ mod imp {
             self.obj().queue_draw();
         }
 
-        /// Returns whether another frame is needed.
         pub fn tick(&self, now: f64) -> bool {
             self.apply_frame(now);
             let motion = self.motion.get();
             let active = self.obj().is_mapped()
                 && (motion.reveal.active(now) || motion.selection.active(now));
             if !active {
-                // The callback removes itself with its answer.
                 self.tick.take();
             }
             active
@@ -405,17 +386,14 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// Shows the overlay's eight positions without executing the assigned actions.
     pub struct RingPreview(ObjectSubclass<imp::RingPreview>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl RingPreview {
-    /// `on_selected` runs when the user activates a position to edit it.
     pub fn new(config: &Config, on_selected: impl Fn(usize) + 'static) -> Self {
         let preview: Self = glib::Object::new();
-        // The cell of a new object is empty.
         let _ = preview.imp().on_selected.set(Box::new(on_selected));
         preview.update_config(config);
         preview
@@ -443,12 +421,10 @@ impl RingPreview {
         self.queue_resize();
     }
 
-    /// The position being edited.
     pub fn selected(&self) -> Option<usize> {
         self.imp().selected.get()
     }
 
-    /// Mark a position, without calling `on_selected`.
     pub fn select(&self, index: usize) {
         let imp = self.imp();
         if index >= imp.slots.len() {
@@ -464,9 +440,8 @@ impl RingPreview {
         }
         for (position, slot) in imp.slots.iter().enumerate() {
             let selected = position == index;
-            crate::ring::set_css_class(&slot.button, "selected", selected);
-            crate::ring::set_css_class(&slot.label, "selected", selected);
-            // Native button semantics announce the currently edited assignment.
+            crate::widgets::set_css_class(&slot.button, "selected", selected);
+            crate::widgets::set_css_class(&slot.label, "selected", selected);
             let pressed = if selected {
                 gtk::AccessibleTristate::True
             } else {
@@ -479,7 +454,6 @@ impl RingPreview {
     }
 }
 
-/// These tests need a display; see `ring/tests.rs`.
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -489,6 +463,7 @@ mod tests {
     use mx4_core::config::default_config;
 
     use super::*;
+    use crate::mouse_view::tests::set_animations;
     use crate::ring_icons::action_icon;
 
     fn preview() -> (RingPreview, Rc<RefCell<Vec<usize>>>) {
@@ -603,7 +578,6 @@ mod tests {
                 _ => close(caption[2], face[0] - LABEL_GAP),
             });
         }
-        // Equal room above the top caption and below the bottom one.
         let top = bounds(&preview, &slots[0].label)[1];
         let bottom = bounds(&preview, &slots[4].label)[3];
         assert!((top - (preview.height() as f32 - bottom)).abs() <= 1.0);
@@ -639,8 +613,7 @@ mod tests {
     #[gtk::test]
     #[ignore = "needs a display"]
     fn motion_is_finite_and_follows_the_setting_while_mapped() {
-        let settings = gtk::Settings::default().unwrap();
-        settings.set_gtk_enable_animations(true);
+        set_animations(true);
         let (preview, _) = preview();
         let imp = preview.imp();
         assert!(imp.tick.borrow().is_none());
@@ -655,13 +628,13 @@ mod tests {
         assert!(imp.slots.iter().all(|slot| slot.button.opacity() == 1.0));
         preview.select(3);
         assert!(imp.tick.borrow().is_some());
-        settings.set_gtk_enable_animations(false);
+        set_animations(false);
         assert!(imp.tick.borrow().is_none());
         assert!(preview.has_css_class("reduced-motion"));
         assert!(!imp.motion.get().selection.active(monotonic()));
         window.set_visible(false);
-        settings.set_gtk_enable_animations(true);
-        assert!(preview.has_css_class("reduced-motion")); // No longer watched.
+        set_animations(true);
+        assert!(preview.has_css_class("reduced-motion"));
         window.destroy();
     }
 }

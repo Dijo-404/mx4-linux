@@ -1,7 +1,4 @@
-//! The pages of the window and the settings targets on the mouse.
-
-/// A page. Device pages show the mouse; the others are pages of the stack.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Home,
     Buttons,
@@ -18,7 +15,6 @@ pub enum Route {
 }
 
 impl Route {
-    /// In the order of the sidebar.
     pub const DEVICE: [Self; 5] = [
         Self::Buttons,
         Self::Point,
@@ -48,7 +44,6 @@ impl Route {
         }
     }
 
-    /// The name of its child in the window's stack.
     pub fn page(self) -> &'static str {
         match self {
             Self::Home => "home",
@@ -64,7 +59,6 @@ impl Route {
     }
 }
 
-/// What an inspector page edits. The mouse view knows it by [`Target::key`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Button(u16),
@@ -77,7 +71,6 @@ pub enum Target {
 }
 
 impl Target {
-    /// The callout key, and the name of the inspector page.
     pub fn key(self) -> String {
         match self {
             Self::Button(cid) => format!("button:{cid}"),
@@ -102,7 +95,6 @@ impl Target {
         })
     }
 
-    /// The heading of the inspector.
     pub fn title(self) -> &'static str {
         match self {
             Self::Button(cid) => crate::mouse_view::BUTTONS

@@ -1,13 +1,3 @@
-//! Draw every page of the preview into PNG files, for the readme and to compare a change.
-//!
-//! ```sh
-//! gtk4-broadwayd :7 &
-//! GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo run -p mx4-linux --example screenshot -- OUT [light] [narrow]
-//! ```
-//!
-//! It uses no mouse and no files of the user. Broadway draws no OpenGL, so the mouse is the
-//! picture that stands in for the 3D view.
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -39,7 +29,6 @@ const SHOTS: [(&str, Route, Option<Target>); 21] = [
     ("application", Route::Application, None),
     ("configuration", Route::Configuration, None),
     ("guide", Route::Guide, None),
-    // Last, because they also open the editor.
     ("editor-ring", Route::Ring, None),
     ("editor-actions", Route::SmartActions, None),
     ("actions", Route::SmartActions, None),
@@ -65,7 +54,6 @@ fn main() -> Result<()> {
     application.register(gio::Cancellable::NONE)?;
     let setup = Setup::demo()?;
     if light {
-        // In the document, because every scan applies the saved theme.
         setup.desktop.update(|document| {
             document.appearance = Some(Appearance::Light);
             Ok(())
@@ -83,7 +71,6 @@ fn main() -> Result<()> {
             window.select_target(target);
         }
         settle(&window);
-        // The editor is a window of its own, above the control window.
         let control: gtk::Window = window.widget.clone().upcast();
         let editor = gtk::Window::list_toplevels()
             .into_iter()
@@ -106,7 +93,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Let jobs finish and the layout come to rest.
 fn settle(window: &Window) {
     let context = glib::MainContext::default();
     let started = Instant::now();
@@ -117,7 +103,6 @@ fn settle(window: &Window) {
     }
 }
 
-/// Draw the window as it is now; nothing while its layout is about to change.
 fn draw(window: &gtk::Window) -> Option<gdk::Texture> {
     let (width, height) = (window.width() as f32, window.height() as f32);
     let snapshot = gtk::Snapshot::new();

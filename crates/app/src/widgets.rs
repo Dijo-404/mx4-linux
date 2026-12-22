@@ -1,11 +1,8 @@
-//! Small widget builders shared by the window, the shell and the editor.
-
 use adw::prelude::*;
 use gtk::accessible::Property;
 use gtk::glib;
 use gtk::pango;
 
-/// A wrapping, left-aligned label with an optional CSS class.
 pub fn label(text: &str, style: Option<&str>) -> gtk::Label {
     let label = gtk::Label::builder()
         .label(text)
@@ -18,7 +15,6 @@ pub fn label(text: &str, style: Option<&str>) -> gtk::Label {
     label
 }
 
-/// A button named by its text. With an icon, the text becomes the tooltip.
 pub fn button(text: &str, icon: Option<&str>, clicked: impl Fn() + 'static) -> gtk::Button {
     let button = gtk::Button::builder()
         .label(text)
@@ -33,7 +29,6 @@ pub fn button(text: &str, icon: Option<&str>, clicked: impl Fn() + 'static) -> g
     button
 }
 
-/// The vertical body of a page.
 pub fn page_box(spacing: i32, margin: i32) -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -53,7 +48,6 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
         .build()
 }
 
-/// A page of the stack: a scrolled column with a maximum width.
 pub fn clamped(child: &impl IsA<gtk::Widget>, maximum: i32) -> gtk::ScrolledWindow {
     scroll(
         &adw::Clamp::builder()
@@ -63,13 +57,20 @@ pub fn clamped(child: &impl IsA<gtk::Widget>, maximum: i32) -> gtk::ScrolledWind
     )
 }
 
+pub fn set_css_class(widget: &impl IsA<gtk::Widget>, class: &str, present: bool) {
+    if present {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
+    }
+}
+
 pub fn clear(container: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }
 }
 
-/// The strings that a dropdown made by [`bounded_dropdown`] offers.
 pub fn dropdown_strings(dropdown: &gtk::DropDown) -> Vec<glib::GString> {
     let model = dropdown.model().and_downcast::<gtk::StringList>();
     model.map_or_else(Vec::new, |model| {
@@ -79,30 +80,26 @@ pub fn dropdown_strings(dropdown: &gtk::DropDown) -> Vec<glib::GString> {
     })
 }
 
-/// Replace the strings, unless they are the same: a new model resets the selection.
 pub fn set_dropdown_strings(dropdown: &gtk::DropDown, strings: &[&str]) {
+    // A new model resets the selection.
     if !dropdown_strings(dropdown).iter().eq(strings) {
         dropdown.set_model(Some(&gtk::StringList::new(strings)));
     }
 }
 
-/// The selected index, if there is a selection.
 pub fn selected(dropdown: &gtk::DropDown) -> Option<usize> {
     let index = dropdown.selected();
     (index != gtk::INVALID_LIST_POSITION).then_some(index as usize)
 }
 
-/// Select an index, or nothing.
 pub fn select(dropdown: &gtk::DropDown, index: Option<usize>) {
     let index = index.and_then(|index| u32::try_from(index).ok());
     dropdown.set_selected(index.unwrap_or(gtk::INVALID_LIST_POSITION));
 }
 
-/// Bound the closed control while giving the popup room for readable names.
 pub fn bounded_dropdown(strings: &[&str], accessible_name: &str, max_chars: i32) -> gtk::DropDown {
     let dropdown = gtk::DropDown::from_strings(strings);
     dropdown.set_valign(gtk::Align::Center);
-    dropdown.add_css_class("mx4-choice");
     dropdown.set_enable_search(true);
     dropdown.update_property(&[Property::Label(accessible_name)]);
     dropdown.set_factory(Some(&name_factory(max_chars, false)));
@@ -152,14 +149,12 @@ fn name_factory(max_chars: i32, popup: bool) -> gtk::SignalListItemFactory {
     factory
 }
 
-/// The parts of a [`choice_row`]; the editor turns them horizontal.
 pub struct ChoiceRow {
     pub row: adw::PreferencesRow,
     pub body: gtk::Box,
     pub copy: gtk::Box,
 }
 
-/// Use the full inspector width for choices, independently of help text.
 pub fn choice_row(title: &str, subtitle: &str, widget: &impl IsA<gtk::Widget>) -> ChoiceRow {
     let row = adw::PreferencesRow::builder()
         .use_markup(false)
@@ -190,7 +185,6 @@ pub fn choice_row(title: &str, subtitle: &str, widget: &impl IsA<gtk::Widget>) -
     ChoiceRow { row, body, copy }
 }
 
-/// A whole-row link: marker, title, muted detail and arrow.
 pub fn quick_link(
     title: &str,
     detail: &str,
@@ -212,7 +206,6 @@ pub fn quick_link(
     link
 }
 
-/// A navigation row inside a list: the whole row activates, the arrow is decoration.
 pub fn link_row(title: &str, subtitle: &str, activated: impl Fn() + 'static) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .use_markup(false)
@@ -234,7 +227,6 @@ fn arrow() -> gtk::Label {
     arrow
 }
 
-/// What the user answers in [`confirm`].
 pub struct Question<'a> {
     pub heading: &'a str,
     pub body: &'a str,
@@ -242,7 +234,6 @@ pub struct Question<'a> {
     pub confirm: &'a str,
 }
 
-/// Ask before a destructive step. `answered` gets whether the user confirmed.
 pub fn confirm(
     parent: &impl IsA<gtk::Widget>,
     question: &Question,

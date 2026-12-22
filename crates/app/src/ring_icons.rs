@@ -1,5 +1,3 @@
-//! Choose symbolic theme icons from an action's actual steps, not from its editable label.
-
 use std::path::Path;
 
 use mx4_core::config::{Action, Step};

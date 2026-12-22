@@ -1,15 +1,6 @@
-/* Native interpretation of the supplied mono / warm-ink design reference.
- * GTK 4.12 compatible. JetBrains Mono ships with its OFL in assets/fonts.
- *
- * Metrics: every text control is 36px tall and every icon control a 36px
- * square (32px in the header bar). GTK min sizes exclude padding and border,
- * so all buttons carry a 1px border (transparent unless outlined) and filled,
- * outlined and flat variants line up exactly. */
 window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwaita Mono", monospace; }
 .mx4-shell { background: #201d1d; color: #fdfcfc; font-size: 14px; }
 
-/* Controls */
-/* Deliberately low specificity: every class-specific button rule overrides it. */
 .mx4-shell button { min-height: 26px; padding: 4px 14px; border: 1px solid transparent; border-radius: 4px; font-weight: 500; }
 .mx4-shell button.image-button { min-width: 26px; padding: 4px; }
 .mx4-shell dropdown > button { min-height: 26px; padding: 4px 10px; }
@@ -20,8 +11,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell button, .mx4-shell dropdown {
     transition: background-color 160ms cubic-bezier(.2,.8,.2,1), border-color 160ms ease-out, color 160ms ease-out;
 }
-/* Zoom the content within each stable native hit target. Keeping the button
- * allocation unchanged avoids moving neighboring controls or callout anchors. */
 .mx4-shell button:not(.device-card):not(.surface-marker):not(.preview-ring-action):not(.mx4-quick-link) > * {
     transform: scale(1);
     transform-origin: center;
@@ -33,13 +22,11 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .suggested-action { background: #f1eeee; color: #201d1d; box-shadow: none; }
 .mx4-shell .suggested-action:hover { background: #fdfcfc; }
 .mx4-shell .suggested-action:active { background: #d4cece; }
-/* Adwaita's disabled opacity filter would stack on these muted colors. */
 .mx4-shell .suggested-action:disabled { background: #302c2c; color: #9a9898; filter: none; }
 .mx4-shell .mx4-secondary { background: transparent; color: #fdfcfc; border-color: #646262; box-shadow: none; }
 .mx4-shell .mx4-secondary:hover { background: #302c2c; border-color: #9a9898; }
 .mx4-shell .mx4-secondary:active { background: #3a3535; }
 
-/* Header */
 .mx4-shell headerbar { background: #201d1d; border: none; border-bottom: 1px solid #fdfcfc1f; box-shadow: none; padding: 4px 8px; }
 .mx4-shell headerbar button:not(.mx4-secondary) { background: transparent; }
 .mx4-shell headerbar button:not(.mx4-secondary):hover { background: #302c2c; }
@@ -50,7 +37,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-subtle, .mx4-shell .dim-label, .mx4-shell .dimmed { color: #b9b5b5; opacity: 1; }
 .mx4-shell .mx4-context { border-bottom: 1px solid #fdfcfc1f; padding: 10px 18px; background: #201d1d; }
 
-/* Home */
 .mx4-shell .mx4-home { margin-top: 24px; }
 .mx4-shell .mx4-eyebrow { color: #9a9898; font-size: 12px; font-weight: 500; letter-spacing: 0; }
 .mx4-shell .mx4-hero-title { font-size: 38px; font-weight: 700; letter-spacing: -1px; }
@@ -82,7 +68,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell banner button { background: transparent; border-color: #646262; }
 .mx4-shell banner button:hover { background: #3a3535; border-color: #9a9898; }
 
-/* Device workspace */
 .mx4-shell .mx4-sidebar { padding: 20px 12px 16px 16px; border-right: 1px solid #fdfcfc1f; }
 .mx4-shell .mx4-sidebar button { min-height: 22px; padding: 8px 12px; font-weight: 500; background: transparent; box-shadow: none; }
 .mx4-shell .mx4-sidebar button:hover { background: #302c2c; }
@@ -92,7 +77,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-nav-marker { font-size: 12px; font-weight: 400; }
 .mx4-shell .mx4-stage { background: #201d1d; }
 .mx4-shell .mx4-inspector { background: #201d1d; color: #fdfcfc; border-left: 1px solid #fdfcfc26; }
-/* Flat like the headerbar; 8px left padding puts the back icon's ink near the 16px content edge. */
 .mx4-shell .mx4-inspector-header { background: transparent; padding: 12px 16px 12px 8px; border-bottom: 1px solid #fdfcfc1f; }
 .mx4-shell .mx4-inspector-header button { background: transparent; border-color: transparent; }
 .mx4-shell .mx4-inspector-header button:hover { background: #302c2c; }
@@ -106,17 +90,13 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .surface-marker:checked { background: #77acdf33; }
 .mx4-shell .mx4-status { border-top: 1px solid #fdfcfc1f; font-size: 12px; padding-top: 4px; }
 
-/* Editor and lists */
 .mx4-shell.mx4-editor stackswitcher button { border-radius: 4px; min-height: 26px; background: transparent; border-color: #fdfcfc1f; box-shadow: none; }
 .mx4-shell.mx4-editor stackswitcher button:hover { background: #302c2c; }
 .mx4-shell.mx4-editor stackswitcher button:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
 .mx4-shell.mx4-editor .mx4-editor-page { padding: 0; }
 .mx4-shell.mx4-editor .mx4-editor-intro { margin-bottom: 8px; }
-.mx4-shell.mx4-editor .mx4-editor-toolbar { margin-top: 4px; margin-bottom: 4px; }
 .mx4-shell.mx4-editor .error { color: #ffb4a5; }
 .mx4-shell.mx4-editor .card { border-radius: 4px; border: 1px solid #fdfcfc1f; box-shadow: none; }
-/* Lists, rows and fields use the home quick-link ledger instead of Adwaita cards.
- * The app provider outranks the theme, so these short selectors win on Adw 1.4 and later. */
 .mx4-shell preferencesgroup .header .heading, .mx4-shell .mx4-editor-page label.heading { color: #b9b5b5; font-size: 12px; font-weight: 500; }
 .mx4-shell preferencesgroup .header .dim-label, .mx4-shell preferencesgroup .header .dimmed { font-size: 12px; color: #9a9898; }
 .mx4-shell list.boxed-list { background: transparent; color: inherit; border: none; border-top: 1px solid #fdfcfc1f; border-radius: 0; box-shadow: none; }
@@ -126,35 +106,27 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell row.expander list.nested { background: transparent; }
 .mx4-shell list.boxed-list row > box.header { margin-left: 4px; margin-right: 4px; }
 .mx4-shell row.expander list.nested > row > box.header { margin-left: 20px; }
-/* Entry rows pad their text 6px more than action rows; pull them in so nested text lines up. */
 .mx4-shell row.expander list.nested > row.entry > box.header { margin-left: 14px; }
-/* Custom nested rows (choices, nested expanders, help) indent like nested action rows. */
 .mx4-shell.mx4-editor row.expander list.nested > row > box:not(.header) { margin-left: 16px; }
 .mx4-shell row.expander list.nested > row.expander { border-bottom: none; }
-/* Disclosure chevrons stay ink; #77acdf is reserved for focus and selection. */
 .mx4-shell row.expander image.expander-row-arrow, .mx4-shell row.expander:checked image.expander-row-arrow:not(:disabled) { color: #b9b5b5; opacity: 1; }
-/* Adwaita's "row.expander:checked image" also flips collapsed rows nested in an open one.
- * Relies on libadwaita's internal expander node path and its 0.5turn arrow rotation: recheck on Adw 1.4. */
+/* Adwaita also turns the arrows of closed rows inside an open one. */
 .mx4-shell row.expander:not(:checked) > box > list > row.header image.expander-row-arrow:dir(ltr) { -gtk-icon-transform: rotate(0.5turn); }
 .mx4-shell row.expander:not(:checked) > box > list > row.header image.expander-row-arrow:dir(rtl) { -gtk-icon-transform: rotate(-0.5turn); }
-/* Mono check box (editor JSON row); stock check is accent blue and faint in light. */
 .mx4-shell.mx4-editor checkbutton > check { background: transparent; border: 1px solid #787474; border-radius: 4px; box-shadow: none; }
 .mx4-shell.mx4-editor checkbutton:hover > check { border-color: #b9b5b5; }
 .mx4-shell.mx4-editor checkbutton > check:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
 .mx4-shell.mx4-editor checkbutton:focus-visible > check { outline: 2px solid #77acdf; outline-offset: 2px; }
 .mx4-shell list.boxed-list > row.activatable:hover, .mx4-shell row.expander list.nested > row.activatable:hover { background: #2a2626; }
-/* Routine delete: a quiet outlined icon like the other editor controls; red only on hover or focus. */
 .mx4-shell .mx4-editor-page button.mx4-delete { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; min-width: 34px; }
 .mx4-shell .mx4-editor-page button.mx4-delete:hover, .mx4-shell .mx4-editor-page button.mx4-delete:focus-visible { background: #302c2c; color: #ffb4a5; border-color: #ffb4a5; }
 .mx4-shell list.boxed-list > row.activatable:active { background: #302c2c; }
 .mx4-shell list.boxed-list > row:focus-visible, .mx4-shell row.entry:focus-within { outline: 2px solid #77acdf; outline-offset: -2px; }
 .mx4-shell row label.subtitle { color: #b9b5b5; opacity: 1; font-size: 12px; }
 .mx4-shell list.boxed-list .mx4-subtle, .mx4-shell list.boxed-list .dim-label, .mx4-shell list.boxed-list .dimmed { font-size: 12px; }
-/* An empty entry row shows its dimmed title at full size; only the floating subtitle is small. */
 .mx4-shell row.entry label.title { font-size: 14px; }
 .mx4-shell list.boxed-list label.heading { color: inherit; font-size: 14px; font-weight: 400; }
 .mx4-shell list.boxed-list > row.activatable:hover .mx4-arrow { transform: translateX(4px); }
-/* Secondary actions in lists, the inspector and editor pages: outlined like .mx4-secondary. */
 .mx4-shell list.boxed-list button.text-button:not(.suggested-action):not(.destructive-action),
 .mx4-shell .mx4-inspector button.text-button:not(.suggested-action):not(.destructive-action),
 .mx4-shell .mx4-editor-page button.text-button:not(.suggested-action):not(.destructive-action) { background: transparent; color: inherit; border-color: #646262; box-shadow: none; }
@@ -167,7 +139,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell list.boxed-list button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell .mx4-inspector button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell .mx4-editor-page button.text-button:not(.suggested-action):not(.destructive-action):disabled { color: #9a9898; border-color: #fdfcfc1f; filter: none; }
-/* Fields: one outlined surface, never grey inside grey. #777171 keeps 3:1 on both grounds. */
 .mx4-shell list.boxed-list dropdown > button, .mx4-shell .mx4-inspector dropdown > button, .mx4-shell .mx4-editor-page dropdown > button,
 .mx4-shell list.boxed-list entry, .mx4-shell list.boxed-list spinbutton { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; }
 .mx4-shell list.boxed-list dropdown > button:hover, .mx4-shell .mx4-inspector dropdown > button:hover, .mx4-shell .mx4-editor-page dropdown > button:hover,
@@ -176,7 +147,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell list.boxed-list spinbutton > button:hover { background: #302c2c; }
 .mx4-shell spinbutton:focus-within { outline: 2px solid #77acdf; outline-offset: 3px; }
 .mx4-shell row.combo box.suffixes { border: 1px solid #777171; border-radius: 4px; padding: 0 10px; margin-top: 8px; margin-bottom: 8px; }
-/* On-states in mono ink, as in the active sidebar item. #77acdf stays reserved for focus and selection. */
 .mx4-shell switch:checked { background: #f1eeee; }
 .mx4-shell switch:checked > slider { background: #201d1d; }
 .mx4-shell switch:focus-visible { outline: 2px solid #77acdf; outline-offset: 2px; }
@@ -185,7 +155,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell label > selection { background: #77acdf4d; color: #fdfcfc; }
 .mx4-shell .mx4-paths { border-left: 2px solid #646262; padding: 4px 0 4px 12px; }
 
-/* Light */
 .mx4-shell.mx4-light { background: #fdfcfc; color: #201d1d; }
 .mx4-shell.mx4-light headerbar { background: #fdfcfc; color: #201d1d; border-color: #0f00001f; }
 .mx4-shell.mx4-light headerbar button:not(.mx4-secondary):hover { background: #f1eeee; }
@@ -264,7 +233,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-light list.boxed-list dropdown > button:hover, .mx4-shell.mx4-light .mx4-inspector dropdown > button:hover, .mx4-shell.mx4-light .mx4-editor-page dropdown > button:hover,
 .mx4-shell.mx4-light list.boxed-list dropdown > button:checked, .mx4-shell.mx4-light .mx4-inspector dropdown > button:checked, .mx4-shell.mx4-light .mx4-editor-page dropdown > button:checked { background: #f8f7f7; }
 .mx4-shell.mx4-light list.boxed-list spinbutton > button:hover { background: #f1eeee; }
-/* The app forces Adwaita's dark scheme, so the off track and knob need light values. #777171 keeps 3:1. */
 .mx4-shell.mx4-light switch { background: #777171; }
 .mx4-shell.mx4-light switch > slider { background: #fdfcfc; }
 .mx4-shell.mx4-light switch:checked { background: #201d1d; }

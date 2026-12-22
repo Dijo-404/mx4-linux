@@ -1,9 +1,3 @@
-//! Native, demand-rendered GLB product canvas using GTK's own GL context.
-//!
-//! libepoxy is already a GTK dependency and resolves the OpenGL entry points.
-//! Context or model failures are reported to the host, which retains the
-//! static illustration.
-
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
@@ -64,13 +58,10 @@ uniform bool transparent;
 out vec4 color;
 const float PI = 3.14159265359;
 const vec3 KEY = vec3(-0.42, 0.78, 0.46);
-// A Gaussian softbox that widens with roughness while keeping its energy.
 float box(vec3 r, vec3 d, float size, float rough) {
     float w = size*size + rough*rough;
     return exp(-2.0*(1.0-dot(r,normalize(d)))/w) * size*size/w;
 }
-// Procedural photo studio in view space: dark floor, soft ceiling, an overhead
-// key, a right strip and a rear kicker that outlines the silhouette.
 vec3 studio(vec3 r, float rough) {
     float spread = 0.55 + rough;
     vec3 env = mix(vec3(0.03,0.028,0.028), vec3(0.62,0.62,0.64), smoothstep(-spread, spread, r.y));
@@ -80,7 +71,6 @@ vec3 studio(vec3 r, float rough) {
     env += vec3(1.5) * box(r, vec3(-0.30,0.45,-1.0), 0.32, rough);
     return env;
 }
-// Split-sum environment BRDF fit (Karis 2014): no lookup texture required.
 vec2 envBRDF(float rough, float nv) {
     vec4 r = rough*vec4(-1.0,-0.0275,-0.572,0.022) + vec4(1.0,0.0425,1.04,-0.04);
     float a = min(r.x*r.x, exp2(-9.28*nv))*r.x + r.y;
@@ -108,11 +98,9 @@ void main() {
     vec3 f0 = mix(vec3(0.04),albedo,metal);
     vec2 ab = envBRDF(rough, nv);
     float ao = orm.r;
-    // Lagarde's specular occlusion keeps crevices from mirroring the studio.
     float specAO = clamp(pow(nv+ao, exp2(-16.0*rough-1.0)) - 1.0 + ao, 0.0, 1.0);
     vec3 lit = albedo*(1.0-metal)*studio(n,1.0)*ao;
     lit += studio(reflect(-v,n), rough)*(f0*ab.x+ab.y)*specAO;
-    // One crisp direct highlight from the key's direction adds sparkle on gloss.
     vec3 l = normalize(KEY);
     vec3 h = normalize(v+l);
     float a2 = pow(max(rough*rough,0.03),2.0);
@@ -138,15 +126,12 @@ out vec4 color;
 void main() {
     vec2 d = (position-ellipse.xy)/ellipse.zw;
     float r = dot(d,d);
-    // Wide penumbra plus a tighter contact core, premultiplied black.
     color = vec4(0.0,0.0,0.0, 0.16*exp(-r*1.6) + 0.30*exp(-r*7.0));
 }
 ";
 
-/// Embedded textures decoded at the same time.
 const DECODERS: usize = 4;
 
-/// The immutable source model, shared by all canvases.
 fn load_model() -> Result<&'static ModelData<'static>> {
     static MODEL: OnceLock<Result<ModelData<'static>, String>> = OnceLock::new();
     let parse = || ModelData::parse(assets::MODEL, &assets::ANCHORS).map_err(|e| e.to_string());
@@ -156,16 +141,12 @@ fn load_model() -> Result<&'static ModelData<'static>> {
         .map_err(|e| anyhow!("{e}"))
 }
 
-/// GTK's GL contexts share texture objects, so every live renderer uses one decoded
-/// set. The last renderer to release its context deletes it.
 #[derive(Default)]
 struct Textures {
     users: Vec<ModelRenderer>,
     uploaded: BTreeMap<usize, glow::Texture>,
     waiting: Vec<usize>,
-    /// Textures that are not uploaded yet, including those being decoded.
     missing: usize,
-    /// Changes with every new set, so that a decoder of an old set stops.
     generation: u32,
 }
 
@@ -174,7 +155,6 @@ thread_local! {
 }
 
 impl Textures {
-    /// Adds a renderer whose context is set up; the first one starts the decoders.
     fn acquire(user: &ModelRenderer, model: &ModelData) {
         let generation = TEXTURES.with_borrow_mut(|textures| {
             textures.users.push(user.clone());
@@ -203,7 +183,6 @@ impl Textures {
         }
     }
 
-    /// Decodes on worker threads and uploads on this one, until nothing is waiting.
     async fn load(generation: u32) {
         let current = |textures: &Textures| textures.generation == generation;
         while let Some(index) =
@@ -238,7 +217,6 @@ impl Textures {
         }
     }
 
-    /// Removes a renderer; returns the textures that nobody uses any more.
     fn release(user: &ModelRenderer) -> BTreeMap<usize, glow::Texture> {
         TEXTURES.with_borrow_mut(|textures| {
             textures.users.retain(|other| other != user);
@@ -252,7 +230,6 @@ impl Textures {
     }
 }
 
-/// RGBA pixels without padding between the rows.
 struct Image {
     width: i32,
     height: i32,
@@ -301,10 +278,6 @@ struct Multisample {
     size: (i32, i32),
 }
 
-/// Everything that one renderer owns in its GL context.
-///
-/// All methods need that context to be current; that is the only safety
-/// requirement of the GL calls, whose arguments come from the validated model.
 struct Resources {
     gl: glow::Context,
     model: &'static ModelData<'static>,
@@ -321,9 +294,7 @@ struct Resources {
 impl Resources {
     fn new() -> Result<Self> {
         let model = load_model()?;
-        // SAFETY: The library is the one GTK is linked with, so it is initialized already and
-        // the pointers stay valid. Each `epoxy_gl*` symbol is a variable holding a function
-        // pointer, which resolves the real entry point on its first call.
+        // SAFETY: GTK has loaded libepoxy for good; each symbol is a variable with a function pointer.
         let gl = unsafe {
             let epoxy = libloading::Library::new("libepoxy.so.0")?;
             glow::Context::from_loader_function(|name| {
@@ -353,7 +324,7 @@ impl Resources {
 
     fn load(&mut self) -> Result<()> {
         let (gl, model) = (&self.gl, self.model);
-        // SAFETY: See `Resources`.
+        // SAFETY: The caller made the GL context current.
         unsafe {
             let program = link_program(gl, VERTEX_SHADER, FRAGMENT_SHADER)?;
             self.program = Some(program);
@@ -392,7 +363,6 @@ impl Resources {
             let geometry_end = used.map(|attribute| attribute.end()).max().unwrap_or(0);
             let geometry = &model.binary[..geometry_end];
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, geometry, glow::STATIC_DRAW);
-            // Opaque surfaces establish depth before the two transparent button covers.
             let mut primitives: Vec<_> = model.primitives.iter().collect();
             primitives.sort_by_key(|p| model.materials[p.material].alpha_mode == AlphaMode::Blend);
             for primitive in primitives {
@@ -429,7 +399,7 @@ impl Resources {
 
     fn upload_texture(&self, image: &Image) -> Result<glow::Texture> {
         let gl = &self.gl;
-        // SAFETY: See `Resources`; the slice holds exactly width * height RGBA pixels.
+        // SAFETY: The caller made the GL context current; the slice holds width * height RGBA pixels.
         unsafe {
             let texture = gl.create_texture().map_err(anyhow::Error::msg)?;
             gl.bind_texture(glow::TEXTURE_2D, Some(texture));
@@ -473,7 +443,7 @@ impl Resources {
             depth: None,
             size,
         });
-        // SAFETY: See `Resources`.
+        // SAFETY: The caller made the GL context current.
         unsafe {
             target.framebuffer = Some(gl.create_framebuffer().map_err(anyhow::Error::msg)?);
             gl.bind_framebuffer(glow::FRAMEBUFFER, target.framebuffer);
@@ -512,7 +482,7 @@ impl Resources {
 
     fn delete_multisample(&mut self) {
         if let Some(target) = self.multisample.take() {
-            // SAFETY: See `Resources`.
+            // SAFETY: The caller made the GL context current.
             unsafe {
                 for buffer in [target.color, target.depth].into_iter().flatten() {
                     self.gl.delete_renderbuffer(buffer);
@@ -524,7 +494,6 @@ impl Resources {
         }
     }
 
-    /// Draws one frame into the bound framebuffer, or only clears it while textures load.
     fn draw(
         &mut self,
         (width, height): (i32, i32),
@@ -533,7 +502,7 @@ impl Resources {
         zoom: f64,
         textures: &Textures,
     ) -> Result<()> {
-        // SAFETY: See `Resources`.
+        // SAFETY: The caller made the GL context current.
         let target = unsafe {
             self.gl
                 .get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING)
@@ -541,7 +510,7 @@ impl Resources {
         let result = self.ensure_multisample((width, height));
         let gl = &self.gl;
         let multisample = self.multisample.as_ref().and_then(|m| m.framebuffer);
-        // SAFETY: See `Resources`; offsets and counts were validated against the uploaded buffer.
+        // SAFETY: The caller made the GL context current; the model has valid offsets and counts.
         unsafe {
             if result.is_err() {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, target);
@@ -553,7 +522,6 @@ impl Resources {
             }
             gl.viewport(0, 0, width, height);
             gl.disable(glow::SCISSOR_TEST);
-            // The shader writes sRGB, matching GTK's GLArea texture.
             gl.disable(glow::FRAMEBUFFER_SRGB);
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.depth_mask(true);
@@ -586,14 +554,12 @@ impl Resources {
 
     fn draw_product(&self, aspect: f64, pose: Quaternion, zoom: f64, textures: &Textures) {
         let (gl, uniforms) = (&self.gl, &self.uniforms);
-        // SAFETY: See `draw`.
+        // SAFETY: The caller made the GL context current; the model has valid offsets and counts.
         unsafe {
             gl.depth_func(glow::LEQUAL);
             gl.disable(glow::CULL_FACE);
             gl.enable(glow::BLEND);
-            // Premultiplied alpha, including the GTK texture.
             gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-            // The floor shadow is drawn first, beneath the product and its depth.
             gl.disable(glow::DEPTH_TEST);
             gl.use_program(self.shadow_program);
             let ellipse = contact_shadow(&self.model.samples, pose, zoom, aspect);
@@ -655,7 +621,7 @@ impl Resources {
     fn delete(mut self) {
         self.delete_multisample();
         let gl = &self.gl;
-        // SAFETY: See `Resources`; every object was created by this renderer.
+        // SAFETY: The caller made the GL context current, which owns these objects.
         unsafe {
             for (array, _) in self.vertex_arrays {
                 gl.delete_vertex_array(array);
@@ -673,10 +639,8 @@ impl Resources {
     }
 }
 
-/// # Safety
-/// A GL context must be current.
 unsafe fn link_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow::Program> {
-    // SAFETY: Guaranteed by the caller.
+    // SAFETY: The caller made a GL context current.
     unsafe {
         let program = gl.create_program().map_err(anyhow::Error::msg)?;
         let link = || {
@@ -690,7 +654,6 @@ unsafe fn link_program(gl: &glow::Context, vertex: &str, fragment: &str) -> Resu
                 let compiled = gl.get_shader_compile_status(shader);
                 let log = gl.get_shader_info_log(shader);
                 gl.attach_shader(program, shader);
-                // The program keeps it until it is deleted itself.
                 gl.delete_shader(shader);
                 ensure!(compiled, "{log}");
             }
@@ -784,7 +747,6 @@ mod imp {
         fn unrealize(&self) {
             let area = self.obj();
             area.make_current();
-            // A lost context owns no recoverable resources; do not issue GL calls.
             self.release(area.error().is_none());
             self.parent_unrealize();
         }
@@ -843,7 +805,6 @@ mod imp {
             resources.upload_texture(image)
         }
 
-        /// Gives up all GL objects; `current` tells whether the context can delete them.
         pub(super) fn release(&self, current: bool) {
             let Some(resources) = self.resources.take() else {
                 return;
@@ -852,7 +813,7 @@ mod imp {
             let textures = Textures::release(&self.obj());
             if current {
                 for texture in textures.into_values() {
-                    // SAFETY: See `Resources`.
+                    // SAFETY: `current` says that the GL context is current.
                     unsafe { resources.gl.delete_texture(texture) };
                 }
                 resources.delete();
@@ -860,7 +821,6 @@ mod imp {
         }
 
         pub(crate) fn fail(&self, error: String) {
-            // This runs in a GLib callback, where the panic of eprintln! without a reader aborts.
             let _ = writeln!(
                 std::io::stderr(),
                 "Native mouse rendering unavailable: {error}"
@@ -871,7 +831,6 @@ mod imp {
             callback.inspect(|callback| callback());
         }
 
-        /// The host hides this widget, which GTK forbids while realizing or snapshotting it.
         pub(super) fn defer_failure(&self, error: String) {
             self.failure.replace(Some(error.clone()));
             let area = self.obj().downgrade();
@@ -885,7 +844,6 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// Transparent mouse viewport. The host owns all interaction and timing.
     pub struct ModelRenderer(ObjectSubclass<imp::ModelRenderer>)
         @extends gtk::GLArea, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
@@ -898,12 +856,10 @@ impl Default for ModelRenderer {
 }
 
 impl ModelRenderer {
-    /// Called once per context, during the frame that first shows the model.
     pub fn connect_ready(&self, callback: impl Fn() + 'static) {
         self.imp().on_ready.replace(Some(Rc::new(callback)));
     }
 
-    /// Called when this display cannot show the model.
     pub fn connect_failure(&self, callback: impl Fn() + 'static) {
         self.imp().on_failure.replace(Some(Rc::new(callback)));
     }
@@ -920,7 +876,6 @@ impl ModelRenderer {
         self.imp().orientation.get()
     }
 
-    /// `orientation` must be a unit quaternion.
     pub fn set_orientation(&self, orientation: Quaternion) {
         self.imp().orientation.set(orientation);
         self.queue_render();
@@ -933,14 +888,12 @@ impl ModelRenderer {
         }
     }
 
-    /// Position of a named control in this widget, from 0 to 1 in both axes.
     pub fn project_anchor(&self, name: &str) -> Option<[f64; 2]> {
         let aspect = f64::from(self.width().max(1)) / f64::from(self.height().max(1));
         let model = load_model().ok()?;
         model.project_anchor(name, self.orientation(), self.imp().zoom.get(), aspect)
     }
 
-    /// Whether the surface that carries a control faces the viewer.
     pub fn anchor_visible(&self, name: &str) -> bool {
         let normal = match name {
             "easy_switch" | "power" => [0.0, -1.0, 0.0],
@@ -953,7 +906,6 @@ impl ModelRenderer {
         (0..3).map(|k| rotation[8 + k] * normal[k]).sum::<f64>() > 0.10
     }
 
-    /// Releases the GL objects and callbacks now instead of with the widget.
     pub fn dispose_art(&self) {
         let imp = self.imp();
         imp.disposed.set(true);
@@ -971,7 +923,6 @@ mod tests {
     use super::*;
     use crate::mouse_view::tests::{assert_no_opengl, gui, pump};
 
-    /// `None` on a display without OpenGL.
     #[track_caller]
     fn shown(width: i32, height: i32) -> Option<(ModelRenderer, gtk::Window)> {
         let renderer = ModelRenderer::default();
@@ -996,7 +947,6 @@ mod tests {
         GLAreaImpl::render(renderer.imp(), &renderer.context().unwrap())
     }
 
-    /// Draws a frame and reads it back as RGBA rows, bottom up.
     fn frame(renderer: &ModelRenderer) -> Vec<u8> {
         assert_eq!(render(renderer), glib::Propagation::Stop);
         let factor = renderer.scale_factor();
@@ -1075,7 +1025,6 @@ mod tests {
             assert!(!renderer.ready() && renderer.imp().resources.borrow().is_none());
             assert_eq!(texture_count(), 0);
             window.set_child(Some(&renderer));
-            // Leaving while the textures are decoded must not mix two sets.
             window.set_child(gtk::Widget::NONE);
             window.set_child(Some(&renderer));
             pump(|| renderer.ready() || renderer.failure().is_some());
@@ -1129,7 +1078,6 @@ mod tests {
     fn a_failure_without_a_reader_of_stderr_does_not_abort() {
         let (reader, stderr) = std::io::pipe().unwrap();
         drop(reader);
-        // The test harness captures stderr, so the test above runs in a process of its own.
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "--ignored", "--nocapture"])
             .arg("model_renderer::tests::a_deferred_failure_reaches_the_host")
@@ -1157,8 +1105,10 @@ mod tests {
                 unsafe { resources.gl.enable(0xFFFF) };
             }
             assert_eq!(render(&renderer), glib::Propagation::Proceed);
-            // Hiding a widget inside its own snapshot is invalid.
-            assert!(renderer.failure().is_some() && failures.get() == 0);
+            assert!(
+                renderer.failure().is_some() && failures.get() == 0,
+                "GTK forbids hiding a widget inside its own snapshot"
+            );
             pump(|| failures.get() > 0);
             assert!(!renderer.ready() && texture_count() == 0);
             window.destroy();

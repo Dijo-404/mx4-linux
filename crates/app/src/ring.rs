@@ -1,8 +1,3 @@
-//! Compact native Actions Ring: white icon faces that burst from the center.
-//!
-//! Motion is paint only. Faces travel between the center and slots that are already their hit
-//! regions, so a quick click never chases a moving target.
-
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::Once;
@@ -19,7 +14,7 @@ use mx4_core::execute::Direction;
 use mx4_core::motion::Transition;
 use mx4_core::ring_model::{
     BUTTON_RADIUS, Bounds, CENTER_RADIUS, CENTER_X, CENTER_Y, CHILD_RADIUS, Circle, HEIGHT,
-    HorizontalDrag, ORBIT_RADIUS, Point, RingGeometry, RingState, WIDTH, button_at, button_center,
+    HorizontalDrag, ORBIT_RADIUS, Point, RingGeometry, WIDTH, button_at, button_center,
     child_layout, place_callout,
 };
 
@@ -28,6 +23,7 @@ use crate::mouse_view::{
 };
 use crate::ring_icons::action_icon;
 use crate::ring_position::{Pointer, PointerLocator, ring_origin};
+use crate::widgets::set_css_class;
 
 const DOT_RADIUS: f64 = 11.0;
 const DOT_ICON_SIZE: f64 = 16.0;
@@ -41,10 +37,8 @@ const GROUP_FADE: f64 = 0.09;
 const GROUP_DURATION: f64 = GROUP_GROW + 2.5 * GROUP_STAGGER;
 const LABEL_DELAY: f64 = 0.12;
 const LABEL_FADE: f64 = 0.11;
-/// Crossing another face on the way to a child must not close the open group.
 const GROUP_DWELL: Duration = Duration::from_millis(150);
 
-/// Add the styles of the ring and its editor preview, once for all their instances.
 pub(crate) fn load_style(display: &gdk::Display) {
     static LOADED: Once = Once::new();
     LOADED.call_once(|| {
@@ -58,19 +52,10 @@ pub(crate) fn load_style(display: &gdk::Display) {
     });
 }
 
-pub(crate) fn set_css_class(widget: &impl IsA<gtk::Widget>, class: &str, present: bool) {
-    if present {
-        widget.add_css_class(class);
-    } else {
-        widget.remove_css_class(class);
-    }
-}
-
 fn finite(x: f64, y: f64) -> bool {
     x.is_finite() && y.is_finite()
 }
 
-/// How a child is painted, relative to its allocation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct FacePose {
     scale: f64,
@@ -138,7 +123,6 @@ mod imp {
 }
 
 glib::wrapper! {
-    /// Paints each child scaled and shifted about its fixed center; picking stays put.
     struct RingStage(ObjectSubclass<imp::RingStage>)
         @extends gtk::Fixed, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
@@ -146,16 +130,10 @@ glib::wrapper! {
 
 type Adjusted = dyn Fn(&str, Direction) -> bool;
 
-/// What the ring reports to its owner. [`ActionsRing::preview`] tells whether it is a preview.
 pub struct RingCallbacks {
-    /// Run the action with this ID. The ring has already given up its input.
     pub selected: Box<dyn Fn(&str)>,
-    /// Closed without a choice.
     pub dismissed: Box<dyn Fn()>,
-    /// Another face is selected.
     pub hovered: Box<dyn Fn()>,
-    /// One adjustment step of the action with this ID. Returns whether it was accepted. Never
-    /// called in a preview.
     pub adjusted: Box<Adjusted>,
 }
 
@@ -198,12 +176,10 @@ impl ActionButton {
     }
 }
 
-/// The primary button is down.
 #[derive(Clone, Copy)]
 struct Press {
     start: Point,
     face: Option<Face>,
-    /// Only on a face that a horizontal drag adjusts.
     drag: Option<HorizontalDrag>,
 }
 
@@ -252,10 +228,6 @@ impl Motion {
     }
 }
 
-/// The ring window. It is created once and shown for every invocation; dropping it removes it.
-///
-/// Fields are read and written in short steps without a borrow held across GTK calls or
-/// callbacks, because both can call back into the ring.
 pub struct ActionsRing {
     this: Weak<Self>,
     callbacks: RingCallbacks,
@@ -264,7 +236,6 @@ pub struct ActionsRing {
 
     window: gtk::Window,
     surface: gtk::Overlay,
-    /// Gives the popup its size, and holds the focus while no face has it.
     canvas: gtk::DrawingArea,
     stage: RingStage,
     roots: [ActionButton; 8],
@@ -277,28 +248,23 @@ pub struct ActionsRing {
 
     config: RefCell<Option<Rc<Config>>>,
     preview: Cell<bool>,
-    state: RefCell<RingState>,
+    visible: Cell<bool>,
+    root_selected: Cell<Option<usize>>,
     geometry: Cell<RingGeometry>,
-    /// Where the layout starts on the output, and the output's size; `None` in a plain window.
     origin: Cell<Point>,
     output: Cell<Option<(i32, i32)>>,
     locator: RefCell<Option<PointerLocator>>,
 
-    /// The root position whose group is open.
     group: Cell<Option<usize>>,
     child_selected: Cell<Option<usize>>,
     child_positions: RefCell<Vec<Point>>,
-    /// The first children of a closing group, shrinking in place.
     fading: Cell<usize>,
 
-    /// Root or child face last under the pointer.
     pointed: Cell<Option<Face>>,
     dwell: RefCell<Option<glib::SourceId>>,
     press: Cell<Option<Press>>,
-    /// Native button activation is ignored until the main loop has handled a captured press.
     suppress_native: Cell<bool>,
     pointer_token: Cell<u32>,
-    adjusted_in_hold: Cell<bool>,
     keyboard_yielded: Cell<bool>,
     saved_focus: RefCell<Option<gtk::Widget>>,
 
@@ -306,7 +272,6 @@ pub struct ActionsRing {
     tick: RefCell<Option<gtk::TickCallbackId>>,
     exiting: Cell<bool>,
     presented: Cell<bool>,
-    /// The labelled face, and the open group it belongs to.
     label_target: Cell<Option<(Option<usize>, Face)>>,
     callout_side: Cell<Point>,
 }
@@ -325,7 +290,6 @@ fn adjustment_hint(action: &Action) -> &'static str {
 }
 
 impl ActionsRing {
-    /// GTK must be initialized.
     pub fn new(application: Option<&gtk::Application>, callbacks: RingCallbacks) -> Rc<Self> {
         let window = gtk::Window::builder()
             .title("MX4 Actions Ring")
@@ -352,7 +316,6 @@ impl ActionsRing {
             .content_width(WIDTH as i32)
             .content_height(HEIGHT as i32)
             .focusable(true)
-            // The default role "generic" has no name, so the label would be lost.
             .accessible_role(gtk::AccessibleRole::Group)
             .build();
         canvas.update_property(&[Property::Label(
@@ -387,8 +350,7 @@ impl ActionsRing {
         close.add_css_class("ring-close");
         close.update_property(&[Property::Label("Close Actions Ring")]);
         stage.put(&close, 0.0, 0.0);
-        // Opacity alone hides the pill: a hidden widget measures 0 x 0, and the label is measured
-        // to sit on its face's outward side.
+        // A hidden widget measures 0 x 0, so only the opacity hides the label.
         let callout = gtk::Box::builder()
             .valign(gtk::Align::Center)
             .opacity(0.0)
@@ -422,7 +384,8 @@ impl ActionsRing {
             callout_label,
             config: RefCell::default(),
             preview: Cell::default(),
-            state: RefCell::default(),
+            visible: Cell::default(),
+            root_selected: Cell::default(),
             geometry: Cell::default(),
             origin: Cell::default(),
             output: Cell::default(),
@@ -436,7 +399,6 @@ impl ActionsRing {
             press: Cell::default(),
             suppress_native: Cell::default(),
             pointer_token: Cell::default(),
-            adjusted_in_hold: Cell::default(),
             keyboard_yielded: Cell::default(),
             saved_focus: RefCell::default(),
             motion: RefCell::new(Motion::new()),
@@ -537,8 +499,6 @@ impl ActionsRing {
             }
         ));
 
-        // Native buttons have square allocations. Claim pointer clicks here so only the actual
-        // circular faces can select an action.
         let click = gtk::GestureClick::builder().button(1).build();
         click.connect_pressed(glib::clone!(
             #[weak]
@@ -623,19 +583,14 @@ impl ActionsRing {
         ring.window.add_controller(keys);
     }
 
-    /// Whether the ring is open for a choice. It still collapses on the screen for a moment after
-    /// that.
     pub fn visible(&self) -> bool {
-        self.state().visible
+        self.visible.get()
     }
 
-    /// Whether the current or last invocation was a preview.
     pub fn preview(&self) -> bool {
         self.preview.get()
     }
 
-    /// Whether the ring is a layer over the whole output, and not an ordinary window that takes
-    /// the focus from the source application.
     pub fn overlay_supported(&self) -> bool {
         self.overlay
     }
@@ -646,10 +601,6 @@ impl ActionsRing {
 
     fn focus(&self) -> Option<gtk::Widget> {
         GtkWindowExt::focus(&self.window)
-    }
-
-    fn state(&self) -> RingState {
-        *self.state.borrow()
     }
 
     fn button(&self, face: Face) -> &gtk::Button {
@@ -699,15 +650,8 @@ impl ActionsRing {
         disconnect(&self.settings_handler);
     }
 
-    /// Open the ring at the pointer. `config` holds the assignments of this invocation, and
-    /// `held` says that the mouse button that opens it is still down.
-    pub fn show_ring(
-        &self,
-        config: impl Into<Rc<Config>>,
-        held: bool,
-        preview: bool,
-    ) -> Result<()> {
-        let config = config.into();
+    pub fn show_ring(&self, config: Config, _held: bool, preview: bool) -> Result<()> {
+        let config = Rc::new(config);
         self.locator.take();
         if self.exiting.get() {
             // Unmap, or the old surface shows the ring before it is placed.
@@ -715,24 +659,23 @@ impl ActionsRing {
         }
         self.motion_preference_changed();
         let geometry = RingGeometry::new(config.ring_scale.unwrap_or(100))?;
-        let state = RingState::new(config.motion_gain(), config.deadzone())?;
         self.cancel_pointer();
         self.pointed.set(None);
         self.suppress_native.set(false);
         self.geometry.set(geometry);
-        self.state.replace(state);
+        self.visible.set(false);
+        self.root_selected.set(None);
         self.origin.set((0.0, 0.0));
         self.output.set(None);
         self.config.replace(Some(config.clone()));
         self.preview.set(preview);
-        self.adjusted_in_hold.set(false);
         self.keyboard_yielded.set(false);
         if self.overlay {
             self.window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
         self.apply_scale();
         self.close_group(false);
-        self.state.borrow_mut().open(held);
+        self.visible.set(true);
         self.label_target.set(None);
         self.motion.borrow_mut().label.set(0.0);
         for (index, (root, id)) in self.roots.iter().zip(&config.ring).enumerate() {
@@ -786,8 +729,6 @@ impl ActionsRing {
         let diameter = geometry.size(DOT_RADIUS * 2.0);
         self.dot.set_size_request(diameter, diameter);
         self.dot_icon.set_pixel_size(geometry.size(DOT_ICON_SIZE));
-        // Not in the style: that is applied only with the next frame, and a label that is placed
-        // before it would be measured with the previous scale.
         let label = &self.callout_label;
         let font = (12.0 * geometry.scale * f64::from(pango::SCALE)).round() as i32;
         let attributes = pango::AttrList::new();
@@ -806,8 +747,6 @@ impl ActionsRing {
             return;
         }
         if self.overlay {
-            // Stretch the transparent input surface across the output. Only visible faces
-            // constrain the ring's position near screen edges.
             let (monitor, position) = match pointer {
                 Some((monitor, x, y)) => (Some(monitor), Some((x, y))),
                 None => {
@@ -826,8 +765,6 @@ impl ActionsRing {
                 self.place((bounds.width(), bounds.height()), position);
             }
         }
-        // Start the entrance when placement completes, rather than consuming its first frames
-        // while the invisible location surfaces are mapping.
         self.start_entrance();
         self.window.present();
         self.presented.set(true);
@@ -835,7 +772,6 @@ impl ActionsRing {
         self.animate();
     }
 
-    /// Lay the ring out on an output of this size, around the pointer or in the middle.
     fn place(&self, output: (i32, i32), pointer: Option<Point>) {
         let geometry = self.geometry.get();
         let middle = (f64::from(output.0) / 2.0, f64::from(output.1) / 2.0);
@@ -847,14 +783,11 @@ impl ActionsRing {
             output,
         ));
         self.window.set_default_size(output.0, output.1);
-        // Opposite anchors determine the size, with no large minimum inherited from the
-        // transparent padding of the plain popup.
         self.canvas.set_content_width(0);
         self.canvas.set_content_height(0);
         self.position_faces();
     }
 
-    /// All faces burst together from the center to their slots.
     fn start_entrance(&self) {
         let now = monotonic();
         let animate = animations_enabled();
@@ -866,13 +799,11 @@ impl ActionsRing {
         self.apply_frame(now);
     }
 
-    /// End the ring now. With `animate` the faces collapse into the center afterwards, with
-    /// keyboard and pointer input already released.
     pub fn hide_ring(&self, animate: bool) {
         self.locator.take();
         self.cancel_pointer();
-        self.adjusted_in_hold.set(false);
-        self.state.borrow_mut().cancel();
+        self.visible.set(false);
+        self.root_selected.set(None);
         let exiting = self.exiting.get();
         if animate && self.presented.get() && !exiting && animations_enabled() {
             self.begin_exit();
@@ -926,7 +857,6 @@ impl ActionsRing {
         }
     }
 
-    /// Close without a choice.
     pub fn dismiss(&self) {
         if self.visible() {
             self.hide_ring(true);
@@ -934,7 +864,6 @@ impl ActionsRing {
         }
     }
 
-    /// Hand the action of a face over, and collapse.
     fn run(&self, face: Face) {
         let id = self.action_id(face);
         self.button(face).add_css_class("chosen");
@@ -949,11 +878,7 @@ impl ActionsRing {
             return;
         }
         if self.has_group(index) {
-            {
-                let mut state = self.state.borrow_mut();
-                state.held = false;
-                state.selected = Some(index);
-            }
+            self.root_selected.set(Some(index));
             self.open_group(index, true);
         } else {
             self.run(Face::Root(index));
@@ -961,41 +886,13 @@ impl ActionsRing {
     }
 
     fn commit_child(&self, index: usize) {
-        let state = self.state();
-        if state.visible && !state.held && index < self.child_count() {
+        if self.visible() && index < self.child_count() {
             self.run(Face::Child(index));
         }
     }
 
-    /// The mouse button that opened the ring is released: run the selected action, open the
-    /// selected group, or stay open for the pointer and the keyboard.
-    pub fn release_button(&self) {
-        let state = self.state();
-        if state.visible && state.held && self.adjusted_in_hold.take() {
-            self.state.borrow_mut().held = false;
-            self.update_labels();
-            return;
-        }
-        if state.visible
-            && state.held
-            && let Some(index) = state.selected
-        {
-            self.commit(index);
-            return;
-        }
-        self.state.borrow_mut().release();
-        self.update_labels();
-    }
-
-    /// Raw mouse motion while the button is held.
-    pub fn motion(&self, dx: f64, dy: f64) {
-        let before = self.state().selected;
-        self.state.borrow_mut().motion(dx, dy);
-        self.changed(before);
-    }
-
     fn changed(&self, before: Option<usize>) {
-        let selected = self.state().selected;
+        let selected = self.root_selected.get();
         if before != selected {
             self.child_selected.set(None);
             self.update_labels();
@@ -1006,14 +903,11 @@ impl ActionsRing {
     }
 
     fn select(&self, index: Option<usize>) {
-        let before = self.state().selected;
-        self.state.borrow_mut().selected = index;
-        self.changed(before);
+        self.changed(self.root_selected.replace(index));
     }
 
     fn focus_action(&self, index: usize) {
-        let state = self.state();
-        if self.press.get().is_some() || !state.visible || state.held {
+        if self.press.get().is_some() || !self.visible() {
             return;
         }
         if self.group.get().is_some_and(|group| group != index) {
@@ -1071,7 +965,6 @@ impl ActionsRing {
         self.update_labels();
     }
 
-    /// Children grow from dots in place, the one in the parent's direction first.
     fn child_growth(&self, index: usize, count: usize, now: f64) -> f64 {
         let reveal = self.motion.borrow().group_reveal;
         if !reveal.active(now) {
@@ -1091,7 +984,6 @@ impl ActionsRing {
         if let Some(group) = self.group.take() {
             self.roots[group].set_expanded(false);
             if animate && self.visible() && animations_enabled() {
-                // Hit testing forgets these children now; only their paint lingers.
                 self.fading.set(self.child_count());
                 let fade = &mut self.motion.borrow_mut().group_fade;
                 fade.set(0.0);
@@ -1131,7 +1023,7 @@ impl ActionsRing {
 
     fn update_labels(&self) {
         let (selected, child, group) = (
-            self.state().selected,
+            self.root_selected.get(),
             self.child_selected.get(),
             self.group.get(),
         );
@@ -1145,8 +1037,6 @@ impl ActionsRing {
         let off_the_faces = group.is_some() && self.pointed.get().is_none();
         let nothing = child.is_none() && (selected.is_none() || off_the_faces);
         set_css_class(&self.close, "cancel", nothing);
-        // An open group's children take the parent's outward side, so the parent shows no label;
-        // a hovered child or root face does.
         let face = match (child, selected) {
             (Some(child), _) if child < self.child_count() => Some(Face::Child(child)),
             (_, Some(selected)) if group.is_none() => Some(Face::Root(selected)),
@@ -1159,7 +1049,6 @@ impl ActionsRing {
                 self.place_label(face);
                 let label = &mut self.motion.borrow_mut().label;
                 label.set(0.0);
-                // Like a tooltip, the label waits briefly so a sweep stays quiet.
                 let start = if animate { now + LABEL_DELAY } else { now };
                 label.move_to(1.0, animate, start);
             } else {
@@ -1170,7 +1059,6 @@ impl ActionsRing {
         self.animate();
     }
 
-    /// Put the pill with the action's label on the outward side of its face.
     fn place_label(&self, face: Face) {
         let circle = match face {
             Face::Center => return,
@@ -1198,8 +1086,6 @@ impl ActionsRing {
         let action = config.as_ref().and_then(|config| config.actions.get(&id));
         self.callout_label
             .set_text(action.map_or("", |action| &action.label));
-        // Gtk.Fixed allocates minimum sizes, which for an ellipsizing label is just the ellipsis;
-        // pin the pill to the label's natural width.
         self.callout.set_size_request(-1, -1);
         let (_, width, ..) = self.callout.measure(gtk::Orientation::Horizontal, -1);
         self.callout.set_size_request(width, -1);
@@ -1234,7 +1120,6 @@ impl ActionsRing {
         let motion = *self.motion.borrow();
         let exiting = self.exiting.get();
         let scale = self.geometry.get().scale;
-        // The burst and the collapse share one path between center and slot.
         let travel = if exiting {
             motion.exit.value(now)
         } else {
@@ -1284,13 +1169,10 @@ impl ActionsRing {
         self.stage.queue_draw();
     }
 
-    /// The frame clock paces this at the display refresh rate; time-based transitions make every
-    /// rate trace the same path. Returns whether another frame is needed.
     fn tick(&self, now: f64) -> bool {
         let active = (self.visible() || self.exiting.get()) && self.motion.borrow().active(now);
         self.apply_frame(now);
         if !active {
-            // The callback removes itself with its answer.
             self.tick.take();
             if self.exiting.get() {
                 self.finish_exit();
@@ -1320,8 +1202,7 @@ impl ActionsRing {
     }
 
     fn pointer_motion(&self, x: f64, y: f64) {
-        let state = self.state();
-        if !state.visible || state.held || self.press.get().is_some() {
+        if !self.visible() || self.press.get().is_some() {
             return;
         }
         let target = self
@@ -1332,7 +1213,6 @@ impl ActionsRing {
             self.cancel_dwell();
         }
         match target {
-            // Jitter off the faces must not discard a keyboard selection.
             None => {
                 if before.is_some() {
                     self.point_root(None);
@@ -1358,8 +1238,7 @@ impl ActionsRing {
     }
 
     fn point_root(&self, index: Option<usize>) {
-        let before = self.state().selected;
-        self.state.borrow_mut().selected = index.or(self.group.get());
+        let before = self.root_selected.replace(index.or(self.group.get()));
         match index {
             Some(index) if self.has_group(index) => self.open_group(index, false),
             Some(_) => self.close_group(true),
@@ -1377,10 +1256,7 @@ impl ActionsRing {
 
     fn pointer_leave(&self) {
         self.cancel_dwell();
-        if self.press.get().is_none()
-            && !self.state().held
-            && self.group.get().is_none()
-            && self.pointed.take().is_some()
+        if self.press.get().is_none() && self.group.get().is_none() && self.pointed.take().is_some()
         {
             self.select(None);
         }
@@ -1406,7 +1282,6 @@ impl ActionsRing {
         }
     }
 
-    /// Right-clicking the background closes without activating a face.
     fn secondary_press(&self, x: f64, y: f64) {
         if !self.visible() || !finite(x, y) {
             return;
@@ -1433,9 +1308,6 @@ impl ActionsRing {
         let delta = drag.move_to(self.logical_point((x + dx, y + dy)));
         press.drag = Some(drag);
         self.press.set(Some(press));
-        if drag.recognized() && self.state().held {
-            self.adjusted_in_hold.set(true);
-        }
         let direction = if delta > 0 {
             Direction::Increase
         } else {
@@ -1449,10 +1321,9 @@ impl ActionsRing {
         }
     }
 
-    /// A click counts only on the face where it started, and not after a drag.
     fn pointer_release(&self, x: f64, y: f64) {
         let Some(press) = self.press.get() else {
-            return; // Grouped drag/click release has already been handled or cancelled.
+            return;
         };
         self.pointer_drag(x - press.start.0, y - press.start.1);
         let press = self.press.get();
@@ -1462,7 +1333,7 @@ impl ActionsRing {
             .and_then(|press| press.drag)
             .is_some_and(|drag| drag.recognized());
         self.cancel_pointer();
-        if !same_face || dragged || self.state().held {
+        if !same_face || dragged {
             return;
         }
         match face {
@@ -1497,13 +1368,12 @@ impl ActionsRing {
             return;
         }
         match face {
-            Face::Root(index) if !self.state().held => self.commit(index),
+            Face::Root(index) => self.commit(index),
             Face::Child(index) => self.commit_child(index),
-            _ => {}
+            Face::Center => {}
         }
     }
 
-    /// Returns whether the key was used.
     fn key_pressed(&self, key: gdk::Key) -> bool {
         if !self.visible() {
             return false;
@@ -1512,7 +1382,7 @@ impl ActionsRing {
         match key {
             gdk::Key::Escape | gdk::Key::BackSpace if group.is_some() => {
                 self.close_group(true);
-                self.state.borrow_mut().selected = group;
+                self.root_selected.set(group);
                 if let Some(parent) = group {
                     self.roots[parent].button.grab_focus();
                 }
@@ -1524,7 +1394,7 @@ impl ActionsRing {
                     self.dismiss();
                 } else if let Some(child) = self.child_selected.get() {
                     self.commit_child(child);
-                } else if let Some(selected) = self.state().selected {
+                } else if let Some(selected) = self.root_selected.get() {
                     self.commit(selected);
                 }
             }
@@ -1551,9 +1421,9 @@ impl ActionsRing {
             self.children[index].button.grab_focus();
             self.update_labels();
         } else {
-            let before = self.state().selected;
+            let before = self.root_selected.get();
             let index = step_index(before, step, self.roots.len());
-            self.state.borrow_mut().selected = Some(index);
+            self.root_selected.set(Some(index));
             self.roots[index].button.grab_focus();
             self.changed(before);
         }
@@ -1570,7 +1440,6 @@ impl ActionsRing {
         self.geometry.get().logical((x - left, y - top))
     }
 
-    /// The output in layout coordinates, if the ring is placed on one.
     fn screen(&self) -> Option<Bounds> {
         let (width, height) = self.output.get()?;
         let (left, top) = self.logical_point((0.0, 0.0));
@@ -1593,14 +1462,12 @@ impl ActionsRing {
         }
     }
 
-    /// Translate an event position of the window to the input surface.
     fn surface_point(&self, (x, y): Point) -> Option<Point> {
         let point = gtk::graphene::Point::new(x as f32, y as f32);
         let point = self.window.compute_point(&self.surface, &point)?;
         Some((f64::from(point.x()), f64::from(point.y())))
     }
 
-    /// Wheel up increases; horizontal-only right also increases. One step per event.
     fn adjust_at(&self, x: f64, y: f64, dx: f64, dy: f64) -> bool {
         if !finite(dx, dy) || (dx == 0.0 && dy == 0.0) {
             return false;
@@ -1615,14 +1482,9 @@ impl ActionsRing {
         } else {
             Direction::Decrease
         };
-        let accepted = (self.callbacks.adjusted)(&id, direction);
-        if accepted && self.state().held {
-            self.adjusted_in_hold.set(true);
-        }
-        accepted
+        (self.callbacks.adjusted)(&id, direction)
     }
 
-    /// The face whose painted circle is under a point of the input surface.
     fn pointer_target(&self, x: f64, y: f64) -> Option<Face> {
         if !self.visible() || !finite(x, y) {
             return None;
@@ -1636,14 +1498,12 @@ impl ActionsRing {
             .iter()
             .position(|(cx, cy)| (x - cx).hypot(y - cy) <= CHILD_RADIUS);
         if let Some(child) = child {
-            // A child still growing from its dot is not yet a target.
             let grown = self.child_growth(child, positions.len(), monotonic()) >= 0.6;
             return grown.then_some(Face::Child(child));
         }
         button_at(x - CENTER_X, y - CENTER_Y).map(Face::Root)
     }
 
-    /// The action of a face, if the wheel and a horizontal drag adjust it.
     fn adjustable_id(&self, face: Face) -> Option<String> {
         if self.preview.get() || matches!(face, Face::Root(index) if self.has_group(index)) {
             return None;
@@ -1654,7 +1514,6 @@ impl ActionsRing {
         Some(id)
     }
 
-    /// Keep pointer input mapped while returning the seat keyboard to the source application.
     pub fn yield_keyboard(&self) {
         if self.keyboard_yielded.get() || !self.visible() {
             return;
@@ -1675,8 +1534,6 @@ impl ActionsRing {
         if self.overlay {
             self.window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
-        // An ordinary window's focus was verified by the controller; another GTK activation
-        // request could arrive during the next yielded adjustment.
         self.flush();
         match self.saved_focus.take().filter(WidgetExt::is_visible) {
             Some(focus) => focus.grab_focus(),
@@ -1693,7 +1550,6 @@ impl Drop for ActionsRing {
     }
 }
 
-/// Keys 1 through 8 of the main block.
 pub(crate) fn digit_index(key: gdk::Key) -> Option<usize> {
     [
         gdk::Key::_1,
@@ -1709,7 +1565,6 @@ pub(crate) fn digit_index(key: gdk::Key) -> Option<usize> {
     .position(|digit| *digit == key)
 }
 
-/// The next index in a circle of `count`; the first if none is selected.
 pub(crate) fn step_index(current: Option<usize>, step: isize, count: usize) -> usize {
     current.map_or(0, |index| {
         index.saturating_add_signed(step + count as isize) % count.max(1)

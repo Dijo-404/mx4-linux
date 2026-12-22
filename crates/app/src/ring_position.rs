@@ -1,5 +1,3 @@
-//! Locate a Wayland pointer without compositor-specific IPC or cursor warping.
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -11,12 +9,6 @@ use mx4_core::ring_model::Point;
 
 const TIMEOUT: Duration = Duration::from_millis(100);
 
-/// Translate the ring layout, keeping its visible faces inside the output.
-///
-/// All values are GTK logical coordinates. In particular, an output's device scale must not be
-/// applied a second time on mixed-DPI desktops. Transparent layout padding must not push the ring
-/// hundreds of pixels from the pointer. The full-output input surface stays at (0, 0); only its
-/// children move.
 pub fn ring_origin(pointer: Point, center: Point, radius: f64, output: (i32, i32)) -> Point {
     let origin = |pointer: f64, center: f64, limit: i32| {
         let limit = f64::from(limit);
@@ -33,14 +25,8 @@ pub fn ring_origin(pointer: Point, center: Point, radius: f64, output: (i32, i32
     )
 }
 
-/// The output under the pointer and the position on it.
 pub type Pointer = (gdk::Monitor, f64, f64);
 
-/// Briefly maps transparent, keyboard-free layers to obtain a pointer enter event.
-///
-/// Wayland does not expose other clients' pointer coordinates. A full-output surface receives the
-/// current coordinates even when the pointer is still. Every output is probed, so keyboard focus
-/// cannot select the wrong monitor. Dropping the locator removes the layers.
 pub struct PointerLocator(Rc<RefCell<Option<Probe>>>);
 
 struct Probe {
@@ -50,7 +36,6 @@ struct Probe {
 }
 
 impl PointerLocator {
-    /// `found` runs at most once: with the pointer, or with `None` after a short wait.
     pub fn locate(display: &gdk::Display, found: impl FnOnce(Option<Pointer>) + 'static) -> Self {
         let locator = Self::new(found);
         let windows: Vec<gtk::Window> = display
@@ -65,7 +50,7 @@ impl PointerLocator {
         for window in windows {
             window.present();
         }
-        // Last: the first window initialises the renderer, which must not use up the wait.
+        // Last, because the first window initialises the renderer, which can outlast the wait.
         locator.arm(TIMEOUT);
         locator
     }
@@ -78,7 +63,6 @@ impl PointerLocator {
         }))))
     }
 
-    /// Give up after `timeout`, unless the pointer is found already.
     fn arm(&self, timeout: Duration) {
         let mut slot = self.0.borrow_mut();
         let Some(probe) = slot.as_mut() else {
@@ -87,7 +71,7 @@ impl PointerLocator {
         let weak = Rc::downgrade(&self.0);
         probe.timeout = Some(glib::timeout_add_local_once(timeout, move || {
             if let Some(slot) = weak.upgrade() {
-                // This source is already dispatching, so there is nothing left to remove.
+                // GLib panics when a running source is removed.
                 if let Some(probe) = slot.borrow_mut().as_mut() {
                     probe.timeout = None;
                 }
@@ -97,8 +81,7 @@ impl PointerLocator {
     }
 
     fn probe_window(&self, monitor: gdk::Monitor) -> gtk::Window {
-        // Keep resize enabled so opposite anchors can stretch this probe. A fixed-size GTK window
-        // otherwise remains 200x200.
+        // Opposite anchors stretch only a resizable window.
         let window = gtk::Window::builder().decorated(false).build();
         window.add_css_class("mx4-ring");
         window.init_layer_shell();
@@ -106,17 +89,14 @@ impl PointerLocator {
         window.set_monitor(Some(&monitor));
         window.set_layer(Layer::Overlay);
         window.set_keyboard_mode(KeyboardMode::None);
-        // -1 includes panel-exclusive areas: coordinates start at (0, 0) of the output rather
-        // than the compositor's reduced work area.
+        // -1 also covers panels, so that coordinates start at the corner of the output.
         window.set_exclusive_zone(-1);
         for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
             window.set_anchor(edge, true);
         }
         let area = gtk::DrawingArea::new();
         area.set_draw_func(|_, cr, _, _| {
-            // An empty transparent widget may not commit a buffer, so it cannot receive enter.
-            // A transparent Cairo node produces an invisible buffer. A failed paint only leaves
-            // the probe to its timeout.
+            // A widget that paints nothing may commit no buffer, and then receives no enter event.
             cr.set_source_rgba(0.0, 0.0, 0.0, 0.0);
             let _ = cr.paint();
         });
@@ -139,7 +119,6 @@ impl Drop for PointerLocator {
     }
 }
 
-/// Remove every layer; later events find no probe.
 fn close(slot: &RefCell<Option<Probe>>) -> Option<Box<dyn FnOnce(Option<Pointer>)>> {
     let probe = slot.take()?;
     if let Some(timeout) = probe.timeout {
@@ -172,7 +151,6 @@ mod tests {
                 (2560, 1440),
                 (610.0, 380.0),
             ),
-            // GTK coordinates already account for this output's device scale.
             (
                 (325.13, 633.79),
                 (390.0, 220.0),
@@ -180,7 +158,6 @@ mod tests {
                 (1440, 900),
                 (-65.0, 414.0),
             ),
-            // The configured ring scale changes its visible radius and layout center.
             (
                 (900.0, 600.0),
                 (585.0, 330.0),
@@ -202,7 +179,6 @@ mod tests {
                 (2560, 1440),
                 (2074.0, 1124.0),
             ),
-            // Transparent layout padding may extend beyond the screen; faces may not.
             (
                 (200.0, 200.0),
                 (585.0, 330.0),
@@ -210,7 +186,6 @@ mod tests {
                 (800, 600),
                 (-385.0, -130.0),
             ),
-            // A pathologically small output centers the ring instead of overshooting.
             (
                 (0.0, 0.0),
                 (390.0, 220.0),
@@ -229,7 +204,6 @@ mod tests {
             let answers = Rc::new(Cell::new(0));
             let count = answers.clone();
             let locator = PointerLocator::new(move |_| count.set(count.get() + 1));
-            // The time that the windows take to open does not count.
             let waits = |locator: &PointerLocator| {
                 let slot = locator.0.borrow();
                 slot.as_ref().is_some_and(|probe| probe.timeout.is_some())
@@ -242,7 +216,6 @@ mod tests {
         });
     }
 
-    /// A started locator with two ordinary windows, and the answers it gave.
     fn probe(timeout: Duration) -> (PointerLocator, Rc<Cell<u32>>, Vec<gtk::Window>) {
         let answers = Rc::new(Cell::new(0));
         let count = answers.clone();

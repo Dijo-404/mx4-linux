@@ -1,5 +1,3 @@
-//! The pages of the preview. Changes of the mouse and of files are tested with the window.
-
 use indexmap::IndexMap;
 use mx4_core::config::{Appearance, Profile, default_config};
 use serde_json::{Value, json};
@@ -7,13 +5,13 @@ use serde_json::{Value, json};
 use super::connect::Disconnected;
 use super::*;
 use crate::controller::Host;
+use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
 use crate::testing::{application, gui, pump};
 use crate::window::Job;
 
 const EDITOR: &str = "org.example.Editor";
 
-/// Open a window for a test, and check that it leaves nothing behind.
 fn run(setup: Setup, test: impl FnOnce(&Rc<Window>, &Rc<Shell>)) {
     let window = Window::new(&application(), setup).unwrap();
     pump(|| !window.busy());
@@ -26,12 +24,10 @@ fn run(setup: Setup, test: impl FnOnce(&Rc<Window>, &Rc<Shell>)) {
     assert!(shell.upgrade().is_none());
 }
 
-/// Run a test on a preview.
 fn preview(test: impl FnOnce(&Rc<Window>, &Rc<Shell>) + Send + std::panic::UnwindSafe + 'static) {
     scanned(|_| {}, test);
 }
 
-/// Run a test on a preview whose scans are changed by `edit`.
 fn scanned(
     edit: impl Fn(&mut Value) + Send + Sync + std::panic::UnwindSafe + 'static,
     test: impl FnOnce(&Rc<Window>, &Rc<Shell>) + Send + std::panic::UnwindSafe + 'static,
@@ -102,7 +98,6 @@ fn binding(shell: &Shell, cid: u16) -> gtk::DropDown {
     bindings.find(|b| b.cid == cid).unwrap().dropdown.clone()
 }
 
-/// Profiles with these app IDs; `active` of them are in use.
 fn with_profiles(apps: &[&str], active: &[&str]) -> Config {
     let mut config = default_config();
     let profile = |app: &&str| Profile {
@@ -132,11 +127,6 @@ fn load(window: &Window, config: &Config) {
     window.controller.store.save(config).unwrap();
     window.controller.reload_config();
     window.shell.update_context();
-}
-
-fn set_animations(enabled: bool) {
-    let settings = gtk::Settings::default().unwrap();
-    settings.set_gtk_enable_animations(enabled);
 }
 
 #[test]
@@ -238,7 +228,6 @@ fn unknown_and_remapped_values_are_named_on_the_mouse() {
             match setting["name"].as_str().unwrap() {
                 "dpi" | "haptic-level" => setting["value"] = Value::Null,
                 "reprogrammable-keys" => {
-                    // The first is named by its number, the second by the mouse.
                     setting["value"]["83"] = json!(86);
                     setting["value"]["86"] = json!(999);
                     let choices = &mut setting["keys"][2]["choices"];
@@ -319,7 +308,6 @@ fn disconnected_pages_explain_the_next_steps() {
             shell.build_connect_page(reason, diagnostics);
             let texts = texts(&shell.controls);
             assert!(texts.contains(&heading.to_owned()) && texts.contains(&step.to_owned()));
-            // Diagnostics stay collapsed and appear only when reported.
             let details = all::<gtk::Expander>(&shell.controls);
             assert_eq!(details.len(), usize::from(!diagnostics.is_empty()));
             assert!(details.iter().all(|details| !details.is_expanded()));
@@ -327,7 +315,6 @@ fn disconnected_pages_explain_the_next_steps() {
                 .into_iter()
                 .filter(|label| label.is_selectable() && label.text().contains("install"))
                 .collect();
-            // The command must be copyable into a terminal.
             assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
         }
         let page = shell.connect_page().unwrap();
@@ -360,7 +347,6 @@ fn a_sleeping_mouse_hides_the_assignment_context() {
             assert!(!shell.context.bar.reveals_child() && !shell.context.header.reveals_child());
         }
         assert!(texts(&shell.controls).contains(&"○ asleep".to_owned()));
-        // The pause reaches this page before any page of a mouse was built.
         let page = shell.connect_page().unwrap();
         assert!(page.picture.motion_enabled());
         shell.pause.set_active(true);
@@ -386,7 +372,6 @@ fn only_applications_with_an_active_profile_are_a_context() {
         assert_eq!(callout_texts(shell)[1], "Back");
         assert_eq!(binding(shell, 83).selected(), 0);
 
-        // The choice shows the assignments of that application, in both dropdowns.
         shell.context.dropdowns[0].set_selected(1);
         assert_eq!(shell.context_app().as_deref(), Some(EDITOR));
         assert_eq!(shell.context.dropdowns[1].selected(), 1);
@@ -405,7 +390,6 @@ fn only_applications_with_an_active_profile_are_a_context() {
                 .is_empty()
         );
 
-        // Its profile is gone: General applies and is named.
         load(window, &with_profiles(&["*"], &["*"]));
         assert_eq!(shell.context.dropdowns[1].selected(), 0);
         assert_eq!(tooltip(), "Assignment context · General\nProfile of *");
@@ -473,7 +457,6 @@ fn feedback_events_follow_their_master_switch() {
         load(window, &default_config());
         shell.sync_local_preferences();
         assert!(shown().iter().all(|(_, sensitive)| *sensitive));
-        // Showing saved values saved nothing.
         assert!(!window.busy());
     });
 }
@@ -492,7 +475,6 @@ fn readback_updates_the_labels_and_descriptions_on_the_mouse() {
         let rows = [binding(shell, 83), binding(shell, 86), binding(shell, 416)];
         shell.update_readback();
         let chosen = |row: &gtk::DropDown| row.tooltip_text().unwrap();
-        // The dropdown was built with the old name of the action.
         assert_eq!(
             rows.each_ref().map(chosen),
             ["Copy", "Show Actions Ring", "Default"]
@@ -548,7 +530,6 @@ fn dismissing_the_overlay_returns_to_the_overview() {
             shell.set_narrow(narrow);
             window.navigate(Route::EasySwitch);
             let workspace = shell.workspace().unwrap();
-            // The turn to the underside stays visible until the computers are asked for.
             assert_eq!(workspace.art.picture().view(), View::Underside);
             assert!(!workspace.split.shows_sidebar());
             callouts(shell)[0].emit_clicked();
@@ -561,7 +542,6 @@ fn dismissing_the_overlay_returns_to_the_overview() {
             assert_eq!(workspace.sidebar.reveals_child(), !narrow);
             assert_eq!(workspace.art.picture().view(), View::Underside);
         }
-        // The settings page is its inspector, so dismissing it leaves the page.
         window.navigate(Route::Settings);
         shell.workspace().unwrap().split.set_show_sidebar(false);
         assert_eq!(window.route(), Route::EasySwitch);
@@ -726,7 +706,6 @@ fn the_narrow_window_reaches_every_page() {
         assert!(!shell.context.bar.reveals_child() && shell.context.header.reveals_child());
         assert!(shell.utility_buttons.iter().all(gtk::Button::get_visible));
 
-        // The menu has all of them, and Quit, at every width.
         let menu = shell.menu.popover().unwrap();
         for (text, route) in [
             ("Application Settings", Route::Application),
@@ -807,7 +786,6 @@ fn preferences_start_from_the_document_and_follow_the_theme() {
             let theme = theme.widget.downcast_ref::<adw::ComboRow>().unwrap();
             (theme.selected(), active(adapt), active(background))
         };
-        // Absent fields: dark, and both switches on.
         assert_eq!(values(), (0, true, true));
         assert!(!window.widget.has_css_class("mx4-light"));
         let mut config = default_config();
@@ -818,7 +796,7 @@ fn preferences_start_from_the_document_and_follow_the_theme() {
         shell.config_loaded();
         assert_eq!(values(), (1, false, false));
         assert!(window.widget.has_css_class("mx4-light"));
-        assert!(!window.busy()); // Showing them saved nothing.
+        assert!(!window.busy());
         shell.apply_appearance(Appearance::Dark);
         assert!(!window.widget.has_css_class("mx4-light"));
     });

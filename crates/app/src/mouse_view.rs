@@ -1,5 +1,3 @@
-//! Native 3D mouse artwork, image fallback and accessible surface callouts.
-
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
@@ -23,12 +21,10 @@ use crate::{
     model_renderer::ModelRenderer,
 };
 
-/// A mouse button that can carry an action.
 pub struct Button {
     pub cid: u16,
     pub title: &'static str,
     pub anchor: &'static str,
-    /// Callout position relative to the control, in pixels.
     pub offset: (f64, f64),
 }
 
@@ -41,8 +37,6 @@ const fn button(cid: u16, title: &'static str, anchor: &'static str, x: f64, y: 
     }
 }
 
-/// Source-model geometry is visual registration, independently mapped to the
-/// reviewed CID allowlist. The thumb wheel is deliberately a settings target.
 pub const BUTTONS: [Button; 6] = [
     button(82, "Middle button", "main_wheel", 20.0, -20.0),
     button(83, "Back", "back_button", -10.0, 54.0),
@@ -52,13 +46,9 @@ pub const BUTTONS: [Button; 6] = [
     button(416, "Haptic panel", "haptic_panel", -150.0, 35.0),
 ];
 
-/// One bounded cache serves both the home card and the detail illustration. At
-/// 512px a camera texture is 1 MiB; original 768px wheel frames are 2.25 MiB.
-/// The byte limit includes both sizes and avoids a full decoded atlas per widget.
 const TEXTURE_BUDGET: i32 = 16 * 1024 * 1024;
 
 thread_local! {
-    /// The most recently used texture is last.
     static TEXTURES: RefCell<Vec<(&'static str, gdk::Texture)>> = RefCell::default();
 }
 
@@ -83,7 +73,6 @@ fn cached_bytes(cache: &[(&str, gdk::Texture)]) -> i32 {
     cache.iter().map(|(_, t)| t.width() * t.height() * 4).sum()
 }
 
-/// Monotonic seconds, on the clock of GTK's frame times.
 pub(crate) fn monotonic() -> f64 {
     glib::monotonic_time() as f64 / 1e6
 }
@@ -92,7 +81,6 @@ pub(crate) fn animations_enabled() -> bool {
     gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
 }
 
-/// A handler on an object that outlives the widget.
 pub(crate) type Connection = Cell<Option<(glib::Object, glib::SignalHandlerId)>>;
 
 pub(crate) fn disconnect(connection: &Connection) {
@@ -114,13 +102,10 @@ mod baked {
 
     #[derive(Default)]
     pub struct BakedPicture {
-        /// The camera orbit of the current product picture.
         pub frames: Cell<Option<&'static [Frame]>>,
-        /// A wheel frame replaces the camera orbit.
         pub override_: Cell<bool>,
         pub pose: Cell<f64>,
         pub texture: RefCell<Option<gdk::Texture>>,
-        /// The neighbouring pose and how far it is blended in.
         pub next: RefCell<Option<(gdk::Texture, f64)>>,
     }
 
@@ -131,7 +116,6 @@ mod baked {
         type ParentType = gtk::Widget;
 
         fn class_init(class: &mut Self::Class) {
-            // The default role "generic" has no name, so the label would be lost.
             class.set_accessible_role(gtk::AccessibleRole::Img);
         }
     }
@@ -173,7 +157,6 @@ mod baked {
 }
 
 glib::wrapper! {
-    /// Interpolated baked pictures, shown while the 3D view is not.
     pub struct BakedPicture(ObjectSubclass<baked::BakedPicture>)
         @extends gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
@@ -233,9 +216,6 @@ impl BakedPicture {
     }
 }
 
-/// Angular velocity over the last 100 ms of a drag, or `None` for a held release.
-///
-/// Samples are `[time, dx, dy]` with cumulative offsets.
 fn release_rate(samples: &[[f64; 3]], now: f64) -> Option<[f64; 2]> {
     let first = samples.iter().find(|sample| now - sample[0] <= 0.1)?;
     let last = samples.last()?;
@@ -254,7 +234,6 @@ mod model {
         pub fallback: BakedPicture,
         pub renderer: ModelRenderer,
         pub motion: RefCell<ModelMotion>,
-        /// Only the home card presents the product; page views stay still for their callouts.
         pub showcase: RefCell<Showcase>,
         pub interactive: Cell<bool>,
         pub drag_samples: RefCell<Vec<[f64; 3]>>,
@@ -300,7 +279,6 @@ mod model {
         type ParentType = adw::Bin;
 
         fn class_init(class: &mut Self::Class) {
-            // The default role "generic" has no name, so the label would be lost.
             class.set_accessible_role(gtk::AccessibleRole::Group);
         }
     }
@@ -327,8 +305,6 @@ mod model {
                 picture,
                 move || picture.renderer_failed()
             ));
-            // Without its GL context the renderer shows nothing until every texture is loaded again.
-            // This runs before the renderer lets go of it, so `ready` is not up to date here.
             self.renderer.connect_unrealize(clone!(
                 #[weak]
                 picture,
@@ -368,14 +344,12 @@ mod model {
 }
 
 glib::wrapper! {
-    /// On-demand 3D viewport with native gestures and a portable image fallback.
     pub struct ModelPicture(ObjectSubclass<model::ModelPicture>)
         @extends adw::Bin, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl ModelPicture {
-    /// An interactive picture can be turned and zoomed, and presents itself when shown.
     pub fn new(interactive: bool) -> Self {
         let picture: Self = glib::Object::new();
         picture.imp().interactive.set(interactive);
@@ -456,8 +430,7 @@ impl ModelPicture {
         self.add_controller(hover);
     }
 
-    /// Called after every change of the shown pose.
-    pub fn connect_pose_changed(&self, callback: impl Fn() + 'static) {
+    fn connect_pose_changed(&self, callback: impl Fn() + 'static) {
         self.imp().on_pose_changed.replace(Some(Rc::new(callback)));
     }
 
@@ -466,12 +439,10 @@ impl ModelPicture {
         callback.inspect(|callback| callback());
     }
 
-    /// Whether the 3D view is shown instead of the illustration.
-    pub fn ready(&self) -> bool {
+    fn ready(&self) -> bool {
         self.imp().renderer.ready()
     }
 
-    /// A page turn is in progress.
     pub fn turning(&self) -> bool {
         self.imp().motion.borrow().active()
     }
@@ -481,8 +452,7 @@ impl ModelPicture {
         if imp.disposed.get() {
             return;
         }
-        // GLArea reports readiness while GTK is snapshotting. Moving callouts
-        // here would invalidate their allocation in the middle of that snapshot.
+        // GtkGLArea renders inside a snapshot, where callouts must not move.
         if imp.ready_source.borrow().is_none() {
             let source = glib::idle_add_local_once(clone!(
                 #[weak(rename_to = picture)]
@@ -525,7 +495,6 @@ impl ModelPicture {
         disconnect(&self.imp().window_handler);
     }
 
-    /// Turns the home model into place whenever its card is shown.
     fn present(&self) {
         let imp = self.imp();
         if imp.interactive.get() && self.ready() && self.animations() {
@@ -575,7 +544,6 @@ impl ModelPicture {
         self.update_pose();
     }
 
-    /// Selects the illustration behind the 3D view, for example `overview.png`.
     pub fn set_filename(&self, name: &'static str) {
         self.imp().fallback.set_filename(name);
     }
@@ -584,8 +552,7 @@ impl ModelPicture {
         self.imp().view.get()
     }
 
-    /// Turns the model to a page pose.
-    pub fn set_view(&self, view: View) {
+    fn set_view(&self, view: View) {
         let imp = self.imp();
         if imp.view.replace(view) == view {
             return;
@@ -599,7 +566,6 @@ impl ModelPicture {
         self.sync_playback();
     }
 
-    /// Shows a page pose at once; a rebuilt page keeps the pose of its predecessor with it.
     pub fn restore_view(&self, view: View) {
         self.imp().view.set(view);
         self.imp()
@@ -618,7 +584,6 @@ impl ModelPicture {
         self.imp().motion_enabled.get()
     }
 
-    /// Pauses at the visible pose; resumes without advancing hidden elapsed time.
     pub fn set_motion_enabled(&self, enabled: bool) {
         self.imp().motion_enabled.set(enabled);
         self.sync_playback();
@@ -646,7 +611,6 @@ impl ModelPicture {
         self.sync_playback();
     }
 
-    /// Returns whether the drag turns the model.
     fn drag_begin(&self) -> bool {
         if !self.ready() {
             return false;
@@ -695,13 +659,11 @@ impl ModelPicture {
         if !self.ready() {
             return glib::Propagation::Proceed;
         }
-        // Touchpads report pixels, wheels report notches.
         let notches = if unit == gdk::ScrollUnit::Surface {
             dy / 40.0
         } else {
             dy
         };
-        // Zoom keeps the orientation; the sway only pauses.
         self.imp().showcase.borrow_mut().idle = 0.0;
         self.imp().motion.borrow_mut().scroll(notches);
         self.update_pose();
@@ -738,7 +700,6 @@ impl ModelPicture {
         glib::Propagation::Stop
     }
 
-    /// Shows the illustration for a wheel preview; returns its camera pose.
     fn hold_camera(&self) -> f64 {
         let imp = self.imp();
         imp.camera_hold.set(true);
@@ -762,8 +723,7 @@ impl ModelPicture {
         self.pose_changed();
     }
 
-    /// Position of a named control in the picture, from 0 to 1 in both axes.
-    pub fn anchor(&self, name: &str) -> Option<[f64; 2]> {
+    fn anchor(&self, name: &str) -> Option<[f64; 2]> {
         let imp = self.imp();
         if self.ready() && !imp.camera_hold.get() {
             imp.renderer.project_anchor(name)
@@ -772,7 +732,7 @@ impl ModelPicture {
         }
     }
 
-    pub fn anchor_visible(&self, name: &str) -> bool {
+    fn anchor_visible(&self, name: &str) -> bool {
         let imp = self.imp();
         let baked = !self.ready() || imp.camera_hold.get();
         !self.turning() && (baked || imp.renderer.anchor_visible(name))
@@ -798,9 +758,8 @@ impl ModelPicture {
         if imp.interactive.get() {
             let enabled = self.ready() && !imp.disposed.get() && self.animations();
             if !enabled && imp.showcase.borrow().active() {
-                self.bake(); // Pause and reduced motion freeze the visible pose.
+                self.bake();
             }
-            // An unfocused window lets the sway ease out, so the frame clock can stop.
             let window = self.root().and_downcast::<gtk::Window>();
             imp.showcase.borrow_mut().sway = enabled && window.is_some_and(|w| w.is_active());
         }
@@ -831,7 +790,6 @@ impl ModelPicture {
             if !motion.dragging() {
                 active |= showcase.advance(now);
             }
-            // The slow sway alone looks identical at 30 fps and costs half the work.
             let steady = showcase.steady() && !motion.moving();
             let interval = if steady { 1.0 / 30.0 } else { 1.0 / 60.0 };
             imp.next_frame.set(now + interval);
@@ -860,7 +818,6 @@ impl ModelPicture {
         imp.next_frame.set(0.0);
     }
 
-    /// Stops all activity and releases the GL objects now instead of with the widget.
     pub fn dispose_art(&self) {
         let imp = self.imp();
         if imp.disposed.replace(true) {
@@ -876,28 +833,21 @@ impl ModelPicture {
     }
 }
 
-/// A label on the artwork that opens one settings target.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Callout {
     pub key: String,
     pub label: String,
-    /// The control it points at, as named in `surface-anchors.json`.
     pub anchor: &'static str,
-    /// Position relative to the control, in pixels.
     pub offset: (f64, f64),
 }
 
-/// The widgets of one callout.
-pub struct Placed {
+struct Placed {
     callout: Callout,
     button: gtk::ToggleButton,
-    /// An invisible target on the control itself.
     marker: gtk::ToggleButton,
-    /// Where the leader line meets the label.
     center: Cell<(f64, f64)>,
 }
 
-/// Size and corner of the square artwork in the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ArtBounds {
     x: f64,
@@ -905,10 +855,6 @@ struct ArtBounds {
     size: f64,
 }
 
-/// Moves a label away from the ones placed before it.
-///
-/// Rectangles are `[x, y, width, height]`. All labels stay inside the view, so
-/// they remain reachable even in a narrow overlay or small window.
 fn place(bounds: [f64; 4], placed: &[[f64; 4]], view_height: f64) -> f64 {
     let [x, y, width, height] = bounds;
     let step = height + 6.0;
@@ -927,7 +873,6 @@ fn place(bounds: [f64; 4], placed: &[[f64; 4]], view_height: f64) -> f64 {
         .unwrap_or(y)
 }
 
-/// Seconds of a wheel preview: settle the camera, turn the wheel, move back.
 const WHEEL_SETTLE: f64 = 0.14;
 const WHEEL_TURN: f64 = 0.45;
 const PULSE_SECONDS: f64 = 0.8;
@@ -947,7 +892,7 @@ mod view {
         pub space: gtk::DrawingArea,
         pub lines: gtk::DrawingArea,
         pub layer: gtk::Fixed,
-        pub callouts: RefCell<Vec<Placed>>,
+        pub(super) callouts: RefCell<Vec<Placed>>,
         pub target: RefCell<Option<String>>,
         pub view: Cell<View>,
         pub(super) art_bounds: Cell<Option<ArtBounds>>,
@@ -956,7 +901,6 @@ mod view {
         pub last_frame: Cell<&'static str>,
         pub wheel_source: RefCell<Option<glib::SourceId>>,
         pub wheel_started: Cell<f64>,
-        /// Camera pose to return to after a wheel preview.
         pub wheel_pose: Cell<f64>,
         pub pulse_source: RefCell<Option<glib::SourceId>>,
         pub pulse_started: Cell<f64>,
@@ -1019,17 +963,14 @@ mod view {
 }
 
 glib::wrapper! {
-    /// Responsive artwork canvas; callout buttons retain native keyboard focus.
     pub struct MouseView(ObjectSubclass<view::MouseView>)
         @extends adw::Bin, gtk::Widget,
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl MouseView {
-    /// `selected` receives the key of the callout that was clicked.
     pub fn new(selected: impl Fn(&str) + 'static) -> Self {
         let view: Self = glib::Object::new();
-        // The cell of a new object is empty.
         let _ = view.imp().selected.set(Box::new(selected));
         view
     }
@@ -1053,7 +994,6 @@ impl MouseView {
             #[weak(rename_to = view)]
             self,
             move |_, cr, _, _| {
-                // Cairo keeps a failed context failed; there is nothing to do about one frame.
                 let _ = view.draw_connections(cr);
             }
         ));
@@ -1115,7 +1055,6 @@ impl MouseView {
         }
     }
 
-    /// The picture that belongs to the current page.
     fn set_resting_frame(&self) {
         self.set_frame(match self.imp().view.get() {
             View::Underside => "underside.png",
@@ -1123,7 +1062,6 @@ impl MouseView {
         });
     }
 
-    /// Shows a page: its callouts, the selected one and the pose of the mouse.
     pub fn set_targets(&self, callouts: Vec<Callout>, target: Option<&str>, view: View) {
         let imp = self.imp();
         let same = imp.view.get() == view
@@ -1183,7 +1121,7 @@ impl MouseView {
         }
     }
 
-    pub fn set_selected(&self, target: Option<&str>) {
+    fn set_selected(&self, target: Option<&str>) {
         let imp = self.imp();
         imp.target.replace(target.map(str::to_owned));
         for Placed {
@@ -1267,8 +1205,6 @@ impl MouseView {
             let bh = f64::from(bh);
             let bx = (ax + callout.offset.0).min(width - bw - 6.0).max(6.0);
             let by = (ay + callout.offset.1).min(height - bh - 6.0).max(6.0);
-            // Keep labels distinct when several source controls are close.
-            // Native markers retain their exact registered coordinates.
             let by = place([bx, by, bw, bh], &placed, height);
             placed.push([bx, by, bw, bh]);
             imp.layer.move_(button, bx, by);
@@ -1277,15 +1213,12 @@ impl MouseView {
         self.update_surface_positions();
     }
 
-    /// Where a control is in this view, in pixels.
     fn surface_position(&self, anchor: &str) -> Option<(f64, f64)> {
         let ArtBounds { x, y, size } = self.imp().art_bounds.get()?;
         let [ax, ay] = self.picture().anchor(anchor)?;
         Some((x + ax * size, y + ay * size))
     }
 
-    /// Labels stay parked for easy reading and clicking. Only their leaders
-    /// and the actual surface targets track the camera's registered pose.
     fn update_surface_positions(&self) {
         let imp = self.imp();
         for Placed {
@@ -1300,7 +1233,6 @@ impl MouseView {
         imp.lines.queue_draw();
     }
 
-    /// The position of a control that faces the viewer.
     fn visible_position(&self, anchor: &str) -> Option<(f64, f64)> {
         let visible = self.picture().anchor_visible(anchor);
         visible.then(|| self.surface_position(anchor)).flatten()
@@ -1311,7 +1243,7 @@ impl MouseView {
         if imp.picture.turning() {
             return Ok(());
         }
-        // Slightly more than a full turn makes Cairo split small circles into rounder curves.
+        // Slightly more than a full turn makes Cairo draw rounder small circles.
         let circle = |x, y, radius| cr.arc(x, y, radius, 0.0, 6.284);
         let (foreground, accent) = if adw::StyleManager::default().is_dark() {
             ((0.74, 0.80, 0.84, 0.66), (0.47, 0.67, 0.87, 0.96))
@@ -1356,7 +1288,6 @@ impl MouseView {
                     cr.fill()?;
                 }
             }
-            // Cover the model's static green indicator when status is unknown.
             if !imp.online.get()
                 && let Some((x, y)) = self.visible_position("power")
             {
@@ -1382,19 +1313,16 @@ impl MouseView {
         Ok(())
     }
 
-    /// Lights the current Easy-Switch channel (0 to 2) and the power indicator.
     pub fn set_indicators(&self, channel: Option<usize>, online: bool) {
         self.imp().host_channel.set(channel);
         self.imp().online.set(online);
         self.imp().lines.queue_draw();
     }
 
-    /// Whether a preview animation may run now.
     fn can_preview(&self) -> bool {
         self.is_mapped() && self.imp().view.get() != View::Underside && self.picture().animations()
     }
 
-    /// Finite visual panel ripple; independent of physical haptic playback.
     pub fn pulse(&self) {
         if !self.can_preview() {
             return;
@@ -1425,7 +1353,6 @@ impl MouseView {
         glib::ControlFlow::Continue
     }
 
-    /// Settles the camera, previews the real wheel, then restores its orbit pose.
     pub fn spin(&self) {
         if !self.can_preview() {
             return;
@@ -1476,8 +1403,7 @@ impl MouseView {
         glib::ControlFlow::Continue
     }
 
-    /// Ends a preview and shows the live model again.
-    pub fn stop(&self) {
+    fn stop(&self) {
         let imp = self.imp();
         if let Some(source) = imp.pulse_source.take() {
             source.remove();
@@ -1490,7 +1416,6 @@ impl MouseView {
         imp.picture.release_camera();
     }
 
-    /// Stops all activity and releases the GL objects now instead of with the widget.
     pub fn dispose_art(&self) {
         self.stop();
         self.picture().dispose_art();
@@ -1503,20 +1428,14 @@ impl MouseView {
 pub(crate) mod tests {
     use super::*;
 
-    /// Runs a test on the GTK thread. These tests open windows, so they are ignored unless
-    /// `scripts/test-gui.sh` provides a display; Broadway covers all but the 3D view.
     pub(crate) fn gui(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
         gtk::test_synced(move || {
             adw::init().unwrap();
-            gtk::Settings::default()
-                .unwrap()
-                .set_gtk_enable_animations(true);
+            set_animations(true);
             test();
         });
     }
 
-    /// Reports a skipped 3D test, or fails it where the display offers the OpenGL that
-    /// `ModelRenderer` asks for: there the renderer itself is broken.
     #[track_caller]
     pub(crate) fn assert_no_opengl(failure: &str) {
         let display = gdk::Display::default().unwrap();
@@ -1541,7 +1460,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn set_animations(enabled: bool) {
+    pub(crate) fn set_animations(enabled: bool) {
         gtk::Settings::default()
             .unwrap()
             .set_gtk_enable_animations(enabled);
@@ -1556,7 +1475,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The 3D view has either taken over or failed.
     fn settled(picture: &ModelPicture) -> bool {
         let imp = picture.imp();
         let presented = picture.ready() && imp.ready_source.borrow().is_none();
@@ -1589,7 +1507,6 @@ pub(crate) mod tests {
         (picture, window)
     }
 
-    /// Whether a settled picture shows the 3D view; `false` only on a display without OpenGL.
     #[track_caller]
     fn live(picture: &ModelPicture) -> bool {
         if !picture.ready() {
@@ -1610,7 +1527,6 @@ pub(crate) mod tests {
         a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6)
     }
 
-    /// Steps the frame callback itself: a compositor sends a hidden window about one frame per second.
     #[track_caller]
     fn play(picture: &ModelPicture, condition: impl Fn() -> bool) {
         let mut now = monotonic().max(picture.imp().next_frame.get());
@@ -1618,7 +1534,6 @@ pub(crate) mod tests {
             if condition() {
                 return;
             }
-            // The handle leaves with the last frame, but GTK still holds the callback.
             let id = picture.imp().tick_id.take();
             assert!(
                 id.is_some(),
@@ -1641,7 +1556,7 @@ pub(crate) mod tests {
         ];
         let [yaw, pitch] = release_rate(&samples, 1.05).unwrap();
         assert!((yaw - 4.0).abs() < 1e-9 && (pitch + 2.0).abs() < 1e-9);
-        assert_eq!(release_rate(&samples, 1.12), None); // Held before the release.
+        assert_eq!(release_rate(&samples, 1.12), None);
         assert_eq!(release_rate(&samples[3..], 1.05), None);
         assert_eq!(
             release_rate(&[[1.0, 0.0, 0.0], [1.005, 9.0, 0.0]], 1.01),
@@ -1660,7 +1575,6 @@ pub(crate) mod tests {
             54.0
         );
         assert_eq!(place(label, &[[200.0, 100.0, 80.0, 40.0]], 420.0), 100.0);
-        // Without any free place the label stays where it was.
         assert_eq!(place(label, &[[0.0, 0.0, 500.0, 420.0]], 420.0), 100.0);
         assert_eq!(place([10.0, 370.0, 80.0, 40.0], &[], 420.0), 370.0);
     }
@@ -1693,7 +1607,7 @@ pub(crate) mod tests {
                     let before = pose(picture);
                     view.set_targets(vec![callout(anchor)], None, page);
                     let marker = view.imp().callouts.borrow()[0].marker.clone();
-                    assert_eq!(pose(picture), before); // No image swap at page entry.
+                    assert_eq!(pose(picture), before);
                     assert!(picture.turning() && ticking(picture) && !marker.get_visible());
                     play(picture, || pose(picture) != before);
                     assert!(picture.turning() && !close(&pose(picture), &page.orientation()));
@@ -1733,7 +1647,7 @@ pub(crate) mod tests {
                 assert!(!ticking(picture) && !picture.turning());
                 assert!(close(&pose(picture), &View::Underside.orientation()));
                 set_animations(true);
-                assert!(!ticking(picture)); // An idle page never starts a background orbit.
+                assert!(!ticking(picture));
                 picture.set_view(View::Overview);
                 assert!(ticking(picture));
                 view.set_visible(false);
@@ -1888,7 +1802,7 @@ pub(crate) mod tests {
                 .map(|p| p.callout.clone())
                 .collect();
             view.set_targets(same, Some("button:82"), View::Overview);
-            assert!(view.imp().callouts.borrow()[0].button == first); // Kept, not rebuilt.
+            assert!(view.imp().callouts.borrow()[0].button == first);
             assert_eq!(first.label().unwrap(), "✓ Middle button");
             window.destroy();
         });
@@ -1915,9 +1829,8 @@ pub(crate) mod tests {
                 let dragged = pose(&picture);
                 assert_ne!(dragged, home);
                 picture.drag_update(230.0, -290.0);
-                assert_eq!(pose(&picture), dragged); // Gesture offsets are cumulative.
+                assert_eq!(pose(&picture), dragged);
                 picture.drag_end();
-                // An instant release does not coast.
                 assert!(!picture.imp().motion.borrow().moving() && cursor() == "grab");
                 let wheel = gdk::ScrollUnit::Wheel;
                 assert!(handled(picture.scroll(wheel, -1000.0)) && zoom() == 1.6);
@@ -1952,7 +1865,6 @@ pub(crate) mod tests {
                 picture.imp().motion.borrow_mut().zoom = 1.0;
                 picture.scroll(gdk::ScrollUnit::Surface, -40.0);
                 assert!((zoom() - 0.1_f64.exp()).abs() < 1e-9);
-                // Reduced motion still permits direct, user-driven orbiting.
                 assert!(picture.drag_begin());
                 picture.drag_update(-120.0, 160.0);
                 assert!(!close(&pose(&picture), &home));
@@ -1972,12 +1884,10 @@ pub(crate) mod tests {
             if live(&picture) {
                 let lean = || picture.imp().showcase.borrow().offset();
                 let idle = [1.0, 0.0, 0.0, 0.0];
-                assert!(ticking(&picture) && lean() != idle); // The card turns into place.
-                // The sway follows the focus of the window.
+                assert!(ticking(&picture) && lean() != idle);
                 picture.imp().showcase.borrow_mut().sway = !window.is_active();
                 window.notify("is-active");
                 assert_eq!(picture.imp().showcase.borrow().sway, window.is_active());
-                // Without it the presentation parks.
                 picture.imp().showcase.borrow_mut().sway = false;
                 play(&picture, || !ticking(&picture));
                 assert!(close(&lean(), &idle));
@@ -1990,7 +1900,6 @@ pub(crate) mod tests {
                 let spin = picture.imp().motion.borrow().spin();
                 assert!(spin.unwrap()[0] > 0.0 && ticking(&picture));
                 play(&picture, || picture.imp().motion.borrow().spin().is_none());
-                // Zoom never folds the pointer lean into the pose.
                 let before = pose(&picture);
                 picture.hover(Some((0.0, picture.height().into())));
                 play(&picture, || lean() != idle);
@@ -1999,7 +1908,6 @@ pub(crate) mod tests {
                 let shown = picture.imp().renderer.orientation();
                 picture.set_motion_enabled(false);
                 assert!(!ticking(&picture) && !picture.imp().showcase.borrow().active());
-                // Pausing never snaps the model.
                 assert!(close(&picture.imp().renderer.orientation(), &shown));
                 picture.hover(Some((0.0, 0.0)));
                 assert!(!picture.imp().showcase.borrow().active() && !ticking(&picture));
@@ -2026,7 +1934,6 @@ pub(crate) mod tests {
                 row.append(&picture);
                 row.append(&after);
                 let window = window(&row, 400, 300);
-                // Tab follows the places of the widgets.
                 pump(|| after.width() > 0);
                 before.grab_focus();
                 for (direction, end) in [
@@ -2040,10 +1947,13 @@ pub(crate) mod tests {
                     window.child_focus(direction);
                     assert!(end.is_focus(), "{direction:?}");
                 }
-                // A widget with the role "generic" cannot carry the label with the keys.
-                assert_eq!(picture.accessible_role(), gtk::AccessibleRole::Group);
-                let fallback = &picture.imp().fallback;
-                assert_eq!(fallback.accessible_role(), gtk::AccessibleRole::Img);
+                let roles = [picture.upcast_ref(), picture.imp().fallback.upcast_ref()]
+                    .map(gtk::Widget::accessible_role);
+                assert_eq!(
+                    roles,
+                    [gtk::AccessibleRole::Group, gtk::AccessibleRole::Img],
+                    "a widget with the generic role has no label"
+                );
                 window.destroy();
             }
         });
@@ -2057,7 +1967,7 @@ pub(crate) mod tests {
             let fallback = &picture.imp().fallback;
             let live_before = live(&picture);
             if !live_before {
-                fallback.set_opacity(0.0); // As behind a live model.
+                fallback.set_opacity(0.0);
             }
             assert_eq!(fallback.opacity(), 0.0);
             window.set_child(gtk::Widget::NONE);
@@ -2100,7 +2010,7 @@ pub(crate) mod tests {
         gui(|| {
             let (view, first) = mouse_view();
             let (picture, second) = home_picture();
-            picture.dispose_art(); // Explicit disposal is optional.
+            picture.dispose_art();
             assert!(!ticking(&picture));
             set_animations(false);
             set_animations(true);

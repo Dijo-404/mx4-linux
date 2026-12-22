@@ -1,5 +1,3 @@
-//! The pages without a mouse: application settings, configuration files and the guide.
-
 use std::path::Path;
 use std::rc::Weak;
 
@@ -14,16 +12,13 @@ use crate::window::Window;
 
 use super::{appearance, link_to, with_window};
 
-/// A switch or choice that follows the saved document.
 pub(super) struct PreferenceRow {
     pub widget: gtk::Widget,
-    /// Blocked while a saved value is shown.
     handler: glib::SignalHandlerId,
     show: Box<dyn Fn(&Config)>,
 }
 
 impl PreferenceRow {
-    /// Save every change of a switch, which shows its initial value already.
     pub fn switch(
         window: &Weak<Window>,
         row: &adw::SwitchRow,
@@ -59,7 +54,6 @@ fn background(config: &Config) -> bool {
     config.background.unwrap_or(true)
 }
 
-/// The order of the color themes in their row.
 const APPEARANCES: [Appearance; 3] = [Appearance::Dark, Appearance::Light, Appearance::System];
 
 fn appearance_index(config: Option<&Config>) -> u32 {
@@ -76,7 +70,6 @@ fn group(title: &str, rows: &[&gtk::Widget]) -> adw::PreferencesGroup {
     group
 }
 
-/// The application settings. Without a readable document its preferences are disabled.
 pub(super) fn application(
     window: &Weak<Window>,
     config: Option<&Config>,
@@ -167,7 +160,6 @@ pub(super) fn configuration_link(window: &Weak<Window>) -> adw::ActionRow {
     )
 }
 
-/// Where the files are.
 pub(super) fn configuration(
     demo: bool,
     desktop: &Path,

@@ -1,5 +1,3 @@
-//! The bodies of the inspector: the settings of every control that the mouse reports.
-
 use std::collections::HashMap;
 use std::rc::Weak;
 
@@ -20,13 +18,10 @@ use crate::window::Window;
 use super::pages::{self, PreferenceRow};
 use super::{Shell, link_to, with_window};
 
-/// The page of the Settings route, which belongs to no control.
 pub(super) const DEVICE_SETTINGS: &str = "device-settings";
 
-/// Outlined buttons below a list align with the fields in its rows.
 const FIELD_MARGIN: i32 = 6;
 
-/// A control, the heading and the description of its page, and the settings on it.
 type Group = (Target, &'static str, &'static str, &'static [&'static str]);
 
 const GROUPS: [Group; 5] = [
@@ -70,24 +65,19 @@ const GROUPS: [Group; 5] = [
 
 pub(super) struct Inspectors {
     pub stack: gtk::Stack,
-    /// The body of every control that this mouse has.
     pub targets: HashMap<Target, gtk::Box>,
     pub bindings: Vec<Binding>,
     pub presets: Option<Presets>,
-    /// Local feedback, saved in `desktop.json`.
     pub preferences: Vec<PreferenceRow>,
 }
 
-/// The local assignment of one button.
 pub(super) struct Binding {
     pub cid: u16,
     pub dropdown: gtk::DropDown,
-    pub choices: Vec<ButtonAssignment>,
-    /// Blocked while a saved value is shown.
+    choices: Vec<ButtonAssignment>,
     handler: glib::SignalHandlerId,
 }
 
-/// Named pressure thresholds, and which of them the mouse has.
 pub(super) struct Presets {
     pub buttons: Vec<(i64, &'static str, gtk::Button)>,
     pub state: gtk::Label,
@@ -99,7 +89,6 @@ fn new_page(stack: &gtk::Stack, name: &str) -> gtk::Box {
     body
 }
 
-/// An outlined button below the lists.
 fn field_button(text: &str, clicked: impl Fn() + 'static) -> gtk::Button {
     let button = button(text, None, clicked);
     button.add_css_class("mx4-secondary");
@@ -108,7 +97,6 @@ fn field_button(text: &str, clicked: impl Fn() + 'static) -> gtk::Button {
     button
 }
 
-/// The entry of a button in the button mappings.
 pub(super) fn key_choices(mapping: &Setting, cid: u16) -> Option<&KeyChoices> {
     match &mapping.domain {
         Domain::MapChoice { keys } => keys.iter().find(|key| key.value == cid),
@@ -127,29 +115,20 @@ fn assignment(config: &Config, cid: u16) -> ButtonAssignment {
 }
 
 impl Binding {
-    fn position(&self, config: &Config) -> Option<usize> {
+    fn update(&self, config: &Config) {
         let assigned = assignment(config, self.cid);
         let position = self.choices.iter().position(|choice| *choice == assigned);
-        Some(position.unwrap_or(0))
-    }
-
-    fn update(&self, config: &Config) {
         self.dropdown.block_signal(&self.handler);
-        widgets::select(&self.dropdown, self.position(config));
+        widgets::select(&self.dropdown, position.or(Some(0)));
         self.dropdown.unblock_signal(&self.handler);
     }
 }
 
 impl Presets {
     pub fn update(&self, value: Option<i64>) {
-        // Of equal thresholds, the last one counts.
         let current = self.buttons.iter().rposition(|(t, ..)| Some(*t) == value);
         for (index, (_, _, button)) in self.buttons.iter().enumerate() {
-            if Some(index) == current {
-                button.add_css_class("suggested-action");
-            } else {
-                button.remove_css_class("suggested-action");
-            }
+            widgets::set_css_class(button, "suggested-action", Some(index) == current);
         }
         let name = current.map_or("Custom", |index| self.buttons[index].1);
         self.state.set_text(&format!("Current: {name}"));
@@ -164,7 +143,6 @@ impl Inspectors {
         body
     }
 
-    /// Show confirmed values and saved assignments.
     pub fn update(&self, device: &Device, config: Option<&Config>) {
         if let Some(config) = config {
             for binding in &self.bindings {
@@ -328,7 +306,6 @@ impl Shell {
         binding
     }
 
-    /// The local feedback events. They need a mouse that offers waveforms.
     fn build_feedback(&self, body: &gtk::Box, device: &Device) -> Vec<PreferenceRow> {
         let config = self.controller.config();
         let config = config.as_deref();
@@ -361,7 +338,6 @@ impl Shell {
             feedback,
             Preference::HapticFeedback,
         )];
-        // The events mean nothing without the feedback itself.
         let follow = |row: &adw::SwitchRow| {
             if supported {
                 master
@@ -449,7 +425,6 @@ impl Shell {
     }
 }
 
-/// Buttons for the thresholds that the mouse reports, if it reports sensible ones.
 fn presets(window: &Weak<Window>, body: &gtk::Box, setting: &Setting) -> Option<Presets> {
     let Domain::Range {
         minimum,
