@@ -242,6 +242,8 @@ fn install_icon() -> Option<TempDir> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::testing::{application, gui, pump};
 
@@ -270,19 +272,28 @@ mod tests {
     }
 
     #[test]
-    fn a_ring_only_instance_ends_by_itself_unless_it_was_shown() {
+    fn a_ring_only_instance_ends_with_its_ring_unless_it_was_shown() {
         for shown in [false, true] {
             gui(move || {
                 let application = application();
                 let instance = Instance::new(true);
-                let (window, _) = instance.ensure_window(&application).unwrap();
+                let ring = Options {
+                    ring: true,
+                    preview: true,
+                    ..Options::default()
+                };
+                instance.open(&application, ring).unwrap();
+                let window = instance.window().unwrap();
+                pump(|| window.controller.ring_visible());
+                // Longer than the interval of the timer.
+                let opened = Instant::now();
+                pump(|| opened.elapsed() > Duration::from_millis(700));
+                assert!(instance.ring_timer.is_set() && !window.is_closed());
                 if shown {
-                    window.widget.present();
+                    instance.open(&application, Options::default()).unwrap();
                 }
-                instance.quit_after_ring(&window);
+                instance.open(&application, ring).unwrap(); // Closes the open ring.
                 pump(|| !instance.ring_timer.is_set());
-                // It waited for the first scan, as for a ring or its action.
-                assert!(!window.busy());
                 assert_eq!(window.is_closed(), !shown);
                 window.request_quit(true);
             });
