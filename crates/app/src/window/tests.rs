@@ -1805,4 +1805,93 @@ mod quitting {
             assert_eq!(test.sent(), ["stop"]);
         });
     }
+
+    /// Open the editor with an unsaved change.
+    fn edited(test: &Fixture) -> Rc<Editor> {
+        test.window.widget.present();
+        test.window.navigate(Route::Ring);
+        let editor = test.window.visible_editor().unwrap();
+        let mut switches = Vec::<adw::SwitchRow>::new();
+        collect(editor.widget.upcast_ref(), &mut switches);
+        switches[0].set_active(!switches[0].is_active());
+        assert!(editor.dirty());
+        editor
+    }
+
+    fn click(root: &impl IsA<gtk::Widget>, name: &str) {
+        let mut buttons = Vec::<gtk::Button>::new();
+        collect(root.upcast_ref(), &mut buttons);
+        let button = buttons
+            .iter()
+            .find(|button| button.label().is_some_and(|label| label == name));
+        button.unwrap_or_else(|| panic!("{name}")).emit_clicked();
+    }
+
+    #[test]
+    fn unsaved_changes_are_asked_about_and_keeping_them_ends_the_quit() {
+        preview(|test| {
+            let window = &test.window;
+            let editor = edited(test);
+            window.request_quit(false);
+            window.request_quit(false); // Still the same question.
+            click(&editor.close_question().unwrap(), "Keep editing");
+            assert!(editor.dirty() && editor.visible() && !window.is_quitting());
+            // Closing the editor alone later does not quit either.
+            editor.close();
+            click(&editor.close_question().unwrap(), "Discard changes");
+            assert!(!editor.visible() && !window.is_quitting());
+
+            let editor = edited(test);
+            window.request_quit(false);
+            click(&editor.close_question().unwrap(), "Discard changes");
+            assert!(window.is_closed());
+        });
+    }
+
+    #[test]
+    fn a_signal_quits_without_a_question() {
+        preview(|test| {
+            let editor = edited(test);
+            test.window.request_quit(true);
+            assert!(test.window.is_closed() && editor.close_question().is_none());
+            assert!(!editor.visible());
+        });
+    }
+
+    #[test]
+    fn a_quit_waits_until_the_editor_has_saved() {
+        preview(|test| {
+            let editor = edited(test);
+            let before = test.document();
+            click(&editor.widget, "Save");
+            assert!(editor.saving());
+            test.window.request_quit(false);
+            assert!(!test.window.is_quitting() && editor.visible());
+            test.time.advance(Duration::from_millis(100));
+            assert!(!test.window.is_quitting());
+            pump(|| !editor.saving());
+            assert_ne!(test.document(), before);
+            test.time.advance(Duration::from_millis(100));
+            assert!(test.window.is_closed());
+        });
+    }
+
+    #[test]
+    fn a_device_job_disables_the_integration_switch_of_the_editor() {
+        real(|test| {
+            let editor = edited(test);
+            let enable = || {
+                let mut buttons = Vec::<gtk::Button>::new();
+                collect(editor.widget.upcast_ref(), &mut buttons);
+                let named =
+                    |button: &gtk::Button| button.label().is_some_and(|name| name == "Enable");
+                buttons.into_iter().find(named).unwrap().is_sensitive()
+            };
+            assert!(enable());
+            test.change("dpi", 1600, None);
+            assert!(!enable());
+            test.settle();
+            assert!(enable());
+        });
+    }
 }
