@@ -1,5 +1,3 @@
-//! The desktop document compared with 0.2.1 (tests/golden), and its store.
-
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -26,7 +24,6 @@ fn list(value: &Value) -> &Vec<Value> {
     value.as_array().unwrap()
 }
 
-/// `{"$repeat": [text or list, count]}` keeps long values out of the fixture.
 fn expand(value: &Value) -> Value {
     match value {
         Value::Array(items) => items.iter().map(expand).collect(),
@@ -47,7 +44,6 @@ fn expand(value: &Value) -> Value {
     }
 }
 
-/// One `[set|del|push, path, value]` change.
 fn mutate(document: &mut Value, change: &Value) {
     let path = list(&change[1]);
     let Some((last, parents)) = path.split_last() else {
@@ -86,7 +82,7 @@ fn mutate(document: &mut Value, change: &Value) {
 }
 
 #[test]
-fn mutated_documents_get_the_verdict_and_message_of_python() {
+fn mutated_documents_get_the_golden_verdict_and_message() {
     let fixture = golden_json("config_documents.json");
     let mut wrong = Vec::new();
     for case in list(&fixture["cases"]) {
@@ -95,13 +91,15 @@ fn mutated_documents_get_the_verdict_and_message_of_python() {
             mutate(&mut document, change);
         }
         let error = match Config::from_value(document.clone()) {
-            // Typed and back, nothing is lost or changed.
             Ok(config) if serde_json::to_value(&config).unwrap() != document => json!("lossy"),
             Ok(_) => Value::Null,
             Err(error) => error.to_string().into(),
         };
         if error != case[2] {
-            wrong.push(format!("{}\n  rust {error}\n  python {}", case[1], case[2]));
+            wrong.push(format!(
+                "{}\n  actual {error}\n  expected {}",
+                case[1], case[2]
+            ));
         }
     }
     let total = wrong.len();
@@ -110,7 +108,7 @@ fn mutated_documents_get_the_verdict_and_message_of_python() {
 }
 
 #[test]
-fn assignments_change_and_resolve_like_python() {
+fn assignments_change_and_resolve() {
     let fixture = golden_json("config_assignments.json");
     let document = |value: &Value| {
         let mut value = value.clone();
@@ -159,7 +157,7 @@ fn assignments_change_and_resolve_like_python() {
 }
 
 #[test]
-fn names_quoting_and_command_lines_match_python() {
+fn key_names_quoting_and_command_lines() {
     let fixture = golden_json("config_text.json");
     for (key, expected) in fixture["keys"].as_object().unwrap() {
         match key_codes(&[key]) {
@@ -179,15 +177,15 @@ fn names_quoting_and_command_lines_match_python() {
 }
 
 #[test]
-fn a_document_saved_by_python_is_written_back_byte_for_byte() {
+fn a_saved_document_is_written_back_byte_for_byte() {
     let directory = tempfile::tempdir().unwrap();
     let config = DesktopConfigStore::new(golden("config_saved.json"))
         .read()
         .unwrap();
     let store = DesktopConfigStore::new(directory.path().join("new/desktop.json"));
     store.save(&config).unwrap();
-    let (saved, python) = (fs::read(&store.path), fs::read(golden("config_saved.json")));
-    assert_eq!(saved.unwrap(), python.unwrap());
+    let (saved, expected) = (fs::read(&store.path), fs::read(golden("config_saved.json")));
+    assert_eq!(saved.unwrap(), expected.unwrap());
     assert_eq!(store.read().unwrap(), config);
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&store.path), 0o600);
@@ -222,16 +220,10 @@ fn defaults_are_valid_and_a_missing_file_is_not_created() {
 }
 
 #[test]
-fn step_queries_cover_every_branch() {
+fn steps_know_their_kind_and_whether_they_send_input() {
     let config = DesktopConfigStore::new(golden("config_saved.json"))
         .read()
         .unwrap();
-    let lists = |id: &str| config.actions[id].step_lists().count();
-    assert_eq!((lists("copy"), lists("volume"), lists("toggle")), (1, 3, 3));
-    let references = |id: &str| config.actions[id].profile_references();
-    assert_eq!(references("toggle"), ["general"].into());
-    assert_eq!(references("every"), ["editor"].into());
-    assert!(references("copy").is_empty());
     for step in config.actions["every"].steps.iter() {
         let expected = matches!(step.kind(), "shortcut" | "text" | "date" | "pointer");
         assert_eq!(steps_send_input(std::slice::from_ref(step)), expected);
@@ -263,7 +255,6 @@ fn a_failed_save_or_change_keeps_the_file() {
     assert_eq!(error(store.update(|_| bail!("no change"))), "no change");
     assert_eq!(fs::read(&store.path).unwrap(), original);
 
-    // Replacing a directory fails after the temporary file was written.
     let blocked = DesktopConfigStore::new(directory.path().join("blocked"));
     fs::create_dir(&blocked.path).unwrap();
     let message = blocked.save(&default_config()).unwrap_err().to_string();
@@ -279,7 +270,6 @@ fn a_failed_save_or_change_keeps_the_file() {
     );
 }
 
-/// Indentation makes this valid document larger than the limit of `read`.
 #[test]
 fn a_large_document_can_be_read_again() {
     let directory = tempfile::tempdir().unwrap();

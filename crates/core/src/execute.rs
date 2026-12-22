@@ -1,8 +1,3 @@
-//! Smart Actions: choosing the steps of an action and running them, without a shell.
-//!
-//! Previewing an action has no effects at all. Command steps launch applications and return after
-//! starting them, so that an editor can stay open.
-
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -21,14 +16,13 @@ use crate::input::Input;
 use crate::niri::Niri;
 use crate::{pointer, utilities};
 
-/// Stops an action when it is cancelled or takes too long. Everything that waits checks it.
 pub struct Guard<'a> {
     cancelled: &'a dyn Fn() -> bool,
     deadline: Instant,
 }
 
 impl<'a> Guard<'a> {
-    pub fn new(cancelled: &'a dyn Fn() -> bool, limit: Duration) -> Self {
+    pub(crate) fn new(cancelled: &'a dyn Fn() -> bool, limit: Duration) -> Self {
         Guard {
             cancelled,
             deadline: Instant::now() + limit,
@@ -44,7 +38,7 @@ impl<'a> Guard<'a> {
         Ok(())
     }
 
-    pub fn delay(&self, duration: Duration) -> Result<()> {
+    pub(crate) fn delay(&self, duration: Duration) -> Result<()> {
         let finish = Instant::now() + duration;
         loop {
             self.check()?;
@@ -56,8 +50,7 @@ impl<'a> Guard<'a> {
         }
     }
 
-    /// How long one helper may take.
-    pub fn timeout(&self) -> Duration {
+    pub(crate) fn timeout(&self) -> Duration {
         self.deadline
             .saturating_duration_since(Instant::now())
             .clamp(Duration::from_millis(100), Duration::from_secs(5))
@@ -71,18 +64,14 @@ pub enum Direction {
     Decrease,
 }
 
-/// Identifies one definition of an action, from [`ToggleState::observe`] until it changes.
 pub type CycleToken = u64;
 
-/// Which choice every toggle has reached. It lives as long as the controller.
 #[derive(Default)]
 pub struct ToggleState(Mutex<Toggles>);
 
 #[derive(Default)]
 struct Toggles {
-    /// The last completed run's definition and next choice, by action ID.
     entries: HashMap<String, Arc<(Action, usize)>>,
-    /// `None` until definitions are observed; then every selection must match them.
     definitions: Option<HashMap<String, (Action, CycleToken)>>,
     last_token: CycleToken,
 }
@@ -92,8 +81,6 @@ impl ToggleState {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Take over a loaded document: changed and removed actions start again at their first choice,
-    /// and a run of an old definition cannot advance the new one.
     pub fn observe(&self, actions: &IndexMap<String, Action>) {
         let toggles = &mut *self.lock();
         let mut previous = toggles.definitions.take().unwrap_or_default();
@@ -111,7 +98,6 @@ impl ToggleState {
             .retain(|id, entry| actions.get(id) == Some(&entry.0));
     }
 
-    /// The token of every observed action, for a ring that selects one later.
     pub fn tokens(&self) -> HashMap<String, CycleToken> {
         let toggles = self.lock();
         let definitions = toggles.definitions.iter().flatten();
@@ -120,10 +106,6 @@ impl ToggleState {
             .collect()
     }
 
-    /// Choose the steps that a run of this action performs.
-    ///
-    /// `expected` is the token from when the user saw the action: if its definition has changed
-    /// since, the run does not advance the toggle.
     pub fn select(
         &self,
         config: &Config,
@@ -177,7 +159,6 @@ impl ToggleState {
         })
     }
 
-    /// Move to the next choice, unless the action was changed or run by someone else meanwhile.
     fn advance(&self, selection: &Selection) {
         let mut toggles = self.lock();
         let entry = toggles.entries.get(&selection.action_id);
@@ -193,13 +174,12 @@ impl ToggleState {
         {
             return;
         }
-        let id = selection.action_id.clone();
         if let Some(further) = &selection.action.toggle_steps {
             let next = (selection.position + 1) % (1 + further.len());
             let entry = Arc::new((selection.action.clone(), next));
-            toggles.entries.insert(id, entry);
+            toggles.entries.insert(selection.action_id.clone(), entry);
         } else {
-            toggles.entries.remove(&id);
+            toggles.entries.remove(&selection.action_id);
         }
     }
 }
@@ -211,7 +191,6 @@ impl Toggles {
     }
 }
 
-/// One branch of an action, detached from the document, for one run.
 pub struct Selection {
     action_id: String,
     action: Action,
@@ -228,7 +207,6 @@ impl Selection {
         &self.steps
     }
 
-    /// What a run would do, without any effect or query.
     pub fn preview(&self) -> Result<Outcome> {
         let steps = self.steps.iter().map(serde_json::to_value);
         Ok(Outcome {
@@ -257,55 +235,48 @@ impl Selection {
     }
 }
 
-/// The result, serialized as `mx4-linux actions run` prints it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Outcome {
-    /// false if the action was skipped.
     pub ok: bool,
-    pub action_id: String,
+    action_id: String,
     pub label: String,
     pub completed: usize,
     pub dry_run: bool,
-    /// The steps of a preview, or what was performed: never typed text or clipboard content.
     pub steps: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub adjustment: Option<Direction>,
+    adjustment: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub condition: Option<Condition>,
+    condition: Option<Condition>,
     #[serde(flatten)]
     pub skipped: Option<Skipped>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Condition {
-    pub app_id: String,
-    pub evaluated: bool,
+struct Condition {
+    app_id: String,
+    evaluated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Skipped {
-    pub skipped: bool,
+    skipped: bool,
     pub reason: String,
 }
 
-/// The operations of the running application, which the command line does not have.
 pub trait LocalUtilities {
-    /// Called once with all steps, before any of them runs.
     fn preflight(&self, steps: &[Step]) -> Result<()>;
     fn perform(&self, step: &LocalStep, guard: &Guard) -> Result<()>;
 }
 
 type Launch = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
 
-/// Runs actions. Keep one for the whole session: it owns the virtual keyboard.
 pub struct Executor {
     pub niri: Niri,
-    pub input: Input,
+    input: Input,
     launch: Launch,
 }
 
 impl Executor {
-    /// `launch` opens the installed application with this desktop ID (GIO, in the app crate).
     pub fn new(launch: impl Fn(&str) -> Result<()> + Send + Sync + 'static) -> Self {
         Executor {
             niri: Niri::default(),
@@ -314,10 +285,6 @@ impl Executor {
         }
     }
 
-    /// Run the selected steps on this thread.
-    ///
-    /// `cancelled` gets the number of completed steps and is asked before, between and during
-    /// steps. A toggle advances only after a complete run.
     pub fn execute(
         &self,
         selection: &Selection,
@@ -399,7 +366,6 @@ impl Executor {
             Step::Date { format } => {
                 let text = utilities::date_text(*format, Local::now().fixed_offset());
                 self.input.text(&text, guard).map_err(|error| {
-                    // Keep the cause for diagnosis, but never echo the text from a helper's output.
                     let reason = error.to_string().replace(&text, "<date>");
                     anyhow!("Date text could not be inserted; input may be partial: {reason}")
                 })?;
@@ -423,7 +389,6 @@ impl Executor {
 
 const NO_CONTROLLER: &str = "Local utilities require the native controller.";
 
-/// Start a program in its own session and return its process ID.
 fn launch_command(argv: &[String]) -> Result<u32> {
     let (program, arguments) = argv.split_first().context("Cannot launch: no command.")?;
     let mut child = utilities::own_session(program)
@@ -434,8 +399,6 @@ fn launch_command(argv: &[String]) -> Result<u32> {
         .spawn()
         .map_err(|error| anyhow!("Cannot launch {program}: {error}"))?;
     let pid = child.id();
-    // Reap a launched app when it exits; a long-lived terminal must not block the next step or
-    // leave zombies in this process.
     let _ = thread::Builder::new()
         .name("mx4-action-child".to_owned())
         .spawn(move || child.wait());

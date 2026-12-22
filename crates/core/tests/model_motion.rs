@@ -1,5 +1,3 @@
-//! The live model can orbit fully and page animations have finite lifetimes.
-
 use std::{
     array::from_fn,
     f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU},
@@ -8,11 +6,13 @@ use std::{
 use mx4_core::{
     gltf::{ModelData, Quaternion, Vec3, View, rotation, transform},
     model_motion::{
-        Axis, DRAG_RADIANS_PER_PIXEL, IDENTITY, MAX_ZOOM, MIN_ZOOM, ModelMotion, REVEAL_SECONDS,
-        Showcase, axis_quaternion, normalize_quaternion, quaternion_multiply,
+        Axis, DRAG_RADIANS_PER_PIXEL, MAX_ZOOM, MIN_ZOOM, ModelMotion, REVEAL_SECONDS, Showcase,
+        axis_quaternion, normalize_quaternion, quaternion_multiply,
     },
 };
 use serde_json::Value;
+
+const IDENTITY: Quaternion = [1.0, 0.0, 0.0, 0.0];
 
 fn turned(pose: Quaternion, vector: Vec3) -> Vec3 {
     transform(&rotation(pose), vector, 0.0)
@@ -34,7 +34,6 @@ fn close(actual: &[f64], expected: &[f64], tolerance: f64) {
     );
 }
 
-/// Starts an animated turn whose clock begins at `now`.
 fn started(motion: &mut ModelMotion, target: Quaternion, backward: bool, now: f64) {
     assert!(motion.transition_to(target, true, backward));
     assert!(motion.advance(now));
@@ -46,7 +45,7 @@ fn floats(value: &Value) -> Vec<f64> {
 }
 
 #[test]
-fn matches_the_python_implementation() {
+fn matches_the_golden_values() {
     let golden: Value = serde_json::from_str(include_str!("golden/model_motion.json")).unwrap();
     for (script, steps) in golden["motion"].as_array().unwrap().iter().enumerate() {
         let mut motion = ModelMotion::new(View::Overview.orientation());
@@ -217,12 +216,10 @@ fn animation_uses_elapsed_time_and_stays_on_the_backwards_arc() {
     a.advance(10.325);
     b.advance(10.325);
     close(&a.orientation, &b.orientation, 1e-9);
-    // Halfway through an eased symmetric flip: +Y faces toward the viewer's far side.
     assert!(turned(a.orientation, [0.0, 1.0, 0.0])[2] < -0.9);
     assert!(turned(a.orientation, [0.0, 0.0, 1.0])[1] > 0.9);
 }
 
-/// The model-space vector that currently points along a screen axis.
 fn on_screen(pose: Quaternion, axis: Vec3) -> Vec3 {
     let [w, x, y, z] = pose;
     turned([w, -x, -y, -z], axis)
@@ -489,7 +486,6 @@ fn showcase_reveal_overshoots_settles_and_parks_without_sway() {
         angles.push((2.0 * y.atan2(w) + PI).rem_euclid(TAU) - PI);
     }
     assert!((step / 60.0 - REVEAL_SECONDS).abs() < 0.05);
-    // Swings past its pose, then returns.
     assert!(angles.iter().any(|&angle| angle > 0.0) && angles[0] < 0.0);
     close(&showcase.offset(), &IDENTITY, 1e-12);
     assert_eq!(showcase.scale(), 1.0);
@@ -503,7 +499,7 @@ fn showcase_sway_waits_for_idle_blends_in_and_bakes_without_a_jump() {
     showcase.advance(now);
     for _ in 0..240 {
         now += 1.0 / 60.0;
-        assert!(showcase.advance(now)); // An enabled sway never parks on its own.
+        assert!(showcase.advance(now));
     }
     assert!(showcase.steady() && showcase.offset() != IDENTITY);
     let base = axis_quaternion(Axis::X, 0.4);
@@ -514,7 +510,6 @@ fn showcase_sway_waits_for_idle_blends_in_and_bakes_without_a_jump() {
         now += 1.0 / 60.0;
         showcase.advance(now);
     }
-    // Manipulation earns a quiet pause before the sway returns.
     assert_eq!(showcase.offset(), IDENTITY);
     showcase.sway = false;
     assert!(!showcase.advance(now + 1.0 / 60.0));
@@ -528,7 +523,6 @@ fn showcase_pointer_lean_is_bounded_follows_and_ignores_hidden_time() {
     showcase.advance(0.0);
     showcase.advance(1.0 / 60.0);
     let leaning = showcase.offset();
-    // Right and up, but not yet at the full lean.
     let [x, y, _] = turned(leaning, [0.0, 0.0, 1.0]);
     assert!(0.0 < x && x < 0.19 && 0.0 < y && y < 0.13);
     showcase.suspend();

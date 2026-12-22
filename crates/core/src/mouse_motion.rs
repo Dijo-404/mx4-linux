@@ -1,5 +1,3 @@
-//! Views of the baked mouse pictures (`orbit.json`).
-
 use std::collections::HashMap;
 
 use serde::Deserialize;
@@ -15,7 +13,6 @@ pub struct OrbitViews {
     pub underside: Vec<Frame>,
 }
 
-/// One baked picture and the registered position of its visible controls.
 #[derive(Debug, Deserialize)]
 pub struct Frame {
     pub file: String,
@@ -23,7 +20,6 @@ pub struct Frame {
     pub anchors: HashMap<String, [f64; 2]>,
 }
 
-/// Adjacent baked frames and their shared image/anchor interpolation; `None` without frames.
 pub fn sample_pose(frames: &[Frame], pose: f64) -> Option<(&Frame, &Frame, f64)> {
     let last = frames.len().checked_sub(1)?;
     let index = (pose.clamp(-1.0, 1.0) + 1.0) * 0.5 * last as f64;

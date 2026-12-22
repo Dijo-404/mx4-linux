@@ -1,9 +1,3 @@
-//! Keys, text and the clipboard for the focused window.
-//!
-//! On compatible Wayland desktops `wtype` sends shortcuts and Unicode text without a privileged
-//! device. Other desktops, and desktop-level keys such as Super or volume, use one uinput keyboard
-//! that is created when it is first needed.
-
 use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +13,6 @@ use crate::config::{self, ClipboardOperation, key_codes};
 use crate::execute::Guard;
 use crate::utilities;
 
-/// Find the optional Wayland typing helper, on `$PATH` or beside this program.
 pub fn find_wtype() -> Option<PathBuf> {
     env::var_os("WAYLAND_DISPLAY").filter(|display| !display.is_empty())?;
     config::which("wtype").or_else(|| wtype_beside(&env::current_exe().ok()?))
@@ -30,7 +23,6 @@ fn wtype_beside(program: &Path) -> Option<PathBuf> {
 }
 
 trait Keyboard: Send {
-    /// Press (true) or release one key and report it.
     fn key(&mut self, code: u16, pressed: bool) -> io::Result<()>;
 }
 
@@ -40,7 +32,6 @@ impl Keyboard for VirtualDevice {
     }
 }
 
-/// Every key that a shortcut can name. Buttons would make the desktop see a mouse or joystick.
 fn keyboard_keys() -> AttributeSet<KeyCode> {
     (1..0x2ff)
         .filter(|code| !matches!(code, 0x100..=0x15f | 0x220..=0x22f | 0x2c0..=0x2e7))
@@ -56,13 +47,10 @@ fn open_keyboard() -> io::Result<Box<dyn Keyboard>> {
     Ok(Box::new(device))
 }
 
-/// The ways to send input. Dropping it, or [`Input::close`], removes the virtual keyboard.
-pub struct Input {
+pub(crate) struct Input {
     wtype: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     open: Box<dyn Fn() -> io::Result<Box<dyn Keyboard>> + Send + Sync>,
-    /// Where wl-copy and wl-paste are; empty for `$PATH`.
     helpers: PathBuf,
-    /// Kept between actions: a new device per press can lose its first key.
     keyboard: Mutex<Option<Box<dyn Keyboard>>>,
 }
 
@@ -78,12 +66,7 @@ impl Default for Input {
 }
 
 impl Input {
-    pub fn close(&self) {
-        *self.keyboard.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    }
-
-    /// Press the keys in order and release them in reverse.
-    pub fn shortcut(&self, keys: &[String], guard: &Guard) -> Result<()> {
+    pub(crate) fn shortcut(&self, keys: &[String], guard: &Guard) -> Result<()> {
         let codes = key_codes(keys)?;
         let wtype = (self.wtype)();
         if let Some(program) = &wtype
@@ -104,7 +87,7 @@ impl Input {
             None => {
                 let keyboard = (self.open)().map_err(|_| no_keyboard(keys, wtype.is_some()))?;
                 let keyboard = slot.insert(keyboard);
-                // A new keyboard needs to reach the compositor before its first key.
+                // A new keyboard has to reach the compositor before its first key.
                 guard.delay(Duration::from_millis(200))?;
                 keyboard
             }
@@ -113,7 +96,7 @@ impl Input {
         let mut press = || {
             for code in &codes {
                 guard.check()?;
-                pressed += 1; // Even if this fails: the key may have gone out before its report.
+                pressed += 1;
                 keyboard.key(*code, true)?;
             }
             guard.delay(Duration::from_millis(25))
@@ -124,21 +107,18 @@ impl Input {
             released &= keyboard.key(*code, false).is_ok();
         }
         if !released {
-            *slot = None; // Removing the virtual device clears any stuck keys.
+            *slot = None;
             bail!("The virtual keyboard disconnected while releasing keys.");
         }
         result
     }
 
-    /// Type text, or paste it where wtype is unavailable.
-    pub fn text(&self, text: &str, guard: &Guard) -> Result<()> {
+    pub(crate) fn text(&self, text: &str, guard: &Guard) -> Result<()> {
         let Some(program) = (self.wtype)() else {
             utilities::copy_text(&self.helpers, text, guard)?;
             guard.check()?;
             return self.shortcut(&["CTRL".to_owned(), "V".to_owned()], guard);
         };
-        // Small chunks bound the cancellation latency and avoid the kernel's limit for one
-        // argument. Each helper's virtual keyboard is released when its process exits.
         let mut rest = text;
         while !rest.is_empty() {
             guard.check()?;
@@ -157,7 +137,7 @@ impl Input {
         guard.check()
     }
 
-    pub fn clipboard(&self, operation: ClipboardOperation, guard: &Guard) -> Result<()> {
+    pub(crate) fn clipboard(&self, operation: ClipboardOperation, guard: &Guard) -> Result<()> {
         utilities::clipboard_operation(&self.helpers, operation, guard)
     }
 }
@@ -177,16 +157,10 @@ fn no_keyboard(keys: &[String], has_wtype: bool) -> anyhow::Error {
     }
 }
 
-/// The wtype arguments for a chord, or `None` for the uinput path.
-///
-/// Every key is mapped before anything is sent. A helper failure must never be retried through
-/// uinput, because an application may already have received the chord. wtype's keys reach only the
-/// focused window, never compositor bindings, so desktop-level chords (Super, media, brightness,
-/// Print) are unmapped.
 fn wtype_arguments(codes: &[u16]) -> Option<Vec<String>> {
     let codes: Vec<KeyCode> = codes.iter().copied().map(KeyCode::new).collect();
     let has = |keys: &[KeyCode]| codes.iter().any(|code| keys.contains(code));
-    // shortcut: covers standard desktop chords only; custom Niri binds need a niri step.
+    // Compositor bindings such as Alt+Tab never see the keys of wtype.
     if has(&[KeyCode::KEY_LEFTALT, KeyCode::KEY_RIGHTALT])
         && has(&[KeyCode::KEY_TAB, KeyCode::KEY_GRAVE, KeyCode::KEY_F4])
     {
@@ -220,8 +194,7 @@ fn modifier(code: KeyCode) -> Option<&'static str> {
     })
 }
 
-/// The XKB symbol of a key. wtype's keymap has one level per key, so Shift cannot select the
-/// US-shifted symbol itself. It also ignores case in names: "G" would type "g", but U0047 types "G".
+// wtype has one level per key and ignores case in names: "G" types "g", but U0047 types "G".
 fn key_symbol(code: KeyCode, shifted: bool) -> Option<String> {
     let name = format!("{code:?}");
     let name = name.strip_prefix("KEY_")?;
@@ -297,7 +270,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::niri::tests::script;
 
-    /// What the fake keyboard was told, and which code fails when it is pressed or released.
     #[derive(Default)]
     pub(crate) struct Keys {
         pub(crate) events: Vec<(u16, bool)>,
@@ -326,7 +298,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// An input without any access to the desktop; its helpers are in `directory`.
     pub(crate) fn fake_input(directory: &Path) -> (Input, Arc<Mutex<Keys>>) {
         let keys = Arc::new(Mutex::new(Keys::default()));
         let (shared, wtype) = (keys.clone(), directory.join("wtype"));
@@ -347,7 +318,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn chords_are_mapped_like_in_python() {
+    fn chords_are_mapped_to_wtype_arguments() {
         let cases = include_str!("../tests/golden/wtype_arguments.json");
         let cases: Vec<(Vec<u16>, Option<Vec<String>>)> = serde_json::from_str(cases).unwrap();
         let mut mapped = Vec::new();
@@ -355,7 +326,6 @@ pub(crate) mod tests {
             assert_eq!(wtype_arguments(&codes), expected, "{codes:?}");
             mapped.extend(codes);
         }
-        // The fixture has every key that Python maps.
         for code in (1..0x300).filter(|code| !mapped.contains(code)) {
             assert_eq!(wtype_arguments(&[code]), None, "{code}");
         }
@@ -395,7 +365,7 @@ pub(crate) mod tests {
         );
         assert_eq!(wtype_beside(&program), None);
         std::fs::write(&helper, "").unwrap();
-        assert_eq!(wtype_beside(&program), None); // Not executable.
+        assert_eq!(wtype_beside(&program), None);
         script(&helper, "exit 0");
         assert_eq!(wtype_beside(&program), Some(helper));
     }

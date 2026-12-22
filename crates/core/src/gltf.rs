@@ -1,9 +1,3 @@
-//! Small, offline glTF 2.0 loader and projection math for the supplied mouse.
-//!
-//! Only embedded GLB resources and triangle meshes are accepted. The renderer uses
-//! the original attribute buffers, node transforms and textures without a model
-//! engine. Quaternion ordering is `[w, x, y, z]`, matrices are row-major.
-
 use std::{array::from_fn, collections::HashSet, f64::consts::PI};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,17 +8,15 @@ pub type Vec3 = [f64; 3];
 pub type Quaternion = [f64; 4];
 pub type Matrix = [f64; 16];
 
-/// Model width in metres that fills the viewport at zoom 1.
 pub const EXTENT: f64 = 0.17;
 const IDENTITY: Matrix = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
-pub fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     from_fn(|i| (0..4).map(|k| a[i / 4 * 4 + k] * b[k * 4 + i % 4]).sum())
 }
 
-/// Transforms a point (`w` 1) or a direction (`w` 0).
 pub fn transform(matrix: &Matrix, point: Vec3, w: f64) -> Vec3 {
     from_fn(|r| (0..3).map(|k| matrix[r * 4 + k] * point[k]).sum::<f64>() + matrix[r * 4 + 3] * w)
 }
@@ -38,7 +30,6 @@ fn rotation_matrix(quaternion: Quaternion) -> Result<Matrix> {
     Ok(rotation(quaternion.map(|v| v / length)))
 }
 
-/// Rotation matrix of a unit quaternion.
 #[rustfmt::skip]
 pub fn rotation([w, x, y, z]: Quaternion) -> Matrix {
     [
@@ -49,7 +40,6 @@ pub fn rotation([w, x, y, z]: Quaternion) -> Matrix {
     ]
 }
 
-/// Converts a rotation matrix to a normalized quaternion.
 fn quaternion(m: &Matrix) -> Quaternion {
     let q = if m[0] + m[5] + m[10] > 0.0 {
         let s = (m[0] + m[5] + m[10] + 1.0).sqrt() * 2.0;
@@ -100,7 +90,6 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
     ]
 }
 
-/// Matches the orthographic product camera of the baked pictures with a model rotation.
 fn camera_orientation(offset: Vec3, roll: f64) -> Quaternion {
     let z = normalized(offset);
     let x = normalized(cross([0.0, 1.0, 0.0], z));
@@ -115,7 +104,6 @@ fn camera_orientation(offset: Vec3, roll: f64) -> Quaternion {
     quaternion(&matrix)
 }
 
-/// The parked page poses of the mouse.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
@@ -125,8 +113,10 @@ pub enum View {
 }
 
 impl View {
-    // The pictures were baked with this rounded angle; the anchors only match with it.
-    #[allow(clippy::approx_constant)]
+    #[allow(
+        clippy::approx_constant,
+        reason = "the pictures were baked with this rounded angle"
+    )]
     pub fn orientation(self) -> Quaternion {
         match self {
             Self::Overview => camera_orientation([-0.15, 0.23, 0.13], 1.047198),
@@ -136,7 +126,6 @@ impl View {
     }
 }
 
-/// `surface-anchors.json`: visible controls registered in the two product pictures.
 #[derive(Debug, Deserialize)]
 pub struct SurfaceAnchors {
     pub overview: IndexMap<String, SurfaceAnchor>,
@@ -217,8 +206,6 @@ struct Accessor {
 
 #[derive(Deserialize)]
 struct Mesh {
-    #[serde(default)]
-    name: String,
     primitives: Vec<MeshPrimitive>,
 }
 
@@ -332,11 +319,9 @@ pub struct Material {
     pub emissive_factor: [f32; 3],
 }
 
-/// Where the renderer finds one vertex attribute or index list in the binary chunk.
 #[derive(Clone, Copy, Debug)]
 pub struct Attribute {
     pub size: u32,
-    /// The OpenGL component type, for example 5126 for `f32`.
     pub component: u32,
     pub count: u32,
     pub offset: u32,
@@ -345,7 +330,6 @@ pub struct Attribute {
 }
 
 impl Attribute {
-    /// First byte after the last element.
     pub fn end(&self) -> usize {
         let last = (self.count as usize - 1) * self.stride as usize;
         self.offset as usize + last + self.size as usize * component_size(self.component)
@@ -362,7 +346,6 @@ fn component_size(component: u32) -> usize {
 
 #[derive(Debug)]
 pub struct Primitive {
-    pub name: String,
     pub position: Attribute,
     pub normal: Attribute,
     pub tangent: Attribute,
@@ -372,15 +355,12 @@ pub struct Primitive {
     pub matrix: Matrix,
 }
 
-/// Validated embedded geometry, material descriptions and source anchors.
 pub struct ModelData<'a> {
     pub binary: &'a [u8],
     pub materials: Vec<Material>,
     pub primitives: Vec<Primitive>,
     pub center: Vec3,
-    /// Sparse surface points around the center, for the floor shadow.
     pub samples: Vec<Vec3>,
-    /// Named controls in model coordinates.
     pub anchors: IndexMap<String, Vec3>,
     document: Document,
 }
@@ -427,22 +407,18 @@ impl<'a> ModelData<'a> {
             .scenes
             .get(self.document.scene)
             .context("Missing scene")?;
-        // Depth first in document order: the last entry is the next node.
         let mut pending: Vec<_> = scene.nodes.iter().rev().map(|&n| (n, IDENTITY)).collect();
         while let Some((index, parent)) = pending.pop() {
             ensure!(visited.insert(index), "Repeated or cyclic model node");
             let node = self.document.nodes.get(index).context("Missing node")?;
             let matrix = multiply(&parent, &node.matrix()?);
             if node.name.as_deref() == Some("METAL_EXTRA_PARTS") {
-                // The mesh child repeats the name with the same transform.
                 registration = Some(matrix);
             }
             if let Some(mesh) = node.mesh {
                 let mesh = self.document.meshes.get(mesh).context("Missing mesh")?;
                 for source in &mesh.primitives {
-                    let primitive = self.primitive(&mesh.name, source, matrix)?;
-                    // Bounds are computed from actual positions, rather than trusting
-                    // metadata that could clip the product or its projected controls.
+                    let primitive = self.primitive(source, matrix)?;
                     let points = self.points(&primitive.position);
                     let low: Vec3 =
                         from_fn(|k| points.iter().map(|p| p[k]).fold(f64::MAX, f64::min));
@@ -461,7 +437,6 @@ impl<'a> ModelData<'a> {
                         *low = from_fn(|k| low[k].min(p[k]));
                         *high = from_fn(|k| high[k].max(p[k]));
                     }
-                    // A sparse surface sample lets the renderer follow the true silhouette cheaply.
                     let step = (points.len() / 120).max(1);
                     let sparse = points.iter().step_by(step);
                     self.samples
@@ -482,7 +457,7 @@ impl<'a> ModelData<'a> {
         Ok(())
     }
 
-    fn primitive(&self, name: &str, source: &MeshPrimitive, matrix: Matrix) -> Result<Primitive> {
+    fn primitive(&self, source: &MeshPrimitive, matrix: Matrix) -> Result<Primitive> {
         ensure!(
             source.mode.unwrap_or(4) == 4 && source.targets.is_none(),
             "Only static triangle meshes are supported"
@@ -492,7 +467,6 @@ impl<'a> ModelData<'a> {
             self.attribute(*index.context("Missing product mesh attributes")?)
         };
         let primitive = Primitive {
-            name: name.to_owned(),
             position: attribute("POSITION")?,
             normal: attribute("NORMAL")?,
             tangent: attribute("TANGENT")?,
@@ -523,7 +497,6 @@ impl<'a> ModelData<'a> {
         Ok(primitive)
     }
 
-    /// Reads float triples; `attribute` has verified that they lie inside the binary chunk.
     fn points(&self, attribute: &Attribute) -> Vec<Vec3> {
         let bytes = &self.binary[attribute.offset as usize..attribute.end()];
         bytes
@@ -600,7 +573,6 @@ impl<'a> ModelData<'a> {
         })
     }
 
-    /// The embedded PNG file of a texture.
     pub fn image_bytes(&self, texture: usize) -> Result<&'a [u8]> {
         let texture = self
             .document
@@ -626,9 +598,6 @@ impl<'a> ModelData<'a> {
                 let point = match anchor.source_mm {
                     Some(source) => transform(matrix, source, 1.0),
                     None => {
-                        // The three LED centers were registered in the underside image.
-                        // Recover their points on the flat bottom surface once so they
-                        // follow every subsequent 3D pose, including a free orbit.
                         let [x, y] = anchor.normalized;
                         let cy = -self.center[1];
                         let a = (x - 0.5) * EXTENT - r[1] * cy;
@@ -643,7 +612,6 @@ impl<'a> ModelData<'a> {
             .collect()
     }
 
-    /// Viewport position of a named control, from 0 to 1 in both axes.
     pub fn project_anchor(
         &self,
         name: &str,
@@ -656,7 +624,6 @@ impl<'a> ModelData<'a> {
     }
 }
 
-/// Splits a GLB file into its JSON and binary chunks.
 fn chunks(data: &[u8]) -> Result<(&[u8], &[u8])> {
     ensure!(
         (20..=32 * 1024 * 1024).contains(&data.len()),
@@ -693,7 +660,6 @@ fn chunks(data: &[u8]) -> Result<(&[u8], &[u8])> {
         .context("GLB must embed JSON and binary chunks")
 }
 
-/// Clip-space scale of a model point; the shorter viewport side shows the full extent.
 pub fn clip_scale(zoom: f64, aspect: f64) -> [f64; 2] {
     [
         2.0 * zoom / (EXTENT * aspect.max(1.0)),
@@ -701,7 +667,6 @@ pub fn clip_scale(zoom: f64, aspect: f64) -> [f64; 2] {
     ]
 }
 
-/// `orientation` must be a unit quaternion here and below; `ModelMotion` only produces those.
 pub fn project_point(
     point: Vec3,
     center: Vec3,
@@ -715,10 +680,6 @@ pub fn project_point(
     [0.5 + x * sx / 2.0, 0.5 - y * sy / 2.0]
 }
 
-/// Clip-space `[cx, cy, rx, ry]` of a soft floor shadow under the posed model.
-///
-/// The floor stays fixed below the camera while the product turns, so the
-/// ellipse follows the lowest visible part of the actual silhouette.
 pub fn contact_shadow(
     samples: &[Vec3],
     orientation: Quaternion,

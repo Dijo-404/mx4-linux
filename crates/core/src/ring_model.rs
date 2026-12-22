@@ -1,36 +1,26 @@
-//! Interaction and geometry of the eight-position Actions Ring.
-//!
-//! All coordinates are logical: the layout is [`WIDTH`] x [`HEIGHT`] with the ring in its middle,
-//! and [`RingGeometry`] scales it only at the border to the widgets.
-
 use std::f64::consts::{PI, TAU};
 
 use anyhow::{Result, ensure};
 
-/// A compact ring: faces nearly touch, leaving only narrow inert gaps.
 pub const ORBIT_RADIUS: f64 = 70.0;
 pub const BUTTON_RADIUS: f64 = 22.0;
 pub const CENTER_RADIUS: f64 = 16.0;
 pub const CHILD_RADIUS: f64 = 20.0;
-/// Group children fan along an outer arc, centered on their parent's angle.
-pub const CHILD_ORBIT: f64 = 160.0;
+const CHILD_ORBIT: f64 = 160.0;
 const CHILD_SPACING_DEGREES: f64 = 21.0;
-pub const LABEL_GAP: f64 = 8.0;
+const LABEL_GAP: f64 = 8.0;
 pub const WIDTH: f64 = 780.0;
 pub const HEIGHT: f64 = 440.0;
 pub const CENTER_X: f64 = WIDTH / 2.0;
 pub const CENTER_Y: f64 = HEIGHT / 2.0;
 
-/// A position in the layout, or an offset in it.
 pub type Point = (f64, f64);
 
-/// The center of a button relative to the middle of the ring.
 pub fn button_center(index: usize) -> Point {
     let angle = index as f64 * PI / 4.0;
     (ORBIT_RADIUS * angle.sin(), -ORBIT_RADIUS * angle.cos())
 }
 
-/// The button whose painted circle holds the point; the gaps are inert.
 pub fn button_at(x: f64, y: f64) -> Option<usize> {
     (0..8).find(|&index| {
         let (cx, cy) = button_center(index);
@@ -38,17 +28,14 @@ pub fn button_at(x: f64, y: f64) -> Option<usize> {
     })
 }
 
-/// The slice in the direction of the point: 0 at twelve o'clock, then clockwise.
-pub fn sector(x: f64, y: f64, deadzone: f64) -> Option<usize> {
+fn sector(x: f64, y: f64, deadzone: f64) -> Option<usize> {
     if !x.is_finite() || !y.is_finite() || x.hypot(y) < deadzone {
         return None;
     }
     let angle = (x.atan2(-y) + PI / 8.0).rem_euclid(TAU);
-    // An angle a rounding error below zero wraps to exactly one turn.
     Some(((angle / (PI / 4.0)) as usize).min(7))
 }
 
-/// One logical layout; scale only when crossing the border to the widgets.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RingGeometry {
     pub scale: f64,
@@ -79,13 +66,11 @@ impl RingGeometry {
         (x / self.scale, y / self.scale)
     }
 
-    /// Whole widget pixels.
     pub fn size(&self, value: f64) -> i32 {
         (value * self.scale).round_ties_even() as i32
     }
 }
 
-/// Logical horizontal detents, latched after 10px and spaced 12px apart.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HorizontalDrag {
     x: f64,
@@ -104,12 +89,10 @@ impl HorizontalDrag {
         }
     }
 
-    /// Whether this is a drag, and no longer a click.
     pub fn recognized(&self) -> bool {
         self.recognized
     }
 
-    /// The detents crossed since the last call, at most 4 in either direction.
     pub fn move_to(&mut self, (x, y): Point) -> i32 {
         if !x.is_finite() || !y.is_finite() {
             return 0;
@@ -121,7 +104,6 @@ impl HorizontalDrag {
             }
             self.recognized = true;
         }
-        // A pathological motion callback must not create an unbounded loop or backlog.
         let distance = dx.abs().min(1e6);
         let steps = if distance >= 10.0 {
             let detents = 1 + ((distance - 10.0) / 12.0) as i32;
@@ -135,8 +117,6 @@ impl HorizontalDrag {
     }
 }
 
-/// What is selected, and whether the ring is open. `held` means that the mouse button that opened
-/// the ring is still down, so raw motion selects and the release chooses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RingState {
     motion_gain: f64,
@@ -186,12 +166,10 @@ impl RingState {
         (self.x, self.y) = (0.0, 0.0);
     }
 
-    /// Raw mouse motion while the button is held.
     pub fn motion(&mut self, dx: f64, dy: f64) {
         if !self.visible || !self.held || !dx.is_finite() || !dy.is_finite() {
             return;
         }
-        // Raw motion stays logical so visual size never multiplies sensitivity.
         self.x += dx.clamp(-1e12, 1e12) * self.motion_gain;
         self.y += dy.clamp(-1e12, 1e12) * self.motion_gain;
         let radius = self.x.hypot(self.y);
@@ -202,8 +180,6 @@ impl RingState {
         self.selected = sector(self.x, self.y, self.deadzone);
     }
 
-    /// Returns the position to run. A short click has none and leaves the ring open, latched for
-    /// selection with the pointer or the keyboard.
     pub fn release(&mut self) -> Option<usize> {
         if !self.visible || !self.held {
             return None;
@@ -212,7 +188,7 @@ impl RingState {
         self.choose(self.selected?)
     }
 
-    pub fn choose(&mut self, index: usize) -> Option<usize> {
+    fn choose(&mut self, index: usize) -> Option<usize> {
         if index >= 8 || !self.visible {
             return None;
         }
@@ -227,7 +203,6 @@ impl RingState {
     }
 }
 
-/// The part of the layout that is on the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     pub left: f64,
@@ -236,8 +211,6 @@ pub struct Bounds {
     pub bottom: f64,
 }
 
-/// The centers of a group's children: clockwise along an outer arc centered on their parent.
-/// Given the screen, a group that would leave it turns inward.
 pub fn child_layout(slot: usize, count: usize, screen: Option<Bounds>) -> Vec<Point> {
     let positions = |angle: f64| -> Vec<Point> {
         (0..count)
@@ -269,8 +242,6 @@ pub fn child_layout(slot: usize, count: usize, screen: Option<Bounds>) -> Vec<Po
     if overflow(&layout) == 0.0 {
         return layout;
     }
-    // Turn an outward-facing group inward at the edge, preserving the arc, spacing and distance
-    // from root action circles.
     let turned = (1..=180).flat_map(|step| {
         let turn = f64::from(step).to_radians();
         [positions(angle + turn), positions(angle - turn)]
@@ -285,7 +256,6 @@ pub fn child_layout(slot: usize, count: usize, screen: Option<Bounds>) -> Vec<Po
     best.1
 }
 
-/// A painted circle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Circle {
     pub x: f64,
@@ -293,7 +263,6 @@ pub struct Circle {
     pub radius: f64,
 }
 
-/// Where the label goes, and on which side of its face (a unit vector).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CalloutPlace {
     pub left: f64,
@@ -301,8 +270,6 @@ pub struct CalloutPlace {
     pub side: Point,
 }
 
-/// Put a label of the given size on the outward side of its face. Given the screen, keep it there
-/// and off the faces, among them the open group's `children`.
 pub fn place_callout(
     face: Circle,
     (width, height): (f64, f64),
@@ -341,7 +308,7 @@ pub fn place_callout(
         let (left, top) = clamp(popup, preferred);
         return CalloutPlace { left, top, side };
     };
-    // Leave room for the shadow and fractional GTK allocation rounding.
+    // Room for the shadow and for GTK rounding fractional allocations.
     let screen = Bounds {
         left: screen.left + 4.0,
         top: screen.top + 4.0,
@@ -368,8 +335,6 @@ pub fn place_callout(
     let lowest = |edge: fn(&Circle) -> f64| faces.iter().map(edge).fold(f64::INFINITY, f64::min);
     let highest =
         |edge: fn(&Circle) -> f64| faces.iter().map(edge).fold(f64::NEG_INFINITY, f64::max);
-    // Clamping an outward label alone can cover its own action face. Try the other sides, then
-    // the outside of the whole open group.
     let candidates = [
         preferred,
         right,
@@ -476,14 +441,13 @@ mod tests {
         state
     }
 
-    /// A point on the circle around the ring's center, clockwise from twelve o'clock.
     fn polar(radius: f64, turn: f64) -> Point {
         let angle = turn * PI / 4.0;
         (radius * angle.sin(), -radius * angle.cos())
     }
 
     #[test]
-    fn matches_the_python_implementation() {
+    fn matches_the_golden_values() {
         let golden: Golden =
             serde_json::from_str(include_str!("../tests/golden/ring_model.json")).unwrap();
         for (index, center) in golden.centers.into_iter().enumerate() {
@@ -551,7 +515,6 @@ mod tests {
 
     #[test]
     fn rounding_at_the_last_boundary_stays_inside_the_eight_sectors() {
-        // Python returned the ninth sector here.
         let point = (-39.702_249_063_738_904, -95.849_708_146_392_97);
         assert_eq!(sector(point.0, point.1, 24.0), Some(7));
     }

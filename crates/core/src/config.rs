@@ -1,9 +1,3 @@
-//! The desktop document (`desktop.json`): its types, its rules and its store.
-//!
-//! The rules live in one place, [`validate_document`], and work on plain JSON, so that a document
-//! from disk, from an import or from the step editor gets the same precise message. The typed
-//! [`Config`] is only built from a valid document, and is checked again before it is saved.
-
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
@@ -22,12 +16,11 @@ pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub const MAX_ACTIONS: usize = 128;
 pub const MAX_STEPS: usize = 64;
 pub const MAX_GROUP_ACTIONS: usize = 6;
-pub const MAX_ASSIGNMENT_PROFILES: usize = 64;
-pub const MAX_DELAY_MS: u32 = 30_000;
-pub const MAX_TOTAL_DELAY_MS: u32 = 60_000;
-pub const MAX_RUN_SECONDS: u64 = 120;
+const MAX_ASSIGNMENT_PROFILES: usize = 64;
+const MAX_DELAY_MS: u32 = 30_000;
+const MAX_TOTAL_DELAY_MS: u32 = 60_000;
+pub(crate) const MAX_RUN_SECONDS: u64 = 120;
 
-/// HID++ control IDs of the assignable buttons.
 pub const BUTTON_IDS: [u16; 6] = [82, 83, 86, 195, 196, 416];
 
 pub fn button_name(cid: u16) -> Option<&'static str> {
@@ -42,43 +35,32 @@ pub fn button_name(cid: u16) -> Option<&'static str> {
     })
 }
 
-/// Control ID to action ID.
 pub type ButtonBindings = IndexMap<u16, String>;
-/// Ring position (0-7) to the action IDs of its group.
 pub type RingGroups = IndexMap<u8, Vec<String>>;
 
-/// The document. An absent optional field stays absent when the document is saved.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub version: u8,
-    /// Eight action IDs.
     pub ring: Vec<String>,
     pub actions: IndexMap<String, Action>,
     pub button_bindings: ButtonBindings,
-    /// The button that opens the ring.
     pub ring_button: Option<u16>,
     pub haptic_feedback: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_groups: Option<RingGroups>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment_profiles: Option<IndexMap<String, Profile>>,
-    /// Exact app ID, or `*` for the General profile, to profile ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_profiles: Option<IndexMap<String, String>>,
-    /// Percent; 100 if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_scale: Option<u16>,
-    /// A `Number`, so that `1` and `1.0` are written back as they were; see [`Config::motion_gain`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_motion_gain: Option<Number>,
-    /// See [`Config::deadzone`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_deadzone: Option<Number>,
-    /// See [`Config::haptic_event`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub haptic_events: Option<IndexMap<HapticSource, bool>>,
-    /// 0 if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub haptic_waveforms: Option<IndexMap<HapticSource, u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,10 +73,8 @@ pub struct Config {
     pub background: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_integration: Option<bool>,
-    /// true if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adapt_to_app: Option<bool>,
-    /// Reserved: only `null` is allowed. `Some(())` is a written null.
     #[serde(
         default,
         deserialize_with = "present",
@@ -103,7 +83,6 @@ pub struct Config {
     pub thumb_wheel: Option<()>,
 }
 
-/// Assignments for one application, or for all others with the app ID `*`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
@@ -113,7 +92,6 @@ pub struct Profile {
     pub button_bindings: ButtonBindings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring_groups: Option<RingGroups>,
-    /// `None` inherits the document's button; `Some(None)` is no button.
     #[serde(
         default,
         deserialize_with = "present",
@@ -132,16 +110,13 @@ pub struct Profile {
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub label: String,
-    /// A theme icon name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub steps: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub adjustment: Option<Adjustment>,
-    /// The 1-7 further choices of a toggle; `steps` is the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toggle_steps: Option<Vec<Vec<Step>>>,
-    /// The action only runs while this application has the focus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_id: Option<String>,
 }
@@ -187,7 +162,6 @@ pub enum Step {
 }
 
 impl Step {
-    /// The `type` in the document.
     pub fn kind(&self) -> &'static str {
         match self {
             Step::Niri { .. } => "niri",
@@ -247,7 +221,6 @@ pub enum PointerButton {
     Middle,
 }
 
-/// An operation of the running application itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "operation",
@@ -280,7 +253,6 @@ pub enum Appearance {
     Dark,
 }
 
-/// Keep a written `null` apart from an absent field.
 fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
@@ -288,13 +260,11 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 }
 
 impl Config {
-    /// Validate a plain JSON document and convert it.
     pub fn from_value(document: Value) -> Result<Config> {
         validate_document(&document)?;
         serde_json::from_value(document).map_err(invalid)
     }
 
-    /// Parse and validate the text of a document.
     pub fn from_json(text: &[u8]) -> Result<Config> {
         Config::from_value(serde_json::from_slice(text)?)
     }
@@ -307,7 +277,6 @@ impl Config {
         number(&self.ring_deadzone, 24.0)
     }
 
-    /// Only hovering has feedback unless the document says otherwise.
     pub fn haptic_event(&self, source: HapticSource) -> bool {
         let events = self.haptic_events.as_ref();
         events
@@ -320,28 +289,6 @@ fn number(value: &Option<Number>, default: f64) -> f64 {
     value.as_ref().and_then(Number::as_f64).unwrap_or(default)
 }
 
-impl Action {
-    /// Every executable branch, including session-only toggle choices.
-    pub fn step_lists(&self) -> impl Iterator<Item = &[Step]> {
-        let adjustment = self.adjustment.iter();
-        std::iter::once(self.steps.as_slice())
-            .chain(adjustment.flat_map(|value| [&value.increase[..], &value.decrease[..]]))
-            .chain(self.toggle_steps.iter().flatten().map(Vec::as_slice))
-    }
-
-    /// The assignment profiles that this action switches to.
-    pub fn profile_references(&self) -> HashSet<&str> {
-        let steps = self.step_lists().flatten();
-        steps
-            .filter_map(|step| match step {
-                Step::Local(LocalStep::SwitchProfile { profile_id }) => Some(profile_id.as_str()),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-/// Whether the steps type or click into the focused window.
 pub fn steps_send_input(steps: &[Step]) -> bool {
     steps.iter().any(|step| {
         matches!(
@@ -351,7 +298,6 @@ pub fn steps_send_input(steps: &[Step]) -> bool {
     })
 }
 
-/// A fresh configuration, including eight useful ring assignments.
 pub fn default_config() -> Config {
     let preferred = std::env::var("TERMINAL").unwrap_or_default();
     config_with_terminal(terminal_argv(&preferred, |program| {
@@ -443,8 +389,7 @@ fn config_with_terminal(argv: Vec<String>) -> Config {
     }
 }
 
-/// The path of an executable, searched on `$PATH` unless `program` has a directory.
-pub fn which(program: &str) -> Option<PathBuf> {
+pub(crate) fn which(program: &str) -> Option<PathBuf> {
     let executable = |path: &Path| {
         fs::metadata(path)
             .is_ok_and(|data| data.is_file() && data.permissions().mode() & 0o111 != 0)
@@ -461,7 +406,6 @@ pub fn which(program: &str) -> Option<PathBuf> {
         .find(|path| executable(path))
 }
 
-/// Split a command line into arguments with POSIX quoting, without any expansion.
 pub fn split_command(line: &str) -> Result<Vec<String>> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
@@ -493,7 +437,6 @@ pub fn split_command(line: &str) -> Result<Vec<String>> {
     Ok(words)
 }
 
-/// Quote text for a message like Python's `repr`, which the messages of 0.2 used.
 pub fn quoted(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
@@ -520,10 +463,6 @@ pub fn quoted(text: &str) -> String {
     result
 }
 
-/// Not a control, format, private-use or separator character, except for the space.
-///
-/// Python also refused characters that its Unicode version did not know yet. A table of those
-/// would only age, and the standard library's own (behind `{:?}`) refuses combining marks.
 fn printable(character: char) -> bool {
     character == ' '
         || !(character.is_control()
@@ -538,12 +477,10 @@ fn printable(character: char) -> bool {
                 | '\u{f0000}'..='\u{10ffff}'))
 }
 
-/// Whether text can be shown on one line and has `1..=maximum` characters.
 pub fn plain_string(text: &str, maximum: usize) -> bool {
     (1..=maximum).contains(&text.chars().count()) && text.chars().all(printable)
 }
 
-/// 1-64 lowercase letters, digits, hyphens or underscores, beginning with a letter or digit.
 pub fn valid_action_id(id: &str) -> bool {
     id.len() <= 64
         && !id.starts_with(['-', '_'])
@@ -553,7 +490,6 @@ pub fn valid_action_id(id: &str) -> bool {
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'))
 }
 
-/// The ID of an installed application: a `.desktop` file name without a directory.
 pub fn valid_desktop_id(id: &str) -> bool {
     id.chars().count() > ".desktop".len()
         && plain_string(id, 256)
@@ -576,7 +512,6 @@ fn valid_niri_action(name: &str) -> bool {
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
-/// The Linux key codes of a shortcut's 1-8 key names, in order.
 pub fn key_codes<S: AsRef<str>>(keys: &[S]) -> Result<Vec<u16>> {
     ensure!(
         (1..=8).contains(&keys.len()),
@@ -600,8 +535,7 @@ pub fn key_codes<S: AsRef<str>>(keys: &[S]) -> Result<Vec<u16>> {
     Ok(result)
 }
 
-/// The code of a Linux `KEY_*` name, with or without the prefix, or of a common alias.
-pub fn key_code(key: &str) -> Option<u16> {
+pub(crate) fn key_code(key: &str) -> Option<u16> {
     let upper = key.to_uppercase();
     let name = upper.strip_prefix("KEY_").unwrap_or(&upper);
     let name = match name {
@@ -619,7 +553,6 @@ pub fn key_code(key: &str) -> Option<u16> {
     if let Ok(code) = format!("KEY_{name}").parse::<KeyCode>() {
         return Some(code.code());
     }
-    // Numbered families and names of newer kernels, which the evdev crate does not know.
     let numbered = |prefix: &str, last: u16, base: u16| {
         let digits = name.strip_prefix(prefix)?;
         let number: u16 = digits.parse().ok()?;
@@ -629,12 +562,14 @@ pub fn key_code(key: &str) -> Option<u16> {
         .or_else(|| numbered("MACRO_PRESET", 3, 690))
         .or_else(|| numbered("KBD_LCD_MENU", 5, 695))
         .or_else(|| {
-            let other = OTHER_KEYS.iter().find(|(other, _)| *other == name);
+            let other = KEYS_MISSING_IN_EVDEV
+                .iter()
+                .find(|(other, _)| *other == name);
             other.map(|(_, code)| *code)
         })
 }
 
-const OTHER_KEYS: [(&str, u16); 44] = [
+const KEYS_MISSING_IN_EVDEV: [(&str, u16); 44] = [
     ("MIN_INTERESTING", 113),
     ("HANGUEL", 122),
     ("SCREENLOCK", 152),
@@ -693,7 +628,6 @@ fn check(valid: bool, message: impl FnOnce() -> String) -> Result<()> {
     }
 }
 
-/// The object `value`, if it has all `required` fields and no other than the `optional` ones.
 fn fields<'a>(
     value: &'a Value,
     required: &[&str],
@@ -722,7 +656,6 @@ fn valid_argv(value: &Value, allow_empty: bool) -> bool {
     let Some(parts) = value.as_array() else {
         return false;
     };
-    // Python's `strip` also removes the four information separators.
     let blank = |text: &str| {
         text.chars()
             .all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
@@ -745,7 +678,6 @@ fn plain_value(value: &Value, maximum: usize) -> bool {
         .is_some_and(|text| plain_string(text, maximum))
 }
 
-/// Whether the text of `value` names a unit variant of `T`.
 fn names<T: for<'de> Deserialize<'de>>(value: &Value) -> bool {
     value.is_string() && T::deserialize(value).is_ok()
 }
@@ -806,7 +738,6 @@ fn validate_steps(steps: &Value, action_id: &str) -> Result<()> {
             }
             "shortcut" => {
                 let step = fields(step, &["type", "keys"], &[], location)?;
-                // Anything but an array of strings gets the message for an empty shortcut.
                 let keys: Option<Vec<&str>> = step["keys"]
                     .as_array()
                     .and_then(|keys| keys.iter().map(Value::as_str).collect());
@@ -907,7 +838,6 @@ fn validate_pointer(step: &Value) -> Result<()> {
     Ok(())
 }
 
-/// The trigger in a valid `ring_button` field.
 fn validate_trigger(value: &Value) -> Result<Option<u16>> {
     let cid = BUTTON_IDS
         .into_iter()
@@ -918,14 +848,12 @@ fn validate_trigger(value: &Value) -> Result<Option<u16>> {
     Ok(cid)
 }
 
-/// The assignments of the document or of one profile.
 fn validate_assignments(
     config: &Map<String, Value>,
     actions: &Map<String, Value>,
     trigger: Option<u16>,
 ) -> Result<()> {
     let known = |id: &Value| id.as_str().is_some_and(|id| actions.contains_key(id));
-    // The listener never reports thumb rotation to the controller, so an assignment would silently do nothing.
     check(config.get("thumb_wheel").is_none_or(Value::is_null), || {
         "thumb_wheel assignments are not supported yet; set thumb_wheel to null or remove it."
             .to_owned()
@@ -1164,8 +1092,6 @@ fn validate_profiles(
     Ok(())
 }
 
-/// Bytes that Python's `", "` and `": "` separators add to compact JSON. The size limit has
-/// always counted them, and 0.2 must accept every document that this version saves.
 fn separator_spaces(value: &Value) -> usize {
     match value {
         Value::Array(items) => {
@@ -1179,8 +1105,7 @@ fn separator_spaces(value: &Value) -> usize {
     }
 }
 
-/// Validate an entire plain JSON document before it is saved or any action is run.
-pub fn validate_document(document: &Value) -> Result<()> {
+fn validate_document(document: &Value) -> Result<()> {
     let config = fields(
         document,
         &[
@@ -1230,13 +1155,10 @@ pub fn validate_document(document: &Value) -> Result<()> {
     })
 }
 
-/// Validate a document that was changed in memory.
 pub fn validate_config(config: &Config) -> Result<()> {
     validate_document(&serde_json::to_value(config).map_err(invalid)?)
 }
 
-/// The profile that is active for an application, else the General one; `None` is the document's
-/// own assignments. This is an explicit editing scope, independent of runtime adaptation.
 pub fn assignment_scope<'a>(
     config: &'a Config,
     app_id: Option<&str>,
@@ -1251,8 +1173,6 @@ pub fn assignment_scope<'a>(
         .map(|(id, profile)| (id.as_str(), profile))
 }
 
-/// Run a `switch-profile` or `adapt-to-app` step on the document (the caller holds the lock).
-/// `app_id` is the application that had the focus when the action started.
 pub fn apply_local_assignment(
     document: &mut Config,
     step: &LocalStep,
@@ -1289,26 +1209,19 @@ pub fn apply_local_assignment(
     Ok(())
 }
 
-/// What a button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ButtonAssignment {
-    /// Its own function.
     Default,
     ShowRing,
-    /// An action ID.
     Action(String),
 }
 
-/// Where an assignment is changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssignmentTarget<'a> {
-    /// The document itself, whatever profile is active.
     Root,
-    /// The scope that [`assignment_scope`] selects for this application.
     App(Option<&'a str>),
 }
 
-/// Change one scope. An invalid result leaves the document as it was.
 pub fn set_button_assignment(
     document: &mut Config,
     cid: u16,
@@ -1338,7 +1251,6 @@ pub fn set_button_assignment(
     };
     let bindings = match profile {
         Some(profile) => {
-            // Keep inheriting the document's trigger unless this change needs another one.
             if new_trigger != trigger || assignment == ButtonAssignment::ShowRing {
                 profile.ring_button = Some(new_trigger);
             }
@@ -1362,8 +1274,6 @@ pub fn set_button_assignment(
     Ok(())
 }
 
-/// A copy of the document whose own assignments are those in effect for an application.
-/// `for_editing` ignores that adaptation to applications may be off.
 pub fn resolve_config(config: &Config, app_id: Option<&str>, for_editing: bool) -> Result<Config> {
     validate_config(config)?;
     let mut resolved = config.clone();
@@ -1371,8 +1281,6 @@ pub fn resolve_config(config: &Config, app_id: Option<&str>, for_editing: bool) 
     let Some((_, profile)) = assignment_scope(config, app_id.filter(|_| adapting)) else {
         return Ok(resolved);
     };
-    // Other profiles must still inherit the persisted root in this detached
-    // complete document when its effective root takes a profile override.
     for value in resolved
         .assignment_profiles
         .iter_mut()
@@ -1389,7 +1297,6 @@ pub fn resolve_config(config: &Config, app_id: Option<&str>, for_editing: bool) 
     Ok(resolved)
 }
 
-/// `desktop.json`. Every change is made under a lock that 0.2 shares.
 #[derive(Clone, Debug)]
 pub struct DesktopConfigStore {
     pub path: PathBuf,
@@ -1406,7 +1313,6 @@ impl DesktopConfigStore {
         Self { path: path.into() }
     }
 
-    /// The saved document, or the defaults if there is none.
     pub fn read(&self) -> Result<Config> {
         let read = || {
             let file = match File::open(&self.path) {
@@ -1429,10 +1335,6 @@ impl DesktopConfigStore {
         self.write(config)
     }
 
-    /// Change the latest document under its file lock and return the saved copy.
-    ///
-    /// An error from `mutate`, an invalid result or an unreadable document leaves the existing
-    /// file intact. `mutate` must not call `save` or `update` for the same file.
     pub fn update(&self, mutate: impl FnOnce(&mut Config) -> Result<()>) -> Result<Config> {
         let _lock = self.lock()?;
         let mut config = self.read()?;
@@ -1454,7 +1356,6 @@ impl DesktopConfigStore {
 
     fn write(&self, config: &Config) -> Result<()> {
         let mut text = serde_json::to_string_pretty(config)?;
-        // Validation measured the compact form; `read` limits the file with its final newline.
         if text.len() as u64 >= MAX_CONFIG_BYTES {
             text = serde_json::to_string(config)?;
         }
