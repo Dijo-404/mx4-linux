@@ -233,19 +233,6 @@ impl Controller {
         self.notify(message);
     }
 
-    fn stopped(&self, restored: Option<bool>) {
-        self.abandon_input();
-        self.stop_context();
-        self.notify(if restored == Some(true) {
-            self.error().unwrap_or_else(|| {
-                "Mouse integration disabled. Previous button behavior restored.".to_owned()
-            })
-        } else {
-            "Mouse integration stopped; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.".to_owned()
-        });
-        self.stop_finished(restored);
-    }
-
     /// Forget an opening or open ring, a held button, and everything chosen so far.
     pub(super) fn abandon_input(&self) {
         self.ring.open_token.renew();
