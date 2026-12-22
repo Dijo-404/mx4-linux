@@ -395,7 +395,7 @@ fn describe_access(result: &Json) -> String {
 
 #[cfg(test)]
 #[path = "../../device/tests/support/mod.rs"]
-mod support;
+pub(crate) mod support;
 
 #[cfg(test)]
 mod tests {

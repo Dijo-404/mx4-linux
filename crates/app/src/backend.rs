@@ -1,7 +1,5 @@
 //! Requests to the mouse, from a worker thread: the device process or the preview's mouse.
 
-#![allow(dead_code, unused_variables, reason = "skeleton")]
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -193,20 +191,34 @@ impl Backend {
         value: &Value,
         key: Option<u16>,
     ) -> Result<Written> {
-        todo!("agent runtime: `write` below, then update_confirmed unless it is haptic-play")
+        let reply = profiles::Backend::write(&mut self.clone(), device, setting, value, key)?;
+        let remember_error = match &device.stable_id {
+            Some(identity) if setting != "haptic-play" => self
+                .remembered
+                .update_confirmed(identity, reply.confirmed(setting), key)
+                .err()
+                .map(|error| error.to_string()),
+            _ => None,
+        };
+        Ok(Written {
+            reply,
+            remember_error,
+        })
     }
 
     pub fn battery(&self, device: &profiles::Device) -> Result<Battery> {
-        todo!("agent runtime")
+        reply(self.request(about("battery", device))?)
     }
 
     /// Restore button reporting that an earlier run left diverted.
     pub fn recover(&self, device: &profiles::Device) -> Result<()> {
-        todo!("agent runtime")
+        self.request(about("recover", device)).map(drop)
     }
 
     pub fn switch_host(&self, device: &profiles::Device, index: u8) -> Result<HostSwitch> {
-        todo!("agent runtime")
+        let mut request = about("switch_host", device);
+        request["index"] = index.into();
+        reply(self.request(request)?)
     }
 
     /// Apply a saved profile and return the number of changes.
@@ -252,8 +264,23 @@ impl profiles::Backend for Backend {
         value: &Value,
         key: Option<u16>,
     ) -> Result<WriteReply> {
-        todo!("agent runtime: op write with expected_stable_id")
+        let mut request = about("write", device);
+        request["setting"] = setting.into();
+        request["value"] = value.clone();
+        if let Some(key) = key {
+            request["key"] = key.into();
+        }
+        reply(self.request(request)?)
     }
+}
+
+/// A request that names the mouse by its connection and by its identity.
+fn about(op: &str, device: &profiles::Device) -> Value {
+    let mut request = json!({"op": op, "device_id": device.id});
+    if let Some(identity) = &device.stable_id {
+        request["expected_stable_id"] = identity.as_str().into();
+    }
+    request
 }
 
 fn reply<T: serde::de::DeserializeOwned>(reply: Value) -> Result<T> {
@@ -476,6 +503,120 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::support::{IDENTITY, Sim};
+    use mx4_core::profiles::Domain;
+    use mx4_device::engine::Engine;
+    use mx4_device::hidraw::Connection::Bolt;
+    use std::sync::mpsc;
+
+    /// A backend whose requests the real device engine answers, with a simulated mouse.
+    fn simulated(directory: &std::path::Path, sim: &Sim) -> Backend {
+        let (requests, received) = mpsc::channel::<(Value, mpsc::Sender<Value>)>();
+        let (sim, journals) = (sim.clone(), directory.join("reporting"));
+        // It ends with the backend.
+        std::thread::spawn(move || {
+            let mut engine = Engine::new(sim.hardware(), journals, std::io::sink());
+            for (request, reply) in received {
+                reply.send(engine.handle(&request)).unwrap();
+            }
+        });
+        let requests = Mutex::new(requests);
+        let store = RememberedSettingsStore::new(directory.join("state/remembered.json"));
+        Backend::demo(store, directory.join("reporting")).scripted(move |request| {
+            let (sender, reply) = mpsc::channel();
+            requests
+                .lock()
+                .unwrap()
+                .send((request.clone(), sender))
+                .unwrap();
+            let reply = reply.recv().unwrap();
+            match reply["error"].as_str() {
+                Some(error) => bail!("{error}"),
+                None => Ok(reply),
+            }
+        })
+    }
+
+    #[test]
+    fn every_request_and_reply_is_that_of_the_device() {
+        let directory = tempfile::tempdir().unwrap();
+        let sim = Sim::new(Bolt);
+        let backend = simulated(directory.path(), &sim);
+        let scan = backend.scan().unwrap();
+        let mouse = scan.online(IDENTITY).unwrap();
+        assert_eq!(mouse.identity(), Some(IDENTITY));
+        assert_eq!(mouse.battery.battery_percent, Some(85.0));
+        assert_eq!(mouse.easy_switch.current, Some(0));
+        let unit = &mouse.unit;
+        backend.remembered.set_enabled(unit, true).unwrap();
+
+        // The mouse reports the related setting as well, and both are remembered.
+        let written = backend
+            .write(unit, "smart-shift", &json!(25), None)
+            .unwrap();
+        assert_eq!(written.reply.value, 25);
+        assert_eq!(written.remember_error, None);
+        backend
+            .write(unit, "reprogrammable-keys", &json!(86), Some(83))
+            .unwrap();
+        backend.write(unit, "haptic-play", &json!(1), None).unwrap();
+        let remembered = backend.remembered.get(Some(IDENTITY)).unwrap().unwrap();
+        assert_eq!(remembered.settings["smart-shift"], 25);
+        assert_eq!(remembered.settings["reprogrammable-keys"]["83"], 86);
+        assert_eq!(sim.lock().mouse.played, [1]);
+
+        let battery = backend.battery(unit).unwrap();
+        assert!(battery.battery_percent == Some(85.0) && battery.battery_observed_at.is_some());
+        backend.recover(unit).unwrap();
+        assert!(!backend.switch_host(unit, 0).unwrap().requested);
+        assert!(backend.switch_host(unit, 2).is_err());
+        assert!(backend.switch_host(unit, 1).unwrap().requested);
+
+        // Another mouse on the same connection is never touched.
+        let mut other = unit.clone();
+        other.stable_id = Some("unit:00000000".to_owned());
+        assert!(backend.write(&other, "dpi", &json!(1600), None).is_err());
+        assert!(backend.battery(&other).is_err() && backend.recover(&other).is_err());
+        assert_eq!(sim.lock().mouse.dpi, 1000);
+    }
+
+    #[test]
+    fn a_damaged_store_never_fails_a_confirmed_change() {
+        for elsewhere in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let sim = Sim::new(Bolt);
+            let backend = simulated(directory.path(), &sim);
+            let path = &backend.remembered.path;
+            let state = directory.path().join("state");
+            if elsewhere {
+                let target = directory.path().join("elsewhere");
+                std::fs::create_dir(&target).unwrap();
+                std::os::unix::fs::symlink(target, state).unwrap();
+            } else {
+                std::fs::create_dir(state).unwrap();
+            }
+            std::fs::write(path, r#"{"version": 2, "units": {}}"#).unwrap();
+            let device = backend.scan().unwrap().devices.remove(0).unit;
+            let written = backend.write(&device, "dpi", &json!(1600), None).unwrap();
+            assert_eq!(written.reply.value, 1600);
+            let note = written.remember_error.unwrap();
+            assert!(note.contains(path.to_str().unwrap()), "{note}");
+
+            let profile = Profile {
+                model: "MX Master 4".to_owned(),
+                demo: false,
+                settings: serde_json::from_value(json!({"dpi": 800, "haptic-level": 35})).unwrap(),
+            };
+            let error = backend.apply_profile(&device, &profile, &|| false);
+            let error = error.unwrap_err().to_string();
+            assert!(
+                error.contains("Applied 2/2 changes, but remembered settings were not updated"),
+                "{error}"
+            );
+            let mouse = &sim.lock().mouse;
+            assert_eq!((mouse.dpi, mouse.haptic[1]), (800, 35));
+        }
+    }
 
     #[test]
     fn the_preview_offers_every_setting_and_keeps_changes() {
@@ -490,7 +631,7 @@ mod tests {
         assert_eq!(device.battery.battery_percent, Some(80.0));
         assert_eq!(device.easy_switch.hosts[2].paired, Some(false));
         // SmartShift has the range of the real mouse.
-        let profiles::Domain::Range {
+        let Domain::Range {
             minimum, maximum, ..
         } = device.setting("smart-shift").unwrap().domain
         else {
