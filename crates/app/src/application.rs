@@ -125,9 +125,9 @@ impl Instance {
     }
 }
 
-/// Run the application until it quits. Options given to a second instance reach the first one.
-pub fn run(options: Options) -> glib::ExitCode {
-    let id = if options.demo {
+/// The application with its handlers. They only know the instance, so that it can be dropped.
+fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
+    let id = if demo {
         format!("{ID}.Demo")
     } else {
         ID.to_owned()
@@ -136,7 +136,7 @@ pub fn run(options: Options) -> glib::ExitCode {
         .application_id(id)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
-    let instance = Instance::new(options.demo);
+    let instance = Instance::new(demo);
     for (name, description) in [
         ("ring", "Open Actions Ring"),
         ("preview-ring", "Preview without executing actions"),
@@ -157,11 +157,15 @@ pub fn run(options: Options) -> glib::ExitCode {
         move |application| {
             instance.icons.replace(install_icon());
             let quit = gio::SimpleAction::new("quit", None);
-            quit.connect_activate(move |_, _| {
-                if let Some(window) = instance.window() {
-                    window.request_quit(false);
+            quit.connect_activate(glib::clone!(
+                #[weak]
+                instance,
+                move |_, _| {
+                    if let Some(window) = instance.window() {
+                        window.request_quit(false);
+                    }
                 }
-            });
+            ));
             application.add_action(&quit);
             application.set_accels_for_action("app.quit", &["<Primary>q"]);
         }
@@ -208,6 +212,12 @@ pub fn run(options: Options) -> glib::ExitCode {
             }
         }
     ));
+    (application, instance)
+}
+
+/// Run the application until it quits. Options given to a second instance reach the first one.
+pub fn run(options: Options) -> glib::ExitCode {
+    let (application, instance) = build(options.demo);
     for signal in [libc::SIGTERM, libc::SIGINT] {
         let (application, instance) = (application.downgrade(), Rc::downgrade(&instance));
         glib_unix::unix_signal_add_local(signal, move || {
@@ -307,6 +317,18 @@ mod tests {
                 window.request_quit(true);
             });
         }
+    }
+
+    /// On a session bus the application outlives `run`, so its handlers must not keep the files.
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_handlers_do_not_keep_the_instance() {
+        gui(|| {
+            let (application, instance) = build(true);
+            application.register(gio::Cancellable::NONE).unwrap();
+            assert!(application.lookup_action("quit").is_some());
+            assert_eq!(Rc::strong_count(&instance), 1);
+        });
     }
 
     #[test]
