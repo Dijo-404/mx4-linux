@@ -1,10 +1,3 @@
-//! Finite 3D pose transitions, direct manipulation and home-card presentation.
-//!
-//! Quaternions are `[w, x, y, z]` and rotate model coordinates into the scene.
-//! Scene X points right, Y points up, and Z points toward the viewer. Only an
-//! enabled [`Showcase`] sway runs without an end; every other motion settles
-//! and stops.
-
 use std::{
     array::from_fn,
     f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU},
@@ -12,37 +5,26 @@ use std::{
 
 use crate::gltf::Quaternion;
 
-pub const IDENTITY: Quaternion = [1.0, 0.0, 0.0, 0.0];
 pub const DRAG_RADIANS_PER_PIXEL: f64 = 0.008;
 pub const MIN_ZOOM: f64 = 0.7;
 pub const MAX_ZOOM: f64 = 1.6;
-/// Seconds of a page turn.
 const DURATION: f64 = 0.65;
-/// 1/s; a released flick coasts for about a second.
 const FRICTION: f64 = 3.2;
-/// rad/s; slower coasting stops.
 const MIN_SPIN: f64 = 0.08;
-/// rad/s.
 const MAX_SPIN: f64 = 14.0;
 pub const REVEAL_SECONDS: f64 = 1.3;
 const SWAY_PERIOD: f64 = 12.0;
-/// Idle seconds before the sway blends back in.
 const SWAY_DELAY: f64 = 2.5;
-/// Seconds to blend the sway in or out.
 const SWAY_RAMP: f64 = 1.6;
-/// Pointer lean in radians at the viewport edge (yaw, pitch).
 const TILT: [f64; 2] = [0.20, 0.14];
-/// 1/s; how quickly the lean follows the pointer.
 const TILT_RATE: f64 = 8.0;
 
-/// Returns a unit quaternion, or `None` for nonfinite or zero input.
 pub fn normalize_quaternion(value: Quaternion) -> Option<Quaternion> {
     let valid = value.iter().all(|v| v.is_finite()) && value.iter().any(|&v| v != 0.0);
     valid.then(|| unit(value))
 }
 
 fn unit(value: Quaternion) -> Quaternion {
-    // Scaling before computing the length also handles very large finite inputs.
     let scale = value.iter().fold(0.0_f64, |scale, v| scale.max(v.abs()));
     let scaled = value.map(|v| v / scale);
     let length = dot(&scaled, &scaled).sqrt();
@@ -53,7 +35,6 @@ fn dot(a: &Quaternion, b: &Quaternion) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// Composes unit rotations; `second` is applied before `first`.
 pub fn quaternion_multiply(first: Quaternion, second: Quaternion) -> Quaternion {
     let [w, x, y, z] = first;
     let [a, b, c, d] = second;
@@ -65,15 +46,12 @@ pub fn quaternion_multiply(first: Quaternion, second: Quaternion) -> Quaternion 
     ])
 }
 
-/// A scene axis; the value is its place in a quaternion.
 #[derive(Clone, Copy, Debug)]
 pub enum Axis {
     X = 1,
     Y = 2,
-    Z = 3,
 }
 
-/// Builds a scene-axis rotation, with `angle` in radians.
 pub fn axis_quaternion(axis: Axis, angle: f64) -> Quaternion {
     let half = angle.rem_euclid(TAU) * 0.5;
     let mut components = [half.cos(), 0.0, 0.0, 0.0];
@@ -81,7 +59,6 @@ pub fn axis_quaternion(axis: Axis, angle: f64) -> Quaternion {
     components
 }
 
-/// `yaw` around scene Y, applied after `pitch` around scene X.
 fn turn(yaw: f64, pitch: f64) -> Quaternion {
     quaternion_multiply(
         axis_quaternion(Axis::Y, yaw),
@@ -89,7 +66,6 @@ fn turn(yaw: f64, pitch: f64) -> Quaternion {
     )
 }
 
-/// Interpolates the shortest orientation arc without Euler singularities.
 fn quaternion_slerp(first: Quaternion, mut second: Quaternion, progress: f64) -> Quaternion {
     let mut cosine = dot(&first, &second);
     if cosine < 0.0 {
@@ -109,7 +85,6 @@ fn quaternion_slerp(first: Quaternion, mut second: Quaternion, progress: f64) ->
     unit(from_fn(|k| a * first[k] + b * second[k]))
 }
 
-/// Samples a spherical cubic with continuous orientation and no waypoint stop.
 fn quaternion_bezier([a, b, c, d]: [Quaternion; 4], progress: f64) -> Quaternion {
     let slerp = |a, b| quaternion_slerp(a, b, progress);
     let (ab, bc, cd) = (slerp(a, b), slerp(b, c), slerp(c, d));
@@ -123,8 +98,6 @@ fn backward_controls(source: Quaternion, target: Quaternion) -> [Quaternion; 4] 
         quaternion_multiply(axis_quaternion(Axis::X, -FRAC_PI_3), target),
         target,
     ];
-    // Pick a consistent quaternion lift along the control polygon. The shipped
-    // page poses fit in one hemisphere, avoiding antipodal interpolation jumps.
     for k in 1..4 {
         if dot(&points[k - 1], &points[k]) < 0.0 {
             points[k] = points[k].map(|v| -v);
@@ -134,7 +107,6 @@ fn backward_controls(source: Quaternion, target: Quaternion) -> [Quaternion; 4] 
 }
 
 fn same_orientation(first: &Quaternion, second: &Quaternion) -> bool {
-    // q and -q describe the same orientation.
     dot(first, second).abs() >= 1.0 - 1e-12
 }
 
@@ -142,33 +114,22 @@ fn same_orientation(first: &Quaternion, second: &Quaternion) -> bool {
 struct Transition {
     source: Quaternion,
     target: Quaternion,
-    /// Control points of a turn that starts backward around screen X.
     controls: Option<[Quaternion; 4]>,
     elapsed: f64,
 }
 
-/// Owns one mouse's orientation, bounded zoom and optional pose animation.
-///
-/// [`advance`](Self::advance) accepts monotonic seconds and returns whether
-/// another frame is needed. Call [`suspend`](Self::suspend) when hidden; the
-/// first frame after resuming establishes a fresh timestamp without including
-/// hidden time. Drag offsets are cumulative GTK gesture offsets, not deltas
-/// between successive events.
 #[derive(Debug)]
 pub struct ModelMotion {
     pub orientation: Quaternion,
     pub zoom: f64,
     home: Quaternion,
     transition: Option<Transition>,
-    /// Coasting yaw and pitch in radians per second.
     spin: Option<[f64; 2]>,
-    /// The orientation at the start of the current drag.
     drag_source: Option<Quaternion>,
     updated: Option<f64>,
 }
 
 impl ModelMotion {
-    /// `home` must be a unit quaternion; `reset` returns to it.
     pub fn new(home: Quaternion) -> Self {
         Self {
             orientation: home,
@@ -181,7 +142,6 @@ impl ModelMotion {
         }
     }
 
-    /// A page turn is in progress.
     pub fn active(&self) -> bool {
         self.transition.is_some()
     }
@@ -190,7 +150,6 @@ impl ModelMotion {
         self.drag_source.is_some()
     }
 
-    /// A page turn or a coast is in progress.
     pub fn moving(&self) -> bool {
         self.active() || self.spin.is_some()
     }
@@ -199,13 +158,6 @@ impl ModelMotion {
         self.spin
     }
 
-    /// Retargets from the displayed pose, or snaps when animation is disabled.
-    ///
-    /// Interpolation starts at the last displayed pose on the next frame.
-    /// `backward` starts around screen X, then curves into the target pose;
-    /// this exposes the underside while ending with its labels upright.
-    /// Invalid targets leave the current view unchanged. Returns whether the
-    /// target differs from the displayed pose.
     pub fn transition_to(&mut self, target: Quaternion, animate: bool, backward: bool) -> bool {
         let Some(target) = normalize_quaternion(target) else {
             return false;
@@ -227,7 +179,6 @@ impl ModelMotion {
         changed
     }
 
-    /// Coasts after a released drag; rates are scene-axis radians per second.
     pub fn fling(&mut self, yaw: f64, pitch: f64) -> bool {
         let speed = yaw.hypot(pitch);
         if self.dragging() || self.active() || !speed.is_finite() || speed < MIN_SPIN * 4.0 {
@@ -239,7 +190,6 @@ impl ModelMotion {
         true
     }
 
-    /// Updates a transition or coast; reports whether more frames are needed.
     pub fn advance(&mut self, now: f64) -> bool {
         if !self.moving() || !now.is_finite() {
             return self.moving();
@@ -259,7 +209,6 @@ impl ModelMotion {
                 self.orientation = transition.target;
                 self.transition = None;
             } else {
-                // Zero velocity and acceleration at both endpoints, independent of FPS.
                 let p = transition.elapsed / DURATION;
                 let eased = p.powi(3) * (p * (p * 6.0 - 15.0) + 10.0);
                 self.orientation = match transition.controls {
@@ -280,13 +229,11 @@ impl ModelMotion {
         self.moving()
     }
 
-    /// Pauses the transition clock while retaining its elapsed fraction.
     pub fn suspend(&mut self) {
         self.updated = None;
         self.drag_source = None;
     }
 
-    /// Cancels a transition or coast at its displayed orientation.
     pub fn stop(&mut self) {
         self.transition = None;
         self.spin = None;
@@ -298,7 +245,6 @@ impl ModelMotion {
         self.drag_source = Some(self.orientation);
     }
 
-    /// Orbits freely around scene X/Y; neither axis has a pitch/yaw limit.
     pub fn drag(&mut self, dx: f64, dy: f64) -> bool {
         let Some(source) = self.drag_source else {
             return false;
@@ -315,7 +261,6 @@ impl ModelMotion {
         self.drag_source = None;
     }
 
-    /// Applies a keyboard rotation in radians around the scene axes.
     pub fn rotate(&mut self, yaw: f64, pitch: f64) -> bool {
         if !(yaw.is_finite() && pitch.is_finite()) {
             return false;
@@ -326,7 +271,6 @@ impl ModelMotion {
         true
     }
 
-    /// Positive scroll zooms out; returns whether the bounded zoom changed.
     pub fn scroll(&mut self, delta: f64) -> bool {
         if !delta.is_finite() {
             return false;
@@ -337,7 +281,6 @@ impl ModelMotion {
         previous != self.zoom
     }
 
-    /// Restores the constructor's pose and default magnification.
     pub fn reset(&mut self, animate: bool) -> bool {
         let zoomed = self.zoom != 1.0;
         self.zoom = 1.0;
@@ -345,17 +288,9 @@ impl ModelMotion {
     }
 }
 
-/// Home-card presentation layered over the user's orientation.
-///
-/// An entrance turn and pointer lean settle and stop; the slow sway runs only
-/// while `sway` is enabled and the viewer has been idle. [`offset`](Self::offset)
-/// never changes [`ModelMotion`], so drag, keyboard rotation and reset keep
-/// their meaning. [`bake`](Self::bake) hands the visible offset to the direct
-/// pose before a manipulation, so taking hold of the model never makes it jump.
 #[derive(Debug)]
 pub struct Showcase {
     pub sway: bool,
-    /// Seconds since the viewer last touched the model.
     pub idle: f64,
     reveal: f64,
     phase: f64,
@@ -385,7 +320,6 @@ impl Showcase {
         self.sway || self.reveal < REVEAL_SECONDS || self.weight > 0.0 || self.tilt != self.target
     }
 
-    /// Only the slow sway is moving; hosts may update it at a lower rate.
     pub fn steady(&self) -> bool {
         self.weight == 1.0 && self.reveal >= REVEAL_SECONDS && self.tilt == self.target
     }
@@ -394,7 +328,6 @@ impl Showcase {
         self.reveal = 0.0;
     }
 
-    /// Leans toward a pointer at normalized viewport coordinates in [-1, 1].
     pub fn point(&mut self, x: f64, y: f64) {
         if x.is_finite() && y.is_finite() {
             self.target = [x.clamp(-1.0, 1.0) * TILT[0], y.clamp(-1.0, 1.0) * TILT[1]];
@@ -411,14 +344,12 @@ impl Showcase {
         }
         let updated = match self.updated {
             Some(updated) if now > updated => updated,
-            // The first frame, or a clock that went back.
             updated => {
                 self.updated = updated.or(Some(now));
                 return true;
             }
         };
         self.updated = Some(now);
-        // A stalled frame never throws the sway or lean forward in one jump.
         let delta = (now - updated).min(0.1);
         self.reveal = (self.reveal + delta).min(REVEAL_SECONDS);
         self.idle += delta;
@@ -444,7 +375,6 @@ impl Showcase {
     }
 
     pub fn offset(&self) -> Quaternion {
-        // Ease-out-back: the entrance turn overshoots by a few degrees, then settles.
         let p = self.reveal / REVEAL_SECONDS - 1.0;
         let remaining = -(1.9 * p.powi(3) + 0.9 * p.powi(2));
         let w = self.weight * self.weight * (3.0 - 2.0 * self.weight);
@@ -458,7 +388,6 @@ impl Showcase {
         1.0 - 0.12 * (1.0 - self.reveal / REVEAL_SECONDS).powi(3)
     }
 
-    /// Returns the visible offset and clears it, before direct manipulation.
     pub fn bake(&mut self) -> Quaternion {
         let offset = self.offset();
         *self = Self {

@@ -1,8 +1,3 @@
-//! Niri over its IPC socket: the focused window, its changes, and actions.
-//!
-//! One connection carries one JSON request per line and gets one `{"Ok": ...}` or `{"Err": ...}`
-//! line back; after `"EventStream"` niri keeps sending events. Window titles never leave this file.
-
 use std::collections::HashMap;
 use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -20,7 +15,6 @@ use crate::utilities;
 
 const QUERY_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_REPLY: usize = 1024 * 1024;
-/// Long enough for 65536 characters, the limit of 0.2.
 const MAX_EVENT: u64 = 4 * 65536;
 const MAX_WINDOWS: usize = 4096;
 
@@ -30,20 +24,16 @@ pub const CONTEXT_UNAVAILABLE: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FocusedWindow {
     pub window_id: u64,
-    /// Empty for a window without an app ID.
     pub app_id: String,
 }
 
-/// The socket of a niri instance.
 #[derive(Clone, Debug)]
 pub struct Niri {
     socket: Option<PathBuf>,
-    /// The command line client, for actions that this version does not know.
     program: PathBuf,
 }
 
 impl Default for Niri {
-    /// The instance that this process runs in, from `$NIRI_SOCKET`.
     fn default() -> Self {
         Niri {
             socket: env::var_os("NIRI_SOCKET")
@@ -62,7 +52,6 @@ impl Niri {
         }
     }
 
-    // shortcut: connecting has no timeout; it only blocks once a hung niri has a full backlog.
     fn connect(&self) -> Result<UnixStream> {
         let socket = self
             .socket
@@ -72,7 +61,6 @@ impl Niri {
             .map_err(|error| anyhow!("niri failed: error connecting to the niri socket: {error}"))
     }
 
-    /// Niri's answer, which can be its own error message.
     fn request(&self, request: &Value, timeout: Duration) -> Result<Result<Value, String>> {
         let deadline = Instant::now() + timeout;
         let mut stream = self.connect()?;
@@ -90,7 +78,6 @@ impl Niri {
             .map_err(|error| anyhow!("niri failed: unexpected reply: {error}"))
     }
 
-    /// The focused window, or `None` without one or when niri is unavailable.
     pub fn focused_window(&self) -> Option<FocusedWindow> {
         let reply = self.request(&json!("FocusedWindow"), QUERY_TIMEOUT).ok()?;
         let window = &reply.ok()?["FocusedWindow"];
@@ -100,7 +87,6 @@ impl Niri {
         })
     }
 
-    /// Restore a ring's original target, failing before typing if it is gone.
     pub fn restore_focus(&self, window_id: u64) -> Result<FocusedWindow> {
         let request = json!({"Action": {"FocusWindow": {"id": window_id}}});
         self.request(&request, QUERY_TIMEOUT)?
@@ -110,10 +96,6 @@ impl Niri {
             .context("The original window could not be focused; the action was stopped.")
     }
 
-    /// Run an action written like the arguments of `niri msg action`.
-    ///
-    /// Only what this version cannot translate goes through that command: actions and arguments
-    /// of a newer niri, and mistakes, which it explains best. Niri has done nothing by then.
     pub fn action(&self, name: &str, arguments: &[String], timeout: Duration) -> Result<()> {
         if let Some(action) = action_request(name, arguments) {
             match self.request(&json!({"Action": action}), timeout)? {
@@ -130,11 +112,6 @@ impl Niri {
         utilities::run("niri", &mut command, timeout)
     }
 
-    /// Report focus changes on a thread until the observer is dropped.
-    ///
-    /// The first event is the current state. `Unavailable` is the last one: start a new observer
-    /// to try again. No event is delivered after the drop returns, so the callback must neither
-    /// drop the observer nor wait for the thread that does.
     pub fn observe(&self, callback: impl FnMut(ContextEvent) + Send + 'static) -> FocusObserver {
         let shared = Arc::new(Mutex::new(Observed {
             callback: Some(Box::new(callback)),
@@ -144,7 +121,6 @@ impl Niri {
         let started = thread::Builder::new()
             .name("mx4-niri-context".to_owned())
             .spawn(move || {
-                // Its reason would reveal nothing useful to the user; the fallback is what counts.
                 let _ = niri.read_events(&thread_shared);
                 deliver(&thread_shared, ContextEvent::Unavailable);
             });
@@ -196,7 +172,6 @@ impl Niri {
     }
 }
 
-/// Send a line and return the next one.
 fn exchange(stream: &mut UnixStream, request: &Value, deadline: Instant) -> io::Result<Vec<u8>> {
     let left = || {
         let left = deadline.saturating_duration_since(Instant::now());
@@ -227,21 +202,17 @@ fn exchange(stream: &mut UnixStream, request: &Value, deadline: Instant) -> io::
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextEvent {
-    /// Another window, or no window, has the focus.
     Focus(Option<FocusedWindow>),
-    /// Niri cannot be observed (any more); show [`CONTEXT_UNAVAILABLE`].
     Unavailable,
 }
 
 type Callback = Box<dyn FnMut(ContextEvent) + Send>;
 
 struct Observed {
-    /// `None` once the observer is dropped.
     callback: Option<Callback>,
     stream: Option<UnixStream>,
 }
 
-/// Whether somebody still listens. The lock is held meanwhile, so that a drop waits for the end.
 fn deliver(shared: &Mutex<Observed>, event: ContextEvent) -> bool {
     let mut observed = shared.lock().unwrap_or_else(PoisonError::into_inner);
     match &mut observed.callback {
@@ -253,7 +224,6 @@ fn deliver(shared: &Mutex<Observed>, event: ContextEvent) -> bool {
     }
 }
 
-/// Stops observing when dropped.
 #[must_use]
 pub struct FocusObserver(Arc<Mutex<Observed>>);
 
@@ -262,12 +232,11 @@ impl Drop for FocusObserver {
         let mut observed = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         observed.callback = None;
         if let Some(stream) = observed.stream.take() {
-            let _ = stream.shutdown(Shutdown::Both); // Wakes the reading thread, which then ends.
+            let _ = stream.shutdown(Shutdown::Both);
         }
     }
 }
 
-/// The windows and the focus, as told by the events.
 #[derive(Default)]
 struct FocusModel {
     windows: HashMap<u64, String>,
@@ -308,7 +277,6 @@ impl FocusModel {
         })
     }
 
-    /// Whether the event is about windows. An invalid event changes nothing.
     fn feed(&mut self, event: &Value) -> Result<bool> {
         let event = event.as_object().context("Invalid event object")?;
         if let Some(body) = event.get("WindowsChanged") {
@@ -361,16 +329,12 @@ impl FocusModel {
     }
 }
 
-/// The type of an argument of `niri msg action` (niri 26.04).
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
-    /// An integer up to this value.
     Number(u64),
     Boolean,
-    /// An option without a value.
     Flag,
     Text,
-    /// Relative to this process, not to niri.
     Path,
     Workspace,
     Size,
@@ -381,13 +345,11 @@ enum Kind {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Missing {
-    /// Niri refuses the action.
     Error,
     Null,
     Use(&'static str),
 }
 
-/// `--name` is an option, any other name is a positional argument.
 type Argument = (&'static str, Kind, Missing);
 
 const ID: Kind = Kind::Number(u64::MAX);
@@ -465,24 +427,12 @@ fn action_arguments(name: &str) -> &'static [Argument] {
     }
 }
 
-/// The IPC form of an action, or `None` if the arguments are not understood here.
 fn action_request(name: &str, arguments: &[String]) -> Option<Value> {
     let variant: String = name
         .split('-')
         .filter_map(|word| Some((word.get(..1)?.to_ascii_uppercase(), word.get(1..)?)))
         .flat_map(|(first, rest)| [first, rest.to_owned()])
         .collect();
-    match (name, arguments) {
-        ("spawn", [separator, command @ ..]) if separator == "--" && !command.is_empty() => {
-            return Some(json!({variant: {"command": command}}));
-        }
-        ("spawn-sh", [separator, command]) if separator == "--" => {
-            return Some(json!({variant: {"command": command}}));
-        }
-        ("spawn" | "spawn-sh", _) => return None,
-        _ => {}
-    }
-
     let known = action_arguments(name);
     let mut fields = Map::new();
     let mut positional = known.iter().filter(|(name, ..)| !name.starts_with("--"));
@@ -504,7 +454,6 @@ fn action_request(name: &str, arguments: &[String]) -> Option<Value> {
             ),
             None => (positional.next()?, argument.as_str()),
         };
-        // `-5` could be a short option; niri only takes it as a value where it makes sense.
         if text.starts_with('-') && !matches!(kind, Kind::Size | Kind::Position) {
             return None;
         }
@@ -583,7 +532,6 @@ pub(crate) mod tests {
 
     pub(crate) type Requests = Arc<Mutex<Vec<Value>>>;
 
-    /// A niri that records its requests and sends what `answer` returns, then keeps the connection.
     pub(crate) fn fake_niri(
         directory: &Path,
         answer: impl Fn(&Value) -> String + Send + 'static,
@@ -610,7 +558,6 @@ pub(crate) mod tests {
         (Niri::at(socket), requests)
     }
 
-    /// An answer without its line end leaves the client waiting; events need the connection.
     fn request_is_open(reply: &str) -> bool {
         !reply.ends_with('\n') || reply.lines().count() > 1
     }
@@ -622,8 +569,7 @@ pub(crate) mod tests {
 
     pub(crate) const HANDLED: &str = "{\"Ok\":\"Handled\"}\n";
 
-    /// An executable shell script. A child writes it: a descriptor of this process could leak into
-    /// a helper that another test starts, and running the script would fail with "text file busy".
+    // Written by a child: a descriptor open here could leak into another helper ("text file busy").
     pub(crate) fn script(path: &Path, body: &str) {
         let write = r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""#;
         let status = Command::new("sh")
@@ -739,7 +685,6 @@ pub(crate) mod tests {
         }
         assert_eq!(*requests.lock().unwrap(), [json!("EventStream")]);
         drop(observer);
-        // The callback and with it the sender are gone, without a last event.
         assert_eq!(
             receiver.recv_timeout(WAIT),
             Err(mpsc::RecvTimeoutError::Disconnected)
@@ -824,7 +769,6 @@ pub(crate) mod tests {
                 assert_eq!(request, expected, "{name} {arguments:?}");
             }
         }
-        // Unusual spellings only.
         assert_eq!(
             left_to_the_client,
             [
@@ -876,7 +820,6 @@ pub(crate) mod tests {
         );
         assert!(!log.exists());
 
-        // Actions and arguments of another version go through the command line client.
         let socket = niri.socket.clone().unwrap();
         niri.action("future-action", &[], WAIT).unwrap();
         let expected = format!("{}|msg|action|future-action|", socket.display());

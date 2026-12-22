@@ -1,5 +1,3 @@
-//! The baked pictures stay registered with their controls.
-
 use mx4_core::{
     gltf::SurfaceAnchors,
     mouse_motion::{Orbit, anchor_position, sample_pose},
@@ -10,7 +8,7 @@ const ORBIT: &str = include_str!("../../app/assets/mouse/orbit.json");
 const SURFACE: &str = include_str!("../../app/assets/mouse/surface-anchors.json");
 
 #[test]
-fn matches_the_python_implementation() {
+fn matches_the_golden_values() {
     let golden: Value = serde_json::from_str(include_str!("golden/mouse_motion.json")).unwrap();
     let views = serde_json::from_str::<Orbit>(ORBIT).unwrap().views;
     for case in golden["anchors"].as_array().unwrap() {

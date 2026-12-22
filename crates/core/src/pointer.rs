@@ -1,8 +1,3 @@
-//! Finite pointer input at the current cursor, through the wlr virtual-pointer protocol.
-//!
-//! It never warps the cursor or guesses a target. The compositor's answer to a sync confirms that
-//! it processed the input, not that an application received it.
-
 use std::env;
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -27,12 +22,9 @@ const UNAVAILABLE: &str =
 const UNCONFIRMED: &str =
     "Current-cursor input was not confirmed; input may be partial or release unconfirmed.";
 const LIMIT: Duration = Duration::from_millis(1800);
-/// Extra time to release a button after a failure or cancellation.
 const CLEANUP: Duration = Duration::from_millis(600);
-/// How far one wheel step scrolls.
 const WHEEL_STEP: i32 = 15;
 
-/// Click, move or scroll, and wait until the compositor has processed it.
 pub fn perform(step: PointerStep, guard: &Guard) -> Result<()> {
     guard.check()?;
     let stream = display_socket().and_then(|path| UnixStream::connect(path).ok());
@@ -40,7 +32,6 @@ pub fn perform(step: PointerStep, guard: &Guard) -> Result<()> {
 }
 
 fn display_socket() -> Option<PathBuf> {
-    // An absolute WAYLAND_DISPLAY replaces the directory.
     let name = env::var_os("WAYLAND_DISPLAY").filter(|name| !name.is_empty())?;
     Some(PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_default()).join(name))
 }
@@ -67,7 +58,6 @@ fn perform_on(stream: UnixStream, step: PointerStep, guard: &Guard) -> Result<()
     let result = display
         .sync(end, Some(guard))
         .and_then(|()| display.send(&pointer, step, &mut held, end, guard));
-    // From here on nothing may be left pressed, so cancellation is not asked.
     let end = Instant::now() + CLEANUP;
     if let Some(button) = held {
         pointer.button(milliseconds(), button, ButtonState::Released);
@@ -106,14 +96,14 @@ impl Display {
                 };
                 for click in 0..count {
                     if click > 0 {
-                        pause(60, guard)?;
+                        guard.delay(Duration::from_millis(60))?;
                     }
                     guard.check()?;
                     *held = Some(button);
                     pointer.button(milliseconds(), button, ButtonState::Pressed);
                     pointer.frame();
                     self.sync(end, Some(guard))?;
-                    pause(25, guard)?;
+                    guard.delay(Duration::from_millis(25))?;
                     pointer.button(milliseconds(), button, ButtonState::Released);
                     pointer.frame();
                     self.sync(end, Some(guard))?;
@@ -144,9 +134,7 @@ impl Display {
         self.sync(end, Some(guard))
     }
 
-    /// Wait until the compositor has processed everything that was sent.
     fn sync(&mut self, end: Instant, guard: Option<&Guard>) -> Result<()> {
-        // Numbered, because the answer to an abandoned sync may still arrive.
         self.syncs += 1;
         let handle = self.queue.handle();
         self.connection.display().sync(&handle, self.syncs);
@@ -165,7 +153,6 @@ impl Display {
             if let Err(error) = self.connection.flush() {
                 ensure!(would_block(&error), UNCONFIRMED);
             }
-            // `None` if events are already waiting to be dispatched.
             if let Some(events) = self.queue.prepare_read() {
                 match events.read() {
                     Ok(_) => {}
@@ -181,17 +168,6 @@ fn would_block(error: &WaylandError) -> bool {
     matches!(error, WaylandError::Io(error) if error.kind() == io::ErrorKind::WouldBlock)
 }
 
-/// Like `Guard::delay`, but asks for cancellation often: a button may be down.
-fn pause(milliseconds: u64, guard: &Guard) -> Result<()> {
-    let finish = Instant::now() + Duration::from_millis(milliseconds);
-    while Instant::now() < finish {
-        guard.check()?;
-        thread::sleep(Duration::from_millis(5));
-    }
-    guard.check()
-}
-
-/// The clock of real input devices, so that applications can compare the times of clicks.
 fn milliseconds() -> u32 {
     let mut time = libc::timespec {
         tv_sec: 0,
@@ -204,11 +180,8 @@ fn milliseconds() -> u32 {
 
 #[derive(Default)]
 struct State {
-    /// With its registry name.
     manager: Option<(ZwlrVirtualPointerManagerV1, u32)>,
-    /// The manager is gone, so input can no longer be trusted to arrive.
     lost: bool,
-    /// The last answered sync.
     synced: u32,
 }
 
@@ -264,15 +237,11 @@ mod tests {
 
     use super::*;
 
-    /// What the fake compositor does with requests after its virtual pointer exists.
     #[derive(Clone, Copy, PartialEq)]
     enum Compositor {
         Answers,
-        /// Stops answering once a button is pressed, but still reads.
         Hangs,
-        /// Disconnects once a button is pressed.
         Quits,
-        /// Has no virtual pointers.
         Refuses,
     }
 
@@ -288,8 +257,6 @@ mod tests {
         .concat()
     }
 
-    /// Speak just enough of the wire protocol: a request is an object ID, `size << 16 | opcode`
-    /// and arguments of 32 bits, with strings padded.
     fn compositor(kind: Compositor) -> (UnixStream, Log) {
         let (client, mut stream) = UnixStream::pair().unwrap();
         let log = Log::default();
@@ -362,7 +329,6 @@ mod tests {
         let cancelled = || cancelled(&log);
         let guard = Guard::new(&cancelled, Duration::from_secs(60));
         let result = perform_on(stream, step, &guard);
-        // The last requests are not answered.
         let limit = Instant::now() + Duration::from_secs(5);
         while kind != Compositor::Quits
             && kind != Compositor::Refuses

@@ -1,5 +1,3 @@
-//! Runs with a fake niri, fake helpers and a fake keyboard; nothing reaches the desktop.
-
 use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
@@ -36,7 +34,6 @@ struct Desktop {
     directory: TempDir,
 }
 
-/// Every helper logs its arguments, one per line, and its input.
 fn desktop() -> Desktop {
     let directory = tempfile::tempdir().unwrap();
     let (niri, requests) = fake_niri(directory.path(), |request| match request {
@@ -301,7 +298,7 @@ fn one_keyboard_is_opened_when_needed_and_kept() {
         assert_eq!((keys.opened, keys.closed), (1, 0));
         assert_eq!(keys.events, [chord([CTRL, C]), chord([CTRL, C])].concat());
     }
-    desktop.executor.input.close();
+    drop(desktop.executor);
     assert_eq!(desktop.keys.lock().unwrap().closed, 1);
 }
 
@@ -313,7 +310,6 @@ fn pressed_keys_are_released_after_a_failure_or_cancellation() {
     assert!(message(desktop.run(steps.clone())).ends_with("steps: device failed"));
     assert_eq!(desktop.keys.lock().unwrap().events, chord([CTRL, C]));
 
-    // Cancelled while Ctrl is down.
     *desktop.keys.lock().unwrap() = Keys::default();
     let config = document(json!({"steps": steps}));
     let keys = desktop.keys.clone();
@@ -335,7 +331,7 @@ fn a_keyboard_that_cannot_release_is_removed() {
         "{error}"
     );
     let keys = desktop.keys.lock().unwrap();
-    assert_eq!(keys.events, chord([CTRL, C])); // Ctrl is released all the same.
+    assert_eq!(keys.events, chord([CTRL, C]));
     assert_eq!(keys.closed, 1);
 }
 
@@ -349,7 +345,6 @@ fn a_missing_keyboard_explains_the_setup() {
         "{error}"
     );
 
-    // Niri key bindings never see wtype input, although wtype itself exits successfully.
     desktop.helper("wtype", "");
     for keys in [
         json!(["SUPER", "T"]),
@@ -494,7 +489,6 @@ fn the_clipboard_is_changed_without_showing_it() {
     desktop.run(steps("clear")).unwrap();
     assert_eq!(desktop.log(), "wl-copy\n--clear\n");
 
-    // Cancelled after reading: nothing is written.
     fs::remove_file(&log).unwrap();
     let config = document(json!({"steps": steps("upper")}));
     let error = message(desktop.run_with(&config, &|_| read(&log).contains("--no-newline")));
@@ -574,7 +568,6 @@ fn delay(milliseconds: u32) -> Value {
     json!([{"type": "delay", "milliseconds": milliseconds}])
 }
 
-/// The delay of the selected choice, which tells the choices apart.
 fn choice(desktop: &Desktop, config: &Config) -> u32 {
     match desktop.select(config, None).steps() {
         [Step::Delay { milliseconds }] => *milliseconds,
@@ -600,7 +593,6 @@ fn a_toggle_advances_only_after_a_complete_run() {
     }
     assert_eq!(choice(&desktop, &config), 1);
     assert!(desktop.run_with(&config, &|_| true).is_err());
-    // Cancelled after its last step.
     assert!(
         desktop
             .run_with(&config, &|completed| completed == 1)
@@ -619,12 +611,10 @@ fn a_toggle_advances_only_after_a_complete_run() {
     );
     assert_eq!(choice(&desktop, &config), 1);
 
-    // Another definition begins at its first choice, and so does the old one afterwards.
     let changed = toggle(json!({"label": "New definition"}));
     assert_eq!(choice(&desktop, &changed), 0);
     desktop.run_with(&changed, NEVER).unwrap();
     assert_eq!(choice(&desktop, &config), 0);
-    // Without choices nothing is remembered.
     let plain = document(json!({"steps": delay(0)}));
     desktop.run_with(&plain, NEVER).unwrap();
     assert_eq!(choice(&desktop, &changed), 0);
@@ -666,17 +656,14 @@ fn a_reload_keeps_unchanged_toggles_and_invalidates_the_others() {
     assert_eq!(toggles.tokens()["test"], token);
     assert_eq!(choice(&desktop, &config), 1);
 
-    // A selection from before a change does not count, even if the change is undone.
     let old = desktop.select(&config, None);
     toggles.observe(&changed.actions);
     toggles.observe(&config.actions);
     assert_ne!(toggles.tokens()["test"], token);
     run(&old);
     assert_eq!(choice(&desktop, &config), 0);
-    // Nor does one that the ring showed before the change.
     run(&toggles.select(&config, "test", None, Some(token)).unwrap());
     assert_eq!(choice(&desktop, &config), 0);
-    // Nor one of a definition that is not the loaded one.
     run(&desktop.select(&changed, None));
     assert_eq!(choice(&desktop, &changed), 0);
     let token = toggles.tokens()["test"];

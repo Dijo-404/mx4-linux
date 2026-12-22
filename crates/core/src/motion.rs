@@ -1,9 +1,3 @@
-//! Small, time-based transitions shared by the native widgets.
-//!
-//! No frame counting: an interrupted animation continues from its current position, and a slow
-//! frame still reaches the target on time. The caller passes the time in monotonic seconds.
-
-/// Move from one value to another with a cubic ease-out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
     start: f64,
@@ -13,7 +7,6 @@ pub struct Transition {
 }
 
 impl Transition {
-    /// At rest on `value`.
     pub fn new(value: f64, duration: f64) -> Self {
         Self {
             start: value,
@@ -32,22 +25,15 @@ impl Transition {
         self.target
     }
 
-    /// When the last movement started, or will start.
     pub fn started(&self) -> f64 {
         self.started
     }
 
-    pub fn duration(&self) -> f64 {
-        self.duration
-    }
-
-    /// Jump to `target`, without a movement.
     pub fn set(&mut self, target: f64) {
         self.start = target;
         self.target = target;
     }
 
-    /// Move to `target` from the current position; without `animate`, jump.
     pub fn move_to(&mut self, target: f64, animate: bool, now: f64) {
         self.start = if animate { self.value(now) } else { target };
         self.target = target;
@@ -69,7 +55,7 @@ mod tests {
     }
 
     #[test]
-    fn matches_the_python_implementation() {
+    fn matches_the_golden_values() {
         let golden: Value =
             serde_json::from_str(include_str!("../tests/golden/motion.json")).unwrap();
         for case in golden["transitions"].as_array().unwrap() {

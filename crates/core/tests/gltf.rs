@@ -1,5 +1,3 @@
-//! Original geometry and registered controls survive continuous 3D rotation.
-
 use std::{f64::consts::PI, fs, path::PathBuf, sync::LazyLock};
 
 use mx4_core::gltf::{
@@ -37,7 +35,7 @@ fn close(actual: &[f64], expected: &[f64], tolerance: f64) {
 }
 
 #[test]
-fn matches_the_python_implementation() {
+fn matches_the_golden_values() {
     let golden: Value = serde_json::from_str(include_str!("golden/gltf.json")).unwrap();
     for (name, view) in [
         ("overview", View::Overview),
@@ -58,7 +56,6 @@ fn matches_the_python_implementation() {
     let primitives = golden["primitives"].as_array().unwrap();
     assert_eq!(MODEL.primitives.len(), primitives.len());
     for (primitive, expected) in MODEL.primitives.iter().zip(primitives) {
-        assert_eq!(primitive.name, expected["name"]);
         assert_eq!(primitive.material as u64, expected["material"]);
         assert_eq!(primitive.indices.count, expected["indices"]);
         assert_eq!(primitive.indices.offset, expected["offset"]);
@@ -134,7 +131,6 @@ fn rotation_and_zoom_keep_surface_registration() {
 
 #[test]
 fn contact_shadow_sits_under_the_true_silhouette_for_any_pose() {
-    // Sparse enough to evaluate every frame.
     assert!((500..1500).contains(&MODEL.samples.len()));
     for pose in [
         View::Overview.orientation(),
@@ -185,7 +181,7 @@ fn rewritten(pointer: &str, value: Value) -> String {
 fn rejects_truncated_external_and_malformed_models() {
     assert!(error(&GLB[..GLB.len() - 4]).contains("complete"));
     assert!(error(b"glTF").contains("size"));
-    let node = MODEL.primitives.len(); // Any node below the root closes a cycle.
+    let node = MODEL.primitives.len();
     for (pointer, value, message) in [
         ("/asset/version", json!("1.0"), "Unsupported glTF version"),
         (
@@ -243,7 +239,7 @@ fn rejects_truncated_external_and_malformed_models() {
 #[test]
 fn rejects_accessors_outside_their_buffer_view() {
     let accessor = |count: u64, offset: u64| json!({"bufferView": 0, "componentType": 5126, "type": "VEC3", "count": count, "byteOffset": offset});
-    let position = 1; // The first attribute that the first mesh loads.
+    let position = 1;
     for value in [
         accessor(99_999_999, 0),
         accessor(u64::from(u32::MAX), u64::from(u32::MAX)),

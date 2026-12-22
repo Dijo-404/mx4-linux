@@ -1,6 +1,3 @@
-//! Helper processes, finite date and clipboard text operations, and the clocks of the small
-//! utility windows.
-
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
@@ -21,8 +18,6 @@ const CLIPBOARD_BYTES: usize = 262_144;
 const CLIPBOARD_CHARACTERS: usize = 65_536;
 const CLIPBOARD_MIMES: [&str; 2] = ["text/plain;charset=utf-8", "text/plain"];
 
-/// A command that becomes the leader of its own session: it has no part in this terminal, and its
-/// whole process group can be signalled.
 pub(crate) fn own_session(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
     // SAFETY: setsid is async-signal-safe and touches no memory of the forked process.
@@ -42,7 +37,6 @@ pub(crate) fn no_response(name: &str, timeout: Duration) -> Error {
     anyhow!("{name} did not respond within {seconds} seconds.")
 }
 
-/// Run a helper to its end. `name` is what messages call it.
 pub(crate) fn run(name: &str, command: &mut Command, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     let mut child = command
@@ -69,8 +63,7 @@ pub(crate) fn run(name: &str, command: &mut Command, timeout: Duration) -> Resul
     if status.success() {
         return Ok(());
     }
-    // One read that never waits: it has ended, so its message is in the pipe, and a descendant may
-    // hold that open.
+    // A descendant may still hold the pipe open, so this must not wait for its end.
     let mut message = [0; 4096];
     let length = child
         .stderr
@@ -89,12 +82,9 @@ pub(crate) fn run(name: &str, command: &mut Command, timeout: Duration) -> Resul
     }
 }
 
-/// End a failed helper with all its descendants. A successful wl-copy leaves its clipboard owner
-/// running, so this must not be used for one.
 fn stop_group(child: &mut Child) {
     let group = child.id() as libc::pid_t;
-    // SAFETY: killpg has no memory effects. The group is the helper's own session, and its ID
-    // cannot be reused while any member is left.
+    // SAFETY: killpg has no memory effects. The group ID is not reused while a member is left.
     let signal = |signal| unsafe { libc::killpg(group, signal) } == 0;
     'signals: for stop in [libc::SIGTERM, libc::SIGKILL] {
         if !signal(stop) {
@@ -102,7 +92,7 @@ fn stop_group(child: &mut Child) {
         }
         let finish = Instant::now() + Duration::from_millis(200);
         while Instant::now() < finish {
-            let _ = child.try_wait(); // Reap the leader even if a descendant keeps its pipes.
+            let _ = child.try_wait();
             if !signal(0) {
                 break 'signals;
             }
@@ -112,8 +102,6 @@ fn stop_group(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Run a clipboard helper with bounded output, time and cancellation, and return its output of at
-/// most `limit` bytes. Its output never appears in an error.
 fn clipboard_process(
     program: &Path,
     arguments: &[&str],
@@ -169,7 +157,7 @@ fn clipboard_process(
                 moved += unless_blocked(written).context(FAILED)?.unwrap_or(0);
                 *rest = &rest[moved..];
                 if rest.is_empty() {
-                    input = None; // Close the pipe: the text is complete.
+                    input = None;
                 }
             }
             if let Some(pipe) = &mut output
@@ -190,7 +178,6 @@ fn clipboard_process(
             }
         }
     };
-    // A zero exit has committed: from then on wl-copy's forked clipboard owner must live.
     let result = communicate();
     if result.is_err() {
         stop_group(&mut child);
@@ -219,7 +206,6 @@ fn unless_blocked(result: io::Result<usize>) -> io::Result<Option<usize>> {
     }
 }
 
-/// Change the text on the regular clipboard. `helpers` is where wl-copy and wl-paste are.
 pub(crate) fn clipboard_operation(
     helpers: &Path,
     operation: ClipboardOperation,
@@ -241,7 +227,6 @@ pub(crate) fn clipboard_operation(
     let arguments = ["--no-newline", "--type", mime];
     let text = clipboard_process(&paste, &arguments, guard, None, CLIPBOARD_BYTES)?;
     let text = transform_clipboard(operation, &text)?;
-    // The commit: never restore an older clipboard after this write.
     copy_text(helpers, &text, guard)
 }
 
@@ -262,8 +247,7 @@ fn check_clipboard_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// The new clipboard text. Its content never appears in an error.
-pub fn transform_clipboard(operation: ClipboardOperation, payload: &[u8]) -> Result<String> {
+fn transform_clipboard(operation: ClipboardOperation, payload: &[u8]) -> Result<String> {
     ensure!(
         payload.len() <= CLIPBOARD_BYTES,
         "Clipboard text exceeds the byte limit."
@@ -294,7 +278,6 @@ pub fn transform_clipboard(operation: ClipboardOperation, payload: &[u8]) -> Res
 }
 
 fn swap_case(text: &str) -> String {
-    // Lowercasing the whole text gives a final sigma its form.
     let lower = text.to_lowercase();
     let mut lower = lower.chars();
     let mut result = String::with_capacity(text.len());
@@ -314,7 +297,6 @@ fn swap_case(text: &str) -> String {
     result
 }
 
-/// Capitalize every word, but not the letter after an apostrophe.
 fn title_case(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut rest = text;
@@ -333,7 +315,6 @@ fn title_case(text: &str) -> String {
         let word = &rest[..end];
         if let Some(first) = word.chars().next() {
             result.push_str(&title_character(first));
-            // Lowercase with its context, for a final sigma.
             let lower = word.to_lowercase();
             let skipped: usize = first.to_lowercase().map(char::len_utf8).sum();
             result.push_str(&lower[skipped..]);
@@ -344,15 +325,12 @@ fn title_case(text: &str) -> String {
     result
 }
 
-/// A letter, or a superscript, fraction or similar number that is written into a word. The decimal
-/// digits of any script are none, so that `1st` becomes `1St`, as it always did.
 fn is_letter(character: char) -> bool {
     character.is_alphabetic()
         || character.is_numeric()
             && matches!(character, '\u{b2}'..='\u{be}' | '\u{2070}'..='\u{2bff}')
 }
 
-/// Lowercase, but with a capital at the start and after `.`, `!` or `?` with a space.
 fn sentence_case(text: &str) -> String {
     #[derive(PartialEq)]
     enum After {
@@ -380,7 +358,6 @@ fn sentence_case(text: &str) -> String {
     result
 }
 
-/// The form for the start of a word: `ß` becomes `Ss` and `ǆ` becomes `ǅ`.
 fn title_character(character: char) -> String {
     match character {
         '\u{1c4}'..='\u{1c6}' => "\u{1c5}".to_owned(),
@@ -388,14 +365,12 @@ fn title_character(character: char) -> String {
         '\u{1ca}'..='\u{1cc}' => "\u{1cb}".to_owned(),
         '\u{1f1}'..='\u{1f3}' => "\u{1f2}".to_owned(),
         '\u{149}' => "\u{2bc}N".to_owned(),
-        // Greek letters with an iota below have a capital of the same kind.
         '\u{1f80}'..='\u{1faf}' => char::from_u32(u32::from(character) | 8)
             .into_iter()
             .collect(),
         '\u{1fb3}' | '\u{1fbc}' => "\u{1fbc}".to_owned(),
         '\u{1fc3}' | '\u{1fcc}' => "\u{1fcc}".to_owned(),
         '\u{1ff3}' | '\u{1ffc}' => "\u{1ffc}".to_owned(),
-        // Georgian has capitals only for text that is all in capitals.
         '\u{10d0}'..='\u{10ff}' => character.to_string(),
         _ => {
             let mut upper = character.to_uppercase();
@@ -432,10 +407,8 @@ fn url_decode(text: &str) -> Result<String> {
     String::from_utf8(bytes).map_err(|_| anyhow!("Clipboard URL text is not valid UTF-8."))
 }
 
-/// `name codepoint...` lines: the named character references of HTML 5.
 const HTML_ENTITIES: &str = include_str!("html_entities.txt");
 
-/// Decode character references; unlike a browser, refuse an `&` that begins none.
 fn html_decode(text: &str) -> Result<String> {
     const INVALID: &str = "Clipboard HTML escapes are invalid.";
     let mut parts = text.split('&');
@@ -472,7 +445,6 @@ fn html_decode(text: &str) -> Result<String> {
     Ok(result)
 }
 
-/// HTML reads references to C1 controls as Windows-1252; other controls and noncharacters vanish.
 fn referenced(character: char) -> Option<char> {
     const WINDOWS_1252: [char; 32] = [
         '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
@@ -489,8 +461,7 @@ fn referenced(character: char) -> Option<char> {
     }
 }
 
-/// The text that a date step types.
-pub fn date_text(format: DateFormat, now: DateTime<FixedOffset>) -> String {
+pub(crate) fn date_text(format: DateFormat, now: DateTime<FixedOffset>) -> String {
     match format {
         DateFormat::IsoDate => now.format("%Y-%m-%d").to_string(),
         DateFormat::IsoTime => now.format("%H:%M:%S").to_string(),
@@ -501,7 +472,6 @@ pub fn date_text(format: DateFormat, now: DateTime<FixedOffset>) -> String {
     }
 }
 
-/// Mean-lunation approximation; not an ephemeris or a prediction of phase times.
 fn moon_phase(now: DateTime<FixedOffset>) -> &'static str {
     const NAMES: [&str; 8] = [
         "New Moon",
@@ -513,14 +483,13 @@ fn moon_phase(now: DateTime<FixedOffset>) -> &'static str {
         "Last Quarter",
         "Waning Crescent",
     ];
-    const NEW_MOON: i64 = 947_182_440; // 2000-01-06 18:14 UTC
+    const NEW_MOON: i64 = 947_182_440;
     let seconds =
         (now.timestamp() - NEW_MOON) as f64 + f64::from(now.timestamp_subsec_micros()) / 1e6;
     let phase = (seconds / (29.530589 * 86400.0)).rem_euclid(1.0);
     NAMES[(phase * 8.0 + 0.5) as usize % 8]
 }
 
-/// The clock of the stopwatch window.
 #[derive(Debug, Default)]
 pub struct Stopwatch {
     started: Option<Instant>,
@@ -532,7 +501,7 @@ impl Stopwatch {
         self.started.is_some()
     }
 
-    pub fn elapsed(&self, now: Instant) -> Duration {
+    fn elapsed(&self, now: Instant) -> Duration {
         let current = self
             .started
             .map(|started| now.saturating_duration_since(started));
@@ -552,13 +521,11 @@ impl Stopwatch {
         self.started = None;
     }
 
-    /// Start again at zero, without stopping.
     pub fn reset(&mut self, now: Instant) {
         self.total = Duration::ZERO;
         self.started = self.started.map(|_| now);
     }
 
-    /// `mm:ss.t`, after an hour `hh:mm:ss.t`. Rounded down, so that it never shows 60 seconds.
     pub fn text(&self, now: Instant) -> String {
         let tenths = self.elapsed(now).as_millis() / 100;
         let (hours, minutes) = (tenths / 36000, tenths / 600 % 60);
@@ -575,13 +542,10 @@ impl Stopwatch {
     }
 }
 
-/// The tempo of the last eight taps.
 #[derive(Debug, Default)]
 pub struct TapTempo(VecDeque<Instant>);
 
 impl TapTempo {
-    /// Count a tap and return the beats per minute, or `None` for the first tap. A pause of more
-    /// than three seconds starts again.
     pub fn tap(&mut self, now: Instant) -> Option<f64> {
         if let Some(last) = self.0.back()
             && (now <= *last || now - *last > Duration::from_secs(3))
@@ -626,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_text_is_changed_like_in_python() {
+    fn clipboard_text_is_changed_by_every_operation() {
         let cases = include_str!("../tests/golden/clipboard.json");
         let cases: Vec<(ClipboardOperation, String, Value)> = serde_json::from_str(cases).unwrap();
         for (operation, text, expected) in cases {
@@ -663,7 +627,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_are_written_like_in_python() {
+    fn dates_are_written_in_every_format() {
         let cases = include_str!("../tests/golden/dates.json");
         let cases: Vec<(String, serde_json::Map<String, Value>)> =
             serde_json::from_str(cases).unwrap();
@@ -699,7 +663,6 @@ mod tests {
             message(clipboard_process(missing, &[], &guard(), None, 0)),
             "Clipboard helper is unavailable or failed."
         );
-        // A helper that does not read its text.
         let text = b"x".repeat(200_000);
         assert_eq!(
             message(sh("exec <&-; exit 0", Some(&text), 0)),
@@ -725,7 +688,6 @@ mod tests {
 
     #[test]
     fn a_hung_helper_ends_with_its_descendants() {
-        // The descendant ignores SIGTERM and holds the output open; the leader waits or has ended.
         for leader in ["exit 0", "wait"] {
             let directory = tempfile::tempdir().unwrap();
             let pid = directory.path().join("pid");
@@ -790,7 +752,6 @@ mod tests {
             "tool failed: no display"
         );
         assert_eq!(run("exit 4", 20_000), "tool failed: exit code 4");
-        // The descendant holds stderr open.
         let start = Instant::now();
         assert_eq!(run("sleep 8 & exit 4", 20_000), "tool failed: exit code 4");
         assert!(start.elapsed() < Duration::from_secs(4));
@@ -834,7 +795,7 @@ mod tests {
         let start = Instant::now();
         let mut tempo = TapTempo::default();
         assert_eq!(tempo.tap(start), None);
-        assert_eq!(tempo.tap(start), None); // Not a division by zero.
+        assert_eq!(tempo.tap(start), None);
         let mut bpm = None;
         for tap in 1..=20 {
             bpm = tempo.tap(start + Duration::from_millis(tap * 500));
