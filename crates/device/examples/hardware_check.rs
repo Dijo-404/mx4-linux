@@ -201,6 +201,12 @@ pub struct Guide {
     service_stopped: bool,
     summary: Vec<String>,
     failed: usize,
+    /// Whether the buttons were given back, once the session has ended.
+    stopped: Option<bool>,
+    /// The mouse was off, so it may have forgotten settings.
+    was_off: bool,
+    /// The mouse before the first change; null until it was found.
+    before: Json,
     /// Could not be put back yet.
     unrestored: Vec<Original>,
     device_id: String,
@@ -229,6 +235,9 @@ impl Guide {
             service_stopped: false,
             summary: Vec::new(),
             failed: 0,
+            stopped: None,
+            was_off: false,
+            before: Json::Null,
             unrestored: Vec::new(),
             device_id: String::new(),
             identity: String::new(),
@@ -239,17 +248,24 @@ impl Guide {
     pub fn run(&mut self, read_only: bool) -> Result<bool> {
         self.say("MX4 Linux hardware check");
         self.say("It tests the Rust version with your mouse, step by step.");
-        self.say(
-            "Each setting is changed for a moment and then put back. Ctrl+C stops at any time and puts everything back.",
-        );
-        let before = self.steps(read_only);
+        self.say(if read_only {
+            "This run only reads; nothing is changed."
+        } else {
+            "Each setting is changed for a moment and then put back. Ctrl+C stops at any time and puts everything back."
+        });
+        let result = self.steps(read_only);
         // Always: end the session, put back what is left and look once more.
         self.engine.stop();
-        self.events.take();
-        self.restore_rest(before.is_ok());
-        let result = before.and_then(|before| {
+        self.take_events();
+        // An older journal is no reason to change anything in a run that only reads.
+        if !read_only {
+            self.restore_rest(result.is_ok());
+        }
+        let before = self.before.clone();
+        let result = result.and_then(|()| {
             if !read_only {
                 self.step("All settings are as before", |guide| {
+                    ensure!(guide.unrestored.is_empty(), "see NOT PUT BACK");
                     let after = guide.scan()?;
                     let changed: Vec<_> = settings(&before)
                         .filter(|(name, value)| {
@@ -271,17 +287,24 @@ impl Guide {
         Ok(self.failed == 0)
     }
 
-    /// Returns the mouse as it was before the first change.
-    fn steps(&mut self, read_only: bool) -> Result<Json> {
+    fn steps(&mut self, read_only: bool) -> Result<()> {
         self.other_programs()?;
         let mouse = self.find_mouse()?;
         self.inspect(&mouse)?;
         if read_only {
-            return Ok(mouse);
+            return Ok(());
         }
+        self.before = mouse.clone();
         self.ask(
             "Next: every setting is changed and put back. You may feel the wheel change or the panel vibrate. Press [Enter] to start.",
         )?;
+        // Button assignments are refused while this is pending.
+        if self.reporting_pending() {
+            self.step("Give back buttons from an earlier run", |guide| {
+                guide.request(json!({"op": "recover"}))?;
+                Ok(String::new())
+            })?;
+        }
         self.wheel_mode(&mouse)?;
         for setting in [
             Setting::Dpi,
@@ -295,8 +318,7 @@ impl Guide {
             self.step(setting.name(), |guide| guide.change(&mouse, setting))?;
         }
         self.haptics(&mouse)?;
-        self.listening(&mouse)?;
-        Ok(mouse)
+        self.listening(&mouse)
     }
 
     // The conversation
@@ -373,7 +395,9 @@ impl Guide {
         loop {
             self.engine.tick();
             let mut problem = String::new();
-            for event in self.events.take() {
+            // Noticed by an earlier wait that had already seen what it wanted.
+            let ended = self.stopped.is_some();
+            for event in self.take_events() {
                 if done(self, &event) {
                     return Ok(Waited::Done);
                 }
@@ -383,6 +407,7 @@ impl Guide {
                     _ => {}
                 }
             }
+            ensure!(!ended, "the session has already ended");
             if self.wait(Duration::from_millis(100))?[0] {
                 self.read_line()?;
                 return Ok(Waited::Skipped);
@@ -391,6 +416,16 @@ impl Guide {
                 return Ok(Waited::TimedOut);
             }
         }
+    }
+
+    /// The new events. Remembers how the session ended.
+    fn take_events(&mut self) -> Vec<Json> {
+        let events = self.events.take();
+        if let Some(stopped) = events.iter().find(|event| event["type"] == "stopped") {
+            // Null: it ended before anything was touched.
+            self.stopped = Some(stopped["restored"] != false);
+        }
+        events
     }
 
     // The mouse
@@ -467,6 +502,19 @@ impl Guide {
             key,
             value,
         } = original;
+        // Free spin hides the threshold and refuses to change it.
+        let wheel = Setting::ScrollRatchet;
+        if *setting == Setting::SmartShift && self.read(wheel, None).is_ok_and(|mode| mode == 1) {
+            let free_spin = Original {
+                setting: wheel,
+                key: None,
+                value: json!(1),
+            };
+            return self.restoring(free_spin, |guide| {
+                guide.write(wheel, None, &json!(2))?;
+                guide.put_back(original)
+            });
+        }
         if self.read(*setting, *key).is_ok_and(|now| now == *value) {
             return Ok(());
         }
@@ -486,7 +534,7 @@ impl Guide {
         if let Err(error) = self.put_back(&original) {
             let name = original.setting.name();
             self.say(&format!("      {name} could not be put back yet: {error}"));
-            self.unrestored.push(original);
+            self.keep(original);
             if result.is_ok() {
                 bail!("could not be put back at once: {error}");
             }
@@ -494,40 +542,137 @@ impl Guide {
         result
     }
 
+    /// Remember to put this back. The value noted first is that of the user.
+    fn keep(&mut self, original: Original) {
+        let known = |item: &Original| (item.setting, item.key) == (original.setting, original.key);
+        if !self.unrestored.iter().any(known) {
+            self.unrestored.push(original);
+        }
+    }
+
+    /// The buttons or the thumb wheel were not given back yet, by this run or an earlier one.
+    fn reporting_pending(&self) -> bool {
+        Ownership::acquire(&self.identity, &self.journals)
+            .and_then(|journal| journal.read())
+            .is_ok_and(|record| record.is_some())
+    }
+
+    /// Settings that differ from the start although nobody failed to put them back. The mouse can
+    /// lose them while it is switched off.
+    fn find_lost(&mut self, now: &Json) {
+        let before = self.before.clone();
+        let free_spin = descriptor(&before, Setting::ScrollRatchet)["value"] == 1;
+        for setting in Setting::ALL {
+            // In free spin the threshold reads as 1, which is not the real one.
+            if setting == Setting::SmartShift && free_spin {
+                continue;
+            }
+            let old = &descriptor(&before, setting)["value"];
+            let new = &descriptor(now, setting)["value"];
+            let values: Vec<_> = match old.as_object() {
+                Some(map) => map
+                    .iter()
+                    .filter_map(|(key, old)| Some((Some(key.parse().ok()?), old, &new[key])))
+                    .collect(),
+                None => vec![(None, old, new)],
+            };
+            for (key, old, new) in values {
+                let known = |item: &Original| (item.setting, item.key) == (setting, key);
+                if old == new || old.is_null() || self.unrestored.iter().any(known) {
+                    continue;
+                }
+                // What this scan could not see is only checked again.
+                let hidden = setting == Setting::SmartShift
+                    && descriptor(now, Setting::ScrollRatchet)["value"] == 1;
+                if !new.is_null() && !hidden {
+                    let word = if self.was_off { "NOTE" } else { "FAIL" };
+                    self.failed += usize::from(!self.was_off);
+                    let key = key.map_or(String::new(), |key| format!(" of button {key}"));
+                    self.summary.push(format!(
+                        "{word}  {}{key} changed from {old} to {new} during the test; it is put back now",
+                        setting.name()
+                    ));
+                }
+                self.unrestored.push(Original {
+                    setting,
+                    key,
+                    value: old.clone(),
+                });
+            }
+        }
+    }
+
+    /// Give back the buttons and put back every setting, also those that the mouse has lost.
     fn restore_rest(&mut self, mut may_ask: bool) {
+        // Without a start there is nothing to compare with, and nothing was changed.
+        let mut compared = self.before.is_null();
         for attempt in 1..=5 {
-            if self.unrestored.is_empty() {
+            if compared && self.unrestored.is_empty() && !self.reporting_pending() {
                 return;
             }
             if attempt > 1 {
                 if may_ask {
                     may_ask = self
-                        .ask("Some settings are not back yet. Move the mouse to wake it, then press [Enter].")
+                        .ask("Not everything is back yet. Move the mouse to wake it, then press [Enter].")
                         .is_ok();
                 } else {
                     thread::sleep(Duration::from_secs(1));
                 }
             }
             // It may have another connection now.
-            let _ = self.scan();
-            // The wheel mode was changed first and is needed for the others, so it comes back last.
-            for original in std::mem::take(&mut self.unrestored) {
+            let now = self.scan();
+            if !compared && let Ok(now) = now {
+                self.find_lost(&now);
+                compared = true;
+            }
+            // Before the settings: button assignments are refused while this is pending.
+            if self.reporting_pending()
+                && let Err(error) = self.request(json!({"op": "recover"}))
+            {
+                self.say(&format!("      buttons: {error}"));
+            }
+            // The user's wheel mode first: the threshold changes it for a moment and then puts back
+            // the mode that it found.
+            let mut rest = std::mem::take(&mut self.unrestored);
+            rest.sort_by_key(|original| original.setting != Setting::ScrollRatchet);
+            for original in rest {
                 if let Err(error) = self.put_back(&original) {
                     self.say(&format!("      {}: {error}", original.setting.name()));
-                    self.unrestored.push(original);
+                    self.keep(original);
                 }
             }
         }
+        if !compared {
+            self.summary.push(
+                "NOT COMPARED  The mouse did not answer at the end, so its settings may have changed."
+                    .to_owned(),
+            );
+        }
+        if self.reporting_pending() {
+            self.failed += 1;
+            self.summary.push(
+                "BUTTONS NOT GIVEN BACK  Switch the mouse off and on, then start MX4 Linux; it finishes this."
+                    .to_owned(),
+            );
+        }
+        let free_spin = descriptor(&self.before, Setting::ScrollRatchet)["value"] == 1;
         for original in &self.unrestored {
             let key = original
                 .key
                 .map_or(String::new(), |key| format!(" --key {key}"));
+            let set = |setting: Setting, value: &Json| {
+                let name = setting.name();
+                format!("mx4-linux set '{}' {name} {value}{key}", self.device_id)
+            };
+            let mut command = set(original.setting, &original.value);
+            // The threshold is refused in free spin.
+            if original.setting == Setting::SmartShift && free_spin {
+                let mode = |value: u8| set(Setting::ScrollRatchet, &json!(value));
+                command = format!("{} && {command} && {}", mode(2), mode(1));
+            }
             self.failed += 1;
             self.summary.push(format!(
-                "NOT PUT BACK  Run this when the mouse is awake: mx4-linux set '{}' {} {}{key}",
-                self.device_id,
-                original.setting.name(),
-                original.value
+                "NOT PUT BACK  Run this when the mouse is awake: {command}"
             ));
         }
     }
@@ -784,14 +929,13 @@ impl Guide {
         }
         self.step("Stop listening", |guide| {
             guide.engine.stop();
-            let events = guide.events.take();
-            let stopped = events.iter().find(|event| event["type"] == "stopped");
+            let events = guide.take_events();
             let error = events.iter().find(|event| event["type"] == "error");
             if let Some(error) = error {
                 bail!("{}", text(&error["message"]));
             }
             ensure!(
-                stopped.is_some_and(|event| event["restored"] == true),
+                guide.stopped == Some(true),
                 "no confirmation that the buttons were given back"
             );
             Ok(String::new())
@@ -830,12 +974,13 @@ impl Guide {
     }
 
     fn listen(&mut self) -> Result<String> {
+        self.stopped = None;
         let controls = BUTTONS.map(|(cid, _)| cid);
         self.request(
             json!({"op": "listen", "controls": controls, "ring_button": PANEL, "raw_xy": true,
             "thumb_wheel": true}),
         )?;
-        let events = self.events.take();
+        let events = self.take_events();
         let find = |kind: &str| events.iter().find(|event| event["type"] == kind);
         if let Some(error) = find("error") {
             bail!("{}", text(&error["message"]));
@@ -942,6 +1087,7 @@ impl Guide {
         if !noticed {
             return Ok(());
         }
+        self.was_off = true;
         self.step("The buttons come back after switching on", |guide| {
             if disconnected {
                 guide.ask(

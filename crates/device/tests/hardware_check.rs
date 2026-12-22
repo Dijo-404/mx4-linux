@@ -10,6 +10,7 @@ use std::{
     fs::{self, File},
     io::{self, PipeWriter, Write},
     os::fd::OwnedFd,
+    path::Path,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -20,9 +21,10 @@ use std::{
 
 use anyhow::Result;
 use hardware_check::Guide;
+use mx4_core::reporting::Ownership;
 use mx4_device::hidraw::Connection::Bolt;
 use serde_json::Value as Json;
-use support::{Fault, Sim, Sleep};
+use support::{Fault, IDENTITY, Sim, Sleep, State};
 
 #[derive(Clone, Default)]
 struct Screen(Arc<Mutex<String>>);
@@ -90,12 +92,30 @@ struct Outcome {
     journal_left: bool,
 }
 
-/// Run the test. The user presses Ctrl+C at the line that contains `interrupt`.
-fn check(sim: &Sim, read_only: bool, interrupt: Option<&'static str>) -> Result<Outcome> {
+/// What happens at the line that contains the text, instead of what the line asks for.
+struct Twist {
+    line: &'static str,
+    action: fn(&mut State),
+    ctrl_c: bool,
+}
+
+fn ctrl_c(line: &'static str) -> Option<Twist> {
+    Some(Twist {
+        line,
+        action: |_| {},
+        ctrl_c: true,
+    })
+}
+
+fn check(sim: &Sim, read_only: bool, twist: Option<Twist>) -> Result<Outcome> {
+    check_in(tempfile::tempdir()?.path(), sim, read_only, twist)
+}
+
+/// Run the test.
+fn check_in(journals: &Path, sim: &Sim, read_only: bool, twist: Option<Twist>) -> Result<Outcome> {
     // The back button already has its own function; putting it back writes just that.
     sim.lock().mouse.control(83).mapping = 83;
     let before = sim.lock().mouse.to_recording();
-    let journals = tempfile::tempdir()?;
     let (input, mut keyboard) = io::pipe()?;
     let (signals, mut signal) = io::pipe()?;
     let screen = Screen::default();
@@ -108,10 +128,14 @@ fn check(sim: &Sim, read_only: bool, interrupt: Option<&'static str>) -> Result<
                 while let Some(length) = text[read..].find('\n') {
                     let line = &text[read..read + length];
                     read += length + 1;
-                    if interrupt.is_some_and(|interrupt| line.contains(interrupt)) {
-                        signal.write_all(b"x")?;
-                    } else {
-                        obey(line, sim, &mut keyboard)?;
+                    match &twist {
+                        Some(twist) if line.contains(twist.line) => {
+                            (twist.action)(&mut sim.lock());
+                            if twist.ctrl_c {
+                                signal.write_all(b"x")?;
+                            }
+                        }
+                        _ => obey(line, sim, &mut keyboard)?,
                     }
                 }
                 thread::sleep(Duration::from_millis(1));
@@ -121,7 +145,7 @@ fn check(sim: &Sim, read_only: bool, interrupt: Option<&'static str>) -> Result<
         let user = scope.spawn(user);
         let mut guide = Guide::new(
             sim.hardware(),
-            journals.path(),
+            journals,
             File::from(OwnedFd::from(input)),
             signals.into(),
             screen.clone(),
@@ -132,7 +156,7 @@ fn check(sim: &Sim, read_only: bool, interrupt: Option<&'static str>) -> Result<
         passed
     })?;
     let mut journal_left = false;
-    for entry in fs::read_dir(journals.path())? {
+    for entry in fs::read_dir(journals)? {
         journal_left |= entry?.path().extension().is_some_and(|kind| kind == "json");
     }
     let after = sim.lock().mouse.to_recording();
@@ -170,6 +194,8 @@ fn the_read_only_part_sends_no_change() -> Result<()> {
     let outcome = check(&sim, true, None)?;
     assert!(outcome.passed, "{}", outcome.screen);
     assert_eq!(sim.writes(), Vec::<Vec<u8>>::new());
+    assert!(outcome.screen.contains("This run only reads"));
+    assert!(!outcome.screen.contains("is changed for a moment"));
     // Without a mouse it asks to wake it and then gives up.
     let sim = Sim::new(Bolt);
     sim.lock().asleep = Some(Sleep::Refused(9));
@@ -196,7 +222,7 @@ fn ctrl_c_puts_everything_back() -> Result<()> {
         if let Some(fault) = setup {
             sim.lock().fail(0x19B0, 0x20, 2, 1, fault);
         }
-        let outcome = check(&sim, false, Some(line))?;
+        let outcome = check(&sim, false, ctrl_c(line))?;
         assert!(!outcome.passed);
         assert!(outcome.screen.contains("STOPPED: Interrupted"), "{line}");
         assert_eq!(outcome.after, outcome.before, "{line}: {}", outcome.screen);
@@ -224,5 +250,145 @@ fn a_setting_that_does_not_go_back_is_tried_again_and_then_named() -> Result<()>
     let outcome = check(&sim, false, None)?;
     let command = r#"mx4-linux set '["/dev/hidraw7",2]' dpi 1000"#;
     assert!(outcome.screen.contains(command), "{}", outcome.screen);
+    Ok(())
+}
+
+#[test]
+fn a_threshold_is_put_back_although_the_wheel_is_in_free_spin() -> Result<()> {
+    // The writes: free spin, ratcheted, another threshold, and the old one, which is lost.
+    for (lost, commands) in [(1, 0), (99, 1)] {
+        let sim = Sim::new(Bolt);
+        sim.lock().mouse.mode = 1;
+        sim.lock().fail(0x2111, 0x20, 3, lost, Fault::LoseRequest);
+        let outcome = check(&sim, false, None)?;
+        let screen = &outcome.screen;
+        assert!(!outcome.passed);
+        assert_eq!(outcome.after == outcome.before, lost == 1, "{screen}");
+        let set = r#"mx4-linux set '["/dev/hidraw7",2]'"#;
+        let command =
+            format!("{set} scroll-ratchet 2 && {set} smart-shift 18 && {set} scroll-ratchet 1");
+        assert_eq!(screen.matches(&command).count(), commands, "{screen}");
+        let last = "FAIL  All settings are as before: see NOT PUT BACK";
+        assert_eq!(screen.contains(last), lost == 99, "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
+fn settings_lost_by_switching_off_are_put_back() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.dpi = 2400;
+    sim.lock().forget = |mouse| {
+        mouse.dpi = mouse.dpi_default;
+        (mouse.mode, mouse.threshold) = (1, 10);
+    };
+    let outcome = check(&sim, false, None)?;
+    let screen = &outcome.screen;
+    assert!(outcome.passed, "{screen}");
+    assert_eq!(outcome.after, outcome.before, "{screen}");
+    for note in [
+        "NOTE  dpi changed from 2400 to 1000",
+        "NOTE  scroll-ratchet changed from 2 to 1",
+    ] {
+        assert!(screen.contains(note), "{note}: {screen}");
+    }
+    assert_eq!(screen.matches("NOTE").count(), 2, "{screen}");
+
+    // A lost button assignment also ends the session, because the listener takes it for a change by
+    // another program.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.control(86).mapping = 82;
+    sim.lock().forget = |mouse| mouse.control(86).mapping = 0;
+    let outcome = check(&sim, false, None)?;
+    let note = "NOTE  reprogrammable-keys of button 86 changed from 82 to 86";
+    assert!(outcome.screen.contains(note), "{}", outcome.screen);
+    assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
+
+    // Without switching off, a changed setting is a fault, but it is put back too.
+    let sim = Sim::new(Bolt);
+    let twist = Twist {
+        line: "Turn the thumb wheel",
+        action: |state| state.mouse.dpi = 3000,
+        ctrl_c: true,
+    };
+    let outcome = check(&sim, false, Some(twist))?;
+    let line = "FAIL  dpi changed from 1000 to 3000";
+    assert!(outcome.screen.contains(line), "{}", outcome.screen);
+    assert_eq!(outcome.after, outcome.before);
+    Ok(())
+}
+
+#[test]
+fn buttons_that_are_not_given_back_are_tried_again_and_then_named() -> Result<()> {
+    let warning = "BUTTONS NOT GIVEN BACK";
+    // The end of the session gives up, a later attempt succeeds.
+    let sim = Sim::new(Bolt);
+    let twist = Twist {
+        line: "Turn the thumb wheel",
+        action: |state| state.fail(0x1B04, 0x20, 0, 6, Fault::LoseRequest),
+        ctrl_c: true,
+    };
+    let outcome = check(&sim, false, Some(twist))?;
+    assert!(!outcome.journal_left, "{}", outcome.screen);
+    assert!(!outcome.screen.contains(warning), "{}", outcome.screen);
+    assert_eq!(outcome.after, outcome.before, "{}", outcome.screen);
+
+    // The mouse stays off.
+    let sim = Sim::new(Bolt);
+    let outcome = check(&sim, false, ctrl_c("Switch the mouse ON again"))?;
+    assert!(!outcome.passed && outcome.journal_left);
+    let (_, summary) = outcome.screen.split_once("===== Summary").expect("summary");
+    assert!(summary.contains(warning), "{summary}");
+    assert!(summary.contains("NOT COMPARED"), "{summary}");
+    Ok(())
+}
+
+#[test]
+fn buttons_of_an_earlier_run_are_given_back_first() -> Result<()> {
+    let journals = tempfile::tempdir()?;
+    Ownership::acquire(IDENTITY, journals.path())?.touch(83, 0, 83, 1)?;
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.control(83).reporting = 1;
+    let outcome = check_in(journals.path(), &sim, true, None)?;
+    assert!(outcome.passed && outcome.journal_left, "{}", outcome.screen);
+    assert!(sim.writes().is_empty(), "the read-only part recovered");
+
+    let outcome = check_in(journals.path(), &sim, false, None)?;
+    assert!(outcome.passed, "{}", outcome.screen);
+    assert!(!outcome.journal_left);
+    assert_eq!(sim.lock().mouse.control(83).reporting, 0);
+    Ok(())
+}
+
+#[test]
+fn a_session_that_ended_is_reported_once() -> Result<()> {
+    // Another program has diverted the thumb wheel, so nothing is touched.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.thumb[0] = 1;
+    let outcome = check(&sim, false, None)?;
+    let screen = &outcome.screen;
+    assert!(screen.contains("FAIL  Listen to the buttons"), "{screen}");
+    assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+
+    // The session ends together with the last button that is waited for.
+    let sim = Sim::new(Bolt);
+    let twist = Twist {
+        line: "Press and release each",
+        action: |state| {
+            for cid in [416, 82, 83, 86, 195, 196] {
+                state.press(cid);
+                state.release(cid);
+            }
+            state.mouse.control(416).reporting = 1;
+            state.link(true);
+        },
+        ctrl_c: false,
+    };
+    let outcome = check(&sim, false, Some(twist))?;
+    let screen = &outcome.screen;
+    assert!(screen.contains("PASS  Every button reports"), "{screen}");
+    let ended = "FAIL  Thumb wheel in both directions: the session has already ended";
+    assert!(screen.contains(ended), "{screen}");
+    assert!(screen.contains("PASS  Stop listening"), "{screen}");
     Ok(())
 }
