@@ -7,14 +7,17 @@ use std::{
     fs,
     io::{self, Write as _},
     os::unix::ffi::OsStrExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use mx4_core::{
-    profiles::{RememberedSettingsStore, WriteReply},
+    config::DesktopConfigStore,
+    execute::Executor,
+    profiles::{ProfileStore, RememberedSettingsStore, WriteReply},
     reporting,
 };
 use mx4_device::{
@@ -23,7 +26,13 @@ use mx4_device::{
 };
 use serde_json::{Value as Json, json};
 
-use crate::application::{self, Options};
+use crate::{
+    application::{self, Options},
+    applications,
+    backend::Backend,
+    desktop_cli,
+    device_process::DeviceProcess,
+};
 
 const DOCS_URL: &str =
     "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
@@ -54,6 +63,17 @@ enum Command {
         #[arg(long)]
         background: bool,
     },
+    /// Open Actions Ring for the focused application (also usable in a desktop key binding)
+    Ring {
+        /// Select actions without executing them
+        #[arg(long)]
+        preview: bool,
+    },
+    /// Configure, inspect and run Smart Actions
+    Actions {
+        #[command(subcommand)]
+        command: Actions,
+    },
     /// Read MX Master 4 devices and supported settings
     Devices {
         /// Machine-readable output
@@ -79,25 +99,68 @@ enum Command {
         #[arg(long, allow_negative_numbers = true)]
         key: Option<i64>,
     },
+    /// Save, list, or apply local profiles
+    Profile {
+        action: ProfileAction,
+        name: Option<String>,
+        /// Select device ID; optional when one mouse is online
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Serve the mouse to the window over standard input and output
     #[command(hide = true)]
     Device,
 }
 
-pub fn main() -> ExitCode {
-    let command = Cli::parse().command;
-    if let Some(Command::Gui {
-        demo: true,
-        background,
-    }) = command
-    {
-        return application::run(Options {
-            demo: true,
+#[derive(Subcommand)]
+enum Actions {
+    /// List available action IDs
+    List,
+    /// Print the configuration or one action
+    Show { id: Option<String> },
+    /// Execute a routine in the focused application
+    Run {
+        id: String,
+        /// Validate and print steps without running them
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Import a desktop configuration JSON file
+    Import { path: PathBuf },
+    /// Validate a desktop configuration JSON file
+    Validate { path: PathBuf },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ProfileAction {
+    List,
+    Save,
+    Apply,
+}
+
+/// The options for the window or the ring, or the command to run in the terminal.
+fn window_options(command: Option<Command>) -> Result<Options, Command> {
+    match command {
+        None => Ok(Options::default()),
+        Some(Command::Gui { demo, background }) => Ok(Options {
+            demo,
             background,
             ..Options::default()
-        })
-        .into();
+        }),
+        Some(Command::Ring { preview }) => Ok(Options {
+            ring: true,
+            preview,
+            ..Options::default()
+        }),
+        Some(command) => Err(command),
     }
+}
+
+pub fn main() -> ExitCode {
+    let command = match window_options(Cli::parse().command) {
+        Ok(options) => return application::run(options).into(),
+        Err(command) => command,
+    };
     match run(command) {
         Ok(output) => match io::stdout().write_all(output.as_bytes()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -112,20 +175,22 @@ pub fn main() -> ExitCode {
 }
 
 /// Execute a command and return what to print.
-fn run(command: Option<Command>) -> Result<String> {
+fn run(command: Command) -> Result<String> {
     // For these commands this process is the device process.
     let engine = || Engine::new(Hardware::system(), reporting::reporting_dir(), io::sink());
     match command {
-        // CONNECTION POINT: only the preview runs until the window can use the mouse. `gui` without
-        // --demo (also without a command), `ring`, `actions` and `profile` are still missing.
-        None | Some(Command::Gui { .. }) => {
-            bail!("The Rust version of the window is not ready yet.")
-        }
-        Some(Command::Device) => {
+        Command::Gui { .. } | Command::Ring { .. } => bail!("This command opens a window."),
+        Command::Actions { command } => pretty(&actions(&DesktopConfigStore::default(), &command)?),
+        Command::Profile {
+            action,
+            name,
+            device,
+        } => pretty(&profile(action, name.as_deref(), device.as_deref())?),
+        Command::Device => {
             engine::serve()?;
             Ok(String::new())
         }
-        Some(Command::Doctor { json }) => {
+        Command::Doctor { json } => {
             let exe = env::current_exe().unwrap_or_default();
             let result = doctor(Path::new("/"), &exe);
             if json {
@@ -134,7 +199,7 @@ fn run(command: Option<Command>) -> Result<String> {
                 Ok(describe_access(&result))
             }
         }
-        Some(Command::Devices { json }) => {
+        Command::Devices { json } => {
             let result = request(&mut engine(), json!({"op": "scan"}))?;
             if json {
                 pretty(&result)
@@ -142,12 +207,12 @@ fn run(command: Option<Command>) -> Result<String> {
                 Ok(describe_devices(&result))
             }
         }
-        Some(Command::Set {
+        Command::Set {
             device,
             setting,
             value,
             key,
-        }) => {
+        } => {
             let value = serde_json::from_str(&value)
                 .map_err(|_| anyhow!("Use an integer choice ID or a JSON boolean (true/false)."))?;
             let remembered = RememberedSettingsStore::default();
@@ -160,6 +225,34 @@ fn run(command: Option<Command>) -> Result<String> {
                 key,
             )?)
         }
+    }
+}
+
+fn actions(store: &DesktopConfigStore, command: &Actions) -> Result<Json> {
+    match command {
+        Actions::List => desktop_cli::list_actions(store),
+        Actions::Show { id } => desktop_cli::show_action(store, id.as_deref()),
+        Actions::Run { id, dry_run } => {
+            let executor = Executor::new(applications::launch);
+            desktop_cli::run_action(store, &executor, id, *dry_run)
+        }
+        Actions::Import { path } => desktop_cli::check_actions(store, path, true),
+        Actions::Validate { path } => desktop_cli::check_actions(store, path, false),
+    }
+}
+
+fn profile(action: ProfileAction, name: Option<&str>, device: Option<&str>) -> Result<Json> {
+    let store = ProfileStore::default();
+    // Not the engine of this process: only a process of its own can be given up when it hangs.
+    let backend = Backend::new(
+        Arc::new(DeviceProcess::new(|_| {})),
+        RememberedSettingsStore::default(),
+        reporting::reporting_dir(),
+    );
+    match action {
+        ProfileAction::List => desktop_cli::list_profiles(&store),
+        ProfileAction::Save => desktop_cli::save_profile(&store, &backend, name, device),
+        ProfileAction::Apply => desktop_cli::apply_profile(&store, &backend, name, device),
     }
 }
 
@@ -423,6 +516,10 @@ mod tests {
             "mx4-linux set id dpi",
             "mx4-linux set a b 1 --key x",
             "mx4-linux x",
+            "mx4-linux actions",
+            "mx4-linux actions run",
+            "mx4-linux profile",
+            "mx4-linux profile rename",
         ] {
             assert_eq!(parse(wrong).err().map(|error| error.exit_code()), Some(2));
         }
@@ -436,6 +533,63 @@ mod tests {
     }
 
     #[test]
+    fn only_window_and_ring_open_a_window() {
+        let options = |line: &str| {
+            let command = Cli::try_parse_from(line.split(' ')).expect(line).command;
+            window_options(command).ok()
+        };
+        let default = Options::default();
+        for (line, expected) in [
+            ("mx4-linux", default),
+            ("mx4-linux gui", default),
+            (
+                "mx4-linux gui --background",
+                Options {
+                    background: true,
+                    ..default
+                },
+            ),
+            (
+                "mx4-linux gui --demo",
+                Options {
+                    demo: true,
+                    ..default
+                },
+            ),
+            (
+                "mx4-linux ring",
+                Options {
+                    ring: true,
+                    ..default
+                },
+            ),
+            (
+                "mx4-linux ring --preview",
+                Options {
+                    ring: true,
+                    preview: true,
+                    ..default
+                },
+            ),
+        ] {
+            assert_eq!(options(line), Some(expected), "{line}");
+        }
+        for line in [
+            "mx4-linux actions list",
+            "mx4-linux actions show",
+            "mx4-linux actions show copy",
+            "mx4-linux actions run copy --dry-run",
+            "mx4-linux actions import file.json",
+            "mx4-linux actions validate file.json",
+            "mx4-linux profile list",
+            "mx4-linux profile save Work --device id",
+            "mx4-linux profile --device id apply Work",
+        ] {
+            assert_eq!(options(line), None, "{line}");
+        }
+    }
+
+    #[test]
     fn a_value_that_is_no_json_never_reaches_the_mouse() {
         let command = Command::Set {
             device: "id".into(),
@@ -443,7 +597,7 @@ mod tests {
             value: "fifty".into(),
             key: None,
         };
-        let error = run(Some(command)).err().map(|error| error.to_string());
+        let error = run(command).err().map(|error| error.to_string());
         assert!(error.is_some_and(|error| error.contains("JSON boolean")));
     }
 
