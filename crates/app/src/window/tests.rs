@@ -1811,9 +1811,10 @@ mod quitting {
         test.window.widget.present();
         test.window.navigate(Route::Ring);
         let editor = test.window.visible_editor().unwrap();
-        let mut switches = Vec::<adw::SwitchRow>::new();
-        collect(editor.widget.upcast_ref(), &mut switches);
-        switches[0].set_active(!switches[0].is_active());
+        let mut fields = Vec::<adw::EntryRow>::new();
+        collect(editor.widget.upcast_ref(), &mut fields);
+        let name = fields.iter().find(|field| field.title() == "Name");
+        name.unwrap().set_text("Another name");
         assert!(editor.dirty());
         editor
     }
@@ -1836,15 +1837,17 @@ mod quitting {
             window.request_quit(false); // Still the same question.
             click(&editor.close_question().unwrap(), "Keep editing");
             assert!(editor.dirty() && editor.visible() && !window.is_quitting());
+            pump(|| editor.widget.visible_dialog().is_none());
             // Closing the editor alone later does not quit either.
             editor.close();
             click(&editor.close_question().unwrap(), "Discard changes");
-            assert!(!editor.visible() && !window.is_quitting());
+            pump(|| !editor.visible());
+            assert!(!window.is_quitting());
 
             let editor = edited(test);
             window.request_quit(false);
             click(&editor.close_question().unwrap(), "Discard changes");
-            assert!(window.is_closed());
+            pump(|| window.is_closed());
         });
     }
 
@@ -1863,7 +1866,7 @@ mod quitting {
         preview(|test| {
             let editor = edited(test);
             let before = test.document();
-            click(&editor.widget, "Save");
+            click(&editor.widget, "Save changes");
             assert!(editor.saving());
             test.window.request_quit(false);
             assert!(!test.window.is_quitting() && editor.visible());

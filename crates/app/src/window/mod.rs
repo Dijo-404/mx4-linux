@@ -700,7 +700,9 @@ impl Window {
             );
             return false;
         }
-        editor.close();
+        if editor.close_question().is_none() {
+            editor.close(); // With an open question this would answer it.
+        }
         if !editor.visible() {
             return true;
         }
