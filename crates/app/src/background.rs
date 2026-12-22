@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,7 +27,7 @@ impl Flag {
 }
 
 #[derive(Default)]
-pub struct Epoch(std::cell::RefCell<Flag>);
+pub struct Epoch(RefCell<Flag>);
 
 impl Epoch {
     pub fn flag(&self) -> Flag {
@@ -51,6 +51,7 @@ pub fn finish() {
 pub struct Worker {
     pool: Option<glib::ThreadPool>,
     closed: Flag,
+    latest: RefCell<Option<glib::JoinHandle<()>>>,
 }
 
 impl Drop for Worker {
@@ -69,6 +70,7 @@ impl Worker {
         Ok(Self {
             pool: Some(glib::ThreadPool::exclusive(1)?),
             closed: Flag::default(),
+            latest: RefCell::default(),
         })
     }
 
@@ -90,14 +92,21 @@ impl Worker {
         };
         let pool = self.pool.as_ref().context("The worker has ended.");
         let job = pool.and_then(|pool| Ok(pool.push_future(work)?));
-        glib::spawn_future_local(async move {
-            done(match job {
+        let previous = self.latest.take();
+        let delivery = glib::spawn_future_local(async move {
+            let result = match job {
                 Ok(job) => job.await.unwrap_or_else(|_| {
                     Err(anyhow!("The background operation stopped unexpectedly."))
                 }),
                 Err(error) => Err(error),
-            });
+            };
+            // GLib may poll a later job first when several end at once.
+            if let Some(previous) = previous {
+                let _ = previous.await;
+            }
+            done(result);
         });
+        self.latest.replace(Some(delivery));
     }
 }
 
@@ -187,7 +196,6 @@ impl Token {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
     use std::rc::Rc;
     use std::sync::mpsc;
 
@@ -200,12 +208,12 @@ mod tests {
             let worker = Worker::new().unwrap();
             let results = Rc::new(RefCell::new(Vec::new()));
             let (release, wait) = mpsc::channel::<()>();
-            let report = |results: &Rc<RefCell<Vec<String>>>| {
+            let (ended, all_ended) = mpsc::channel::<()>();
+            let report = || {
                 let results = results.clone();
                 move |result: Result<&'static str>| {
-                    results
-                        .borrow_mut()
-                        .push(result.map_or_else(|error| error.to_string(), str::to_owned));
+                    let text = result.map_or_else(|error| error.to_string(), str::to_owned);
+                    results.borrow_mut().push(text);
                 }
             };
             worker.run(
@@ -213,13 +221,23 @@ mod tests {
                     wait.recv()?;
                     Ok("first")
                 },
-                report(&results),
+                report(),
             );
-            worker.run(|| Err(anyhow!("second failed")), report(&results));
-            worker.run(|| panic!("a bug in a job"), report(&results));
-            worker.run(|| Ok("last"), report(&results));
+            worker.run(|| Err(anyhow!("second failed")), report());
+            // The first two are asked before they end, the others only after all have ended.
+            glib::spawn_future_local(async move {
+                release.send(()).unwrap();
+                all_ended.recv().unwrap();
+            });
+            worker.run(|| panic!("a bug in a job"), report());
+            worker.run(
+                move || {
+                    ended.send(())?;
+                    Ok("last")
+                },
+                report(),
+            );
             assert!(results.borrow().is_empty());
-            release.send(()).unwrap();
             while results.borrow().len() < 4 {
                 context.iteration(true);
             }
