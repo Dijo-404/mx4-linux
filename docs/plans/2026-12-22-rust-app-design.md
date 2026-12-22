@@ -2,20 +2,7 @@
 
 How `gui.py`, `reference_shell.py`, `desktop.py`, `desktop_editor.py`, `event_session.py`, `backend.py`, `applications.py`, `cli.py` and the windows of `local_utilities.py` become Rust modules that five agents port at the same time. The migration plan of the same date is binding; this file refines its step 2. The Python source stays the specification.
 
-The skeleton in the tree compiles, opens an (empty) preview window and closes without leaks. Read the module comments: they hold the details that are not repeated here.
-
-## State of the skeleton
-
-| Marker | Meaning |
-| :--- | :--- |
-| `todo!("agent NAME: ...")` | Not written. Only reached from the module itself or from paths that need a mouse. |
-| `not_ported("...")` | Called by other modules already, so it only logs. The preview therefore runs from the first day, whoever is finished. |
-| `// SKELETON:` | A real function that does less than the Python one. |
-| `#![allow(dead_code, unused_variables, reason = "skeleton")]` | Remove it from your module as your last step. |
-
-The port is complete when `not_ported` in `lib.rs` can be deleted and `grep -rn 'todo!\|SKELETON\|skeleton\|not_ported' crates/app/src` finds nothing.
-
-Finished and tested, do not rewrite: `background.rs`, `timer.rs`, `widgets.rs`, `route.rs`, `preference.rs`, `setup.rs`, `testing.rs`, `controller/fake.rs`, `Window::job` and `Window::background`, `application::run`, the demo mouse in `backend.rs`, `examples/screenshot.rs`, `scripts/test-gui.sh`.
+The port is complete; the sections about who ports what remain as a map from the Python source to the modules.
 
 ## Modules
 
@@ -125,7 +112,8 @@ widget ── handler ──> Window::change ──> hardware_job ──> worker
 1. Plain unit tests for pure code (`editor/draft.rs`, `backend.rs`, `Reporting`).
 2. `testing::main_loop` for workers and messages, and `controller::fake::fixture` for the controller: virtual time (`time.advance`), a recorded device (`process.sent()`; answer with `controller.receive(Message::Device(...))`), a fake niri on its own socket, a fake ring and host. No display, runs in parallel. Python tests that patched `GLib.timeout_add` become `time.advance`.
 3. `testing::gui` for widgets, with `Setup::demo()?` or `Backend::scripted`. Mark them `#[ignore = "needs a display"]`; `scripts/test-gui.sh [FILTER]` runs them on a private Broadway display and no way to the user's files, niri or Wayland. `pump(|| !window.busy())` replaces `settle`.
-4. `examples/screenshot.rs OUT [light]` draws all pages. Compare with the Python shots at every milestone.
+4. `end_to_end.rs`: the real window with a real device process, which is the test program again with the simulated mouse of the device crate.
+5. `examples/screenshot.rs OUT [light]` draws all pages. Compare with the Python shots at every milestone.
 
 Never use `Setup::user()`, `Default` stores or `Niri::default()` in a test.
 
