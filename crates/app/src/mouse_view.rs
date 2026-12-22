@@ -84,24 +84,24 @@ fn cached_bytes(cache: &[(&str, gdk::Texture)]) -> i32 {
 }
 
 /// Monotonic seconds, on the clock of GTK's frame times.
-fn monotonic() -> f64 {
+pub(crate) fn monotonic() -> f64 {
     glib::monotonic_time() as f64 / 1e6
 }
 
-fn animations_enabled() -> bool {
+pub(crate) fn animations_enabled() -> bool {
     gtk::Settings::default().is_some_and(|settings| settings.is_gtk_enable_animations())
 }
 
-/// Disconnects a handler on an object that outlives the widget.
-type Connection = Cell<Option<(glib::Object, glib::SignalHandlerId)>>;
+/// A handler on an object that outlives the widget.
+pub(crate) type Connection = Cell<Option<(glib::Object, glib::SignalHandlerId)>>;
 
-fn disconnect(connection: &Connection) {
+pub(crate) fn disconnect(connection: &Connection) {
     if let Some((object, handler)) = connection.take() {
         object.disconnect(handler);
     }
 }
 
-fn connect_animations(
+pub(crate) fn connect_animations(
     callback: impl Fn() + 'static,
 ) -> Option<(glib::Object, glib::SignalHandlerId)> {
     let settings = gtk::Settings::default()?;
