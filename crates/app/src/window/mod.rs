@@ -31,7 +31,7 @@ use crate::controller::{Controller, EditorPage, Host, Parts, Reconnected, RingVi
 use crate::device_process::DeviceProcess;
 use crate::editor::Editor;
 use crate::preference::Preference;
-use crate::ring::RingCallbacks;
+use crate::ring::{ActionsRing, RingCallbacks};
 use crate::route::{Route, Target};
 use crate::setup::Setup;
 use crate::shell::{Shell, ShellParts};
@@ -839,7 +839,7 @@ impl Host for Window {
     }
 
     fn create_ring(&self, callbacks: RingCallbacks) -> Rc<dyn RingView> {
-        todo!("agent controller: ActionsRing::new(self.widget.application(), callbacks)")
+        ActionsRing::new(self.widget.application().as_ref(), callbacks)
     }
 
     fn show_utility(&self, operation: &LocalStep) -> Result<()> {
