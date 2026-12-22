@@ -1,6 +1,7 @@
 //! The window with a scripted mouse and a recorded listening session, on a private display.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::{fs, panic};
 
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::controller::Message;
 use crate::device_process::{DeviceMessage, Event, Reason};
-use crate::testing::{FakeNiri, application, gui, pump};
+use crate::testing::{FakeNiri, gui, pump};
 use crate::timer::virtual_time::VirtualTime;
 use crate::widgets::{dropdown_strings, selected};
 
@@ -176,7 +177,26 @@ fn run(
         test(&fixture);
         fixture.window.shutdown();
         fixture.window.widget.destroy();
+        let window = Rc::downgrade(&fixture.window);
+        drop(fixture);
+        pump(|| window.upgrade().is_none());
     });
+}
+
+/// GTK keeps an application that never ran, so each one needs a name of its own on the bus.
+fn application() -> adw::Application {
+    static NUMBER: AtomicU32 = AtomicU32::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let id = format!(
+        "io.github.mx4linux.WindowTests.p{}.t{number}",
+        std::process::id()
+    );
+    let application = adw::Application::builder()
+        .application_id(id)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    application.register(gio::Cancellable::NONE).unwrap();
+    application
 }
 
 impl Fixture {
@@ -1417,6 +1437,7 @@ mod wake {
                 assert_eq!(test.mouse.count("recover"), 1);
                 assert_eq!(test.mouse.count("write"), writes);
                 // A later cancel of anything else keeps the replay of the reconnect.
+                test.mouse.set("dpi", json!(1000), None);
                 test.stopped(None);
                 window.cancel_hardware();
                 test.time.advance(SECOND);
