@@ -900,6 +900,20 @@ fn a_dead_observer_leaves_the_general_assignments_and_is_restarted() {
 }
 
 #[test]
+fn a_new_start_forgets_that_the_last_observer_was_dead() {
+    listening(|test| {
+        test.focus(ContextEvent::Unavailable);
+        test.controller.stop(false);
+        test.event(STOPPED);
+        test.controller.start(false);
+        test.settle(|| test.controller.session.running());
+        test.event(Event::Ready);
+        let message = test.controller.message();
+        assert!(message.ends_with("then click an action."), "{message}");
+    });
+}
+
+#[test]
 fn the_observer_is_restarted_with_a_backoff_until_the_integration_stops() {
     listening(|test| {
         // Nobody can connect to niri any more.
@@ -1838,5 +1852,36 @@ fn changes_of_actions_and_jobs_are_passed_on() {
         assert_eq!(test.called("desktop_config_changed"), 1);
         test.controller.receive(Message::AssignmentCleared);
         assert_eq!(test.called("local_assignment_cleared"), 1);
+    });
+}
+
+// With the real window and ring, by scripts/test-gui.sh.
+
+#[test]
+fn the_preview_shows_the_real_ring_and_never_the_mouse() {
+    use crate::testing::{application, gui, pump};
+    gui(|| {
+        let window =
+            crate::window::Window::new(&application(), crate::setup::Setup::demo().unwrap())
+                .unwrap();
+        pump(|| !window.busy());
+        let controller = Rc::downgrade(&window.controller);
+        window.controller.start(false);
+        assert!(window.controller.message().starts_with("Preview mode"));
+        assert!(!window.controller.integration_active() && !window.controller.restore_intent());
+
+        window.controller.open_ring(false, false);
+        pump(|| window.controller.ring_visible());
+        assert!(
+            window.controller.ring_is_preview(),
+            "everything is a preview here"
+        );
+        window.controller.open_ring(false, false);
+        assert!(!window.controller.ring_visible());
+        window.controller.open_ring(true, false);
+        pump(|| window.controller.ring_visible());
+        window.request_quit(true);
+        drop(window);
+        pump(|| controller.upgrade().is_none());
     });
 }

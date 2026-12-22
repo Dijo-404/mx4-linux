@@ -245,7 +245,7 @@ impl Controller {
         }
     }
 
-    fn ring_is_preview(&self) -> bool {
+    pub(super) fn ring_is_preview(&self) -> bool {
         let view = self.ring.view.borrow().clone();
         view.is_some_and(|view| view.preview())
     }
