@@ -1041,3 +1041,68 @@ pub fn recover_reporting(dev: &mut Device, journal: &Ownership) -> Result<()> {
     }
     journal.clear()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recorded from an MX Master 4 on a Bolt receiver, firmware RBM 27.02.
+    #[test]
+    fn reports_of_a_real_mouse_become_events() {
+        let reports: Vec<String> =
+            serde_json::from_str(include_str!("../tests/golden/real_mouse_events.json")).unwrap();
+        let mut decoder = Decoder {
+            number: 2,
+            buttons: 0x0D,
+            thumb: Some(0x13),
+            selection: Selection {
+                controls: vec![82, 83, 86, 195, 196, 416],
+                ring_button: Some(416),
+                raw_xy: true,
+                thumb_wheel: true,
+            },
+            active: true,
+            ..Decoder::default()
+        };
+        let mut events = Vec::new();
+        for report in &reports {
+            let bytes: Vec<u8> = (0..report.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&report[at..at + 2], 16).unwrap())
+                .collect();
+            let notification = Notification {
+                number: bytes[1],
+                sub_id: bytes[2],
+                address: bytes[3],
+                data: bytes[4..].to_vec(),
+            };
+            decoder.decode(&notification, &mut events);
+        }
+        let mut seen = BTreeSet::new();
+        let (mut motion, mut forward, mut backward, mut thumb) = (0, 0, 0, 0);
+        for event in &events {
+            match event {
+                Event::Button {
+                    control, pressed, ..
+                } => {
+                    seen.insert((*control, *pressed));
+                }
+                Event::Motion { .. } => motion += 1,
+                Event::Thumb { rotation, .. } => {
+                    thumb += 1;
+                    forward += usize::from(*rotation > 0);
+                    backward += usize::from(*rotation < 0);
+                }
+                _ => {}
+            }
+        }
+        for control in [82, 83, 86, 195, 196, 416] {
+            assert!(
+                seen.contains(&(control, true)) && seen.contains(&(control, false)),
+                "{control}"
+            );
+        }
+        assert!(decoder.held.is_empty());
+        assert_eq!((motion, thumb, forward, backward), (48, 227, 97, 95));
+    }
+}
