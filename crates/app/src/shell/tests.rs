@@ -13,10 +13,17 @@ use crate::window::Job;
 
 const EDITOR: &str = "org.example.Editor";
 
-fn open(setup: Setup) -> Rc<Window> {
+/// Open a window for a test, and check that it leaves nothing behind.
+fn run(setup: Setup, test: impl FnOnce(&Rc<Window>, &Rc<Shell>)) {
     let window = Window::new(&application(), setup).unwrap();
     pump(|| !window.busy());
-    window
+    let shell = &window.shell;
+    test(&window, shell);
+    window.request_quit(true);
+    let (shell, widget) = (Rc::downgrade(shell), window.widget.downgrade());
+    drop(window);
+    pump(|| widget.upgrade().is_none());
+    assert!(shell.upgrade().is_none());
 }
 
 /// Run a test on a preview.
@@ -39,9 +46,7 @@ fn scanned(
             }
             Ok(reply)
         });
-        let window = open(setup);
-        test(&window, &window.shell);
-        window.request_quit(true);
+        run(setup, test);
     });
 }
 
@@ -101,7 +106,7 @@ fn binding(shell: &Shell, cid: u16) -> gtk::DropDown {
 fn with_profiles(apps: &[&str], active: &[&str]) -> Config {
     let mut config = default_config();
     let profile = |app: &&str| Profile {
-        label: format!("Profile of {app}"),
+        label: format!("Profile of {app:.40}"),
         app_id: (*app).to_owned(),
         ring: config.ring.clone(),
         button_bindings: IndexMap::from([(83, "copy".to_owned())]),
@@ -314,7 +319,7 @@ fn disconnected_pages_explain_the_next_steps() {
             assert!(details.iter().all(|details| !details.is_expanded()));
             let copied: Vec<_> = all::<gtk::Label>(&shell.controls)
                 .into_iter()
-                .filter(|label| label.is_selectable() && label.text().contains("access"))
+                .filter(|label| label.is_selectable() && label.text().contains("install"))
                 .collect();
             // The command must be copyable into a terminal.
             assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
@@ -800,19 +805,47 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
     gui(|| {
         let setup = Setup::demo().unwrap();
         std::fs::write(&setup.desktop.path, "not valid json").unwrap();
-        let window = open(setup);
-        let shell = &window.shell;
-        assert!(shell.effective_config().is_none());
-        assert!(shell.preferences.iter().all(|p| !p.widget.get_sensitive()));
-        window.navigate(Route::Buttons);
-        assert_eq!(callout_texts(shell)[5], "Haptic panel");
-        let workspace = shell.workspace().unwrap();
-        assert!(workspace.inspectors.bindings.is_empty());
-        let body = &workspace.inspectors.targets[&Target::Button(83)];
-        assert!(texts(body).contains(&"Configuration unavailable".to_owned()));
-        let feedback = &workspace.inspectors.preferences;
-        assert!(feedback.iter().all(|row| !row.widget.get_sensitive()));
-        shell.update_readback();
-        window.request_quit(true);
+        run(setup, |window, shell| {
+            assert!(shell.effective_config().is_none());
+            assert!(shell.preferences.iter().all(|p| !p.widget.get_sensitive()));
+            window.navigate(Route::Buttons);
+            assert_eq!(callout_texts(shell)[5], "Haptic panel");
+            let workspace = shell.workspace().unwrap();
+            assert!(workspace.inspectors.bindings.is_empty());
+            let body = &workspace.inspectors.targets[&Target::Button(83)];
+            assert!(texts(body).contains(&"Configuration unavailable".to_owned()));
+            let feedback = &workspace.inspectors.preferences;
+            assert!(feedback.iter().all(|row| !row.widget.get_sensitive()));
+            shell.update_readback();
+        });
+    });
+}
+
+#[test]
+fn shortcuts_open_their_page_of_the_editor() {
+    preview(|window, shell| {
+        let editor = || {
+            let windows = gtk::Window::list_toplevels().into_iter();
+            let mut windows = windows.filter_map(|w| w.downcast::<gtk::Window>().ok());
+            windows.find(|other| {
+                other.is_visible() && other != window.widget.upcast_ref::<gtk::Window>()
+            })
+        };
+        let page = || {
+            let stack = all::<gtk::Stack>(&editor().unwrap()).remove(0);
+            stack.visible_child_name().unwrap()
+        };
+        for (shortcut, route, expected) in [
+            ("Actions Ring", Route::Ring, "ring"),
+            ("Smart Actions", Route::SmartActions, "actions"),
+        ] {
+            click(&shell.header, shortcut);
+            assert_eq!((window.route(), &*page()), (route, expected));
+        }
+        editor().unwrap().close();
+        window.navigate(Route::Haptics);
+        let body = shell.workspace().unwrap().inspectors.targets[&Target::Haptics].clone();
+        click(&body, "Open Actions Ring");
+        assert_eq!((window.route(), &*page()), (Route::Ring, "ring"));
     });
 }
