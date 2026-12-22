@@ -138,6 +138,7 @@ fn clipboard_process(
         }
         let mut chunk = [0; 8192];
         loop {
+            let allowed = guard.check();
             if input.is_none() && output.is_none() {
                 match child.try_wait().context(FAILED)? {
                     Some(status) if status.success() => return Ok(()),
@@ -145,7 +146,7 @@ fn clipboard_process(
                     None => {}
                 }
             }
-            guard.check()?;
+            allowed?;
             ensure!(Instant::now() < finish, "Clipboard helper timed out.");
             let mut moved = 0;
             if let Some((pipe, rest)) = &mut input {
