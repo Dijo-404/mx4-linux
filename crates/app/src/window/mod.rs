@@ -29,7 +29,7 @@ use crate::backend::{Backend, Device, Diagnostic, Scan};
 use crate::background::{Epoch, Token, Worker};
 use crate::controller::{Controller, EditorPage, Host, Parts, Reconnected, RingView};
 use crate::device_process::DeviceProcess;
-use crate::editor::Editor;
+use crate::editor::{self, Editor};
 use crate::preference::Preference;
 use crate::ring::{ActionsRing, RingCallbacks};
 use crate::route::{Route, Target};
@@ -852,7 +852,43 @@ impl Host for Window {
     }
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
-        todo!("agent editor: Editor::present, and forget it when it is hidden")
+        let context_app = self.shell.context_app();
+        // The ring can ask for the editor while it is open; its drafts must stay.
+        let open = self.editor.borrow().clone();
+        if let Some(editor) = open.filter(|editor| editor.visible()) {
+            editor.show(page, cid, context_app.as_deref());
+            return Ok(());
+        }
+        let editor = Editor::new(editor::Options {
+            parent: self.widget.clone().upcast(),
+            store: self.controller.store.clone(),
+            controller: Rc::downgrade(&self.controller),
+            can_enable: Box::new(glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                #[upgrade_or]
+                false,
+                move || {
+                    !window.demo
+                        && !window.busy.get()
+                        && window.pending_hardware.get().is_none()
+                        && window.awake().is_some()
+                }
+            )),
+            applications: crate::applications::installed,
+        })?;
+        editor.widget.connect_visible_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |widget| {
+                if !widget.get_visible() {
+                    window.editor.take();
+                }
+            }
+        ));
+        self.editor.replace(Some(editor.clone()));
+        editor.show(page, cid, context_app.as_deref());
+        Ok(())
     }
 }
 
