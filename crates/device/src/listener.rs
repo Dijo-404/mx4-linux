@@ -508,6 +508,12 @@ impl Listener {
             restoration = recover_reporting(dev, &self.journal);
         }
         let restored = restoration.is_ok();
+        if !restored && let Err(error) = self.journal.keep() {
+            let _ = writeln!(
+                io::stderr(),
+                "Could not keep the reporting record: {error:#}"
+            );
+        }
         let error = match (error, restoration) {
             // The journal remains for the next start; the first error says why the session ended.
             (Some(error), Err(deferred)) => {

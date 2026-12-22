@@ -208,10 +208,17 @@ impl Ownership {
     /// A record that is already stored needs no space on a full disk.
     fn write(&self, record: Record) -> Result<()> {
         if self.stored()?.as_ref() != Some(&record) {
+            // The whole directory may have been deleted.
+            storage::create_dir(self.path.parent().unwrap_or(Path::new(".")))?;
             storage::atomic_json(&self.path, &record)?;
         }
         self.written.replace(Some(record));
         Ok(())
+    }
+
+    /// Store the record again if its file was deleted, because it outlives this value.
+    pub fn keep(&self) -> Result<()> {
+        self.read()?.map_or(Ok(()), |record| self.write(record))
     }
 
     fn read_or_new(&self) -> Result<Record> {

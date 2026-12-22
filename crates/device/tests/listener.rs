@@ -837,6 +837,33 @@ fn a_deleted_journal_does_not_leave_the_buttons_diverted() {
 }
 
 #[test]
+fn a_deleted_journal_is_written_again_when_the_mouse_is_out_of_reach() {
+    let request = json!({"controls": [83, 416], "thumb_wheel": true});
+    for whole_directory in [false, true] {
+        let sim = sim();
+        let before = state(&sim);
+        let mut session = Session::start(&sim, request.clone());
+        let directory = session.journals.path();
+        if whole_directory {
+            fs::remove_dir_all(directory).unwrap();
+        } else {
+            fs::remove_file(journal_file(directory).unwrap()).unwrap();
+        }
+        session.mouse(|state| state.unplugged = true);
+        assert_eq!(*session.restored(), false);
+        assert!(session.journal().is_some());
+        assert_ne!(state(&sim), before);
+
+        sim.lock().unplugged = false;
+        let mut session = Session::with_journals(&sim, request.clone(), session.journals);
+        session.stop();
+        assert_eq!(*session.restored(), true);
+        assert_eq!(state(&sim), before);
+        assert_eq!(session.journal(), None);
+    }
+}
+
+#[test]
 fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
     let sim = sim();
     let before = state(&sim);
