@@ -118,7 +118,7 @@ fn run(command: Option<Command>) -> Result<String> {
     // These commands talk to the mouse themselves, maybe next to a running device process.
     let engine = || {
         let directory = reporting::reporting_dir();
-        let lock = one_shot_lock(&directory);
+        let lock = process_lock(&directory, "one-shot.lock");
         let hardware = Hardware::system().with_software_id(ONE_SHOT_SOFTWARE_ID);
         (lock, Engine::new(hardware, directory, io::sink()))
     };
@@ -129,6 +129,9 @@ fn run(command: Option<Command>) -> Result<String> {
             bail!("The Rust version of the window is not ready yet.")
         }
         Some(Command::Device) => {
+            // The process of a window that has just closed may still finish a scan. Wait before
+            // `serve` blocks SIGTERM, so that the new window can still end this process.
+            let _lock = process_lock(&reporting::reporting_dir(), "device.lock");
             engine::serve()?;
             Ok(String::new())
         }
@@ -172,12 +175,12 @@ fn run(command: Option<Command>) -> Result<String> {
     }
 }
 
-/// Wait for other one-shot commands: they share a software ID, so one could take the reply to another
-/// one's feature lookup for its own and then write to the wrong feature.
-fn one_shot_lock(directory: &Path) -> Option<FileLock> {
-    // Listing the mice needs no writable state, so go on without the lock.
+/// Wait for other processes of the same kind: they share a software ID, so one could take the reply to
+/// another one's feature lookup for its own and then write to the wrong feature.
+fn process_lock(directory: &Path, name: &str) -> Option<FileLock> {
+    // Talking to the mouse needs no writable state, so go on without the lock.
     storage::private_dir(directory).ok()?;
-    storage::file_lock(&directory.join("one-shot.lock"), true).ok()
+    storage::file_lock(&directory.join(name), true).ok()
 }
 
 fn pretty(result: &Json) -> Result<String> {
@@ -466,21 +469,29 @@ mod tests {
     }
 
     #[test]
-    fn one_shot_commands_wait_for_each_other() -> Result<()> {
-        let directory = tempfile::tempdir()?;
-        let first = one_shot_lock(directory.path()).context("first lock")?;
-        let (sender, receiver) = mpsc::channel();
-        thread::scope(|scope| {
-            let second = || sender.send(one_shot_lock(directory.path()).is_some());
-            let second = scope.spawn(second);
-            let early = receiver.recv_timeout(Duration::from_millis(200));
-            drop(first);
-            assert!(early.is_err(), "both hold the lock");
-            assert!(second.join().is_ok_and(|sent| sent.is_ok()));
-        });
-        assert!(receiver.recv()?);
-        // Without a usable state directory the command still runs.
-        assert!(one_shot_lock(Path::new("/dev/null/state")).is_none());
+    fn only_processes_of_the_same_kind_wait_for_each_other() -> Result<()> {
+        for (name, other) in [
+            ("one-shot.lock", "device.lock"),
+            ("device.lock", "one-shot.lock"),
+        ] {
+            let directory = tempfile::tempdir()?;
+            let first = process_lock(directory.path(), name).context("first lock")?;
+            let (sender, receiver) = mpsc::channel();
+            thread::scope(|scope| {
+                let second = || sender.send(process_lock(directory.path(), name).is_some());
+                let second = scope.spawn(second);
+                let early = receiver.recv_timeout(Duration::from_millis(200));
+                let path = directory.path().join(other);
+                let free = storage::file_lock(&path, false).is_ok();
+                drop(first);
+                assert!(early.is_err(), "both hold {name}");
+                assert!(free, "{name} also blocks {other}");
+                assert!(second.join().is_ok_and(|sent| sent.is_ok()));
+            });
+            assert!(receiver.recv()?);
+        }
+        // Without a usable state directory the process still runs.
+        assert!(process_lock(Path::new("/dev/null/state"), "device.lock").is_none());
         Ok(())
     }
 

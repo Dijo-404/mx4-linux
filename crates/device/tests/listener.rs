@@ -1018,7 +1018,7 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     recover(&sim, &journals).unwrap();
     assert_eq!(journal(journals.path()), None);
 
-    set(&sim, 416, 0x105, 0);
+    set(&sim, 416, 0x105, 83);
     let journals = orphan(&[(416, 0x104, 86, 17)]);
     assert!(
         recover(&sim, &journals)
@@ -1027,6 +1027,41 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     );
     assert!(journal(journals.path()).is_some());
     assert_eq!(sim.writes().len(), 1);
+
+    // The mouse forgot the mapping, but nobody else took the button.
+    set(&sim, 416, 0x105, 0);
+    recover(&sim, &journals).unwrap();
+    assert_eq!(flags(&sim, 416), 0x104);
+    assert_eq!(journal(journals.path()), None);
+}
+
+#[test]
+fn a_mapping_lost_just_before_the_diversion_does_not_leave_the_button_dead() {
+    for at_start in [true, false] {
+        let sim = sim();
+        let reset = |sim: &Sim| {
+            let fault = Fault::Meanwhile(|state| {
+                state.mouse.reset_volatile();
+                state.mouse.control(82).mapping = 0;
+            });
+            sim.lock().fail(REPROG_CONTROLS, 0x30, 0, 1, fault);
+        };
+        let session = if at_start {
+            reset(&sim);
+            Session::start(&sim, json!({"controls": [82, 416]}))
+        } else {
+            let mut session = Session::start(&sim, json!({"controls": [416]}));
+            reset(&sim);
+            session.configure(1, &[82], None, false);
+            session
+        };
+        session.assert_failed(
+            "did not confirm reporting configuration for control 82",
+            true,
+        );
+        assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x104, 0x104));
+        assert_eq!(session.journal(), None);
+    }
 }
 
 #[test]
@@ -1410,6 +1445,31 @@ fn a_mapping_lost_by_switching_off_is_no_foreign_owner() {
         state.link(true);
     });
     session.assert_failed("Control 416 mapping changed", true);
+}
+
+#[test]
+fn a_foreign_diversion_that_the_mouse_forgot_is_not_restored() {
+    for configure in [false, true] {
+        let sim = sim();
+        set(&sim, 83, 0x105, 0);
+        let mut session = Session::start(&sim, json!({"controls": [83, 416]}));
+        session.mouse(|state| state.sleep(Sleep::Refused(9)));
+        session.wait(5100);
+        session.mouse(State::wake);
+        session.wait(3000);
+        assert_eq!(session.messages("warning"), [ASLEEP, RECONNECTED]);
+        assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x105, 0x115));
+        if configure {
+            session.configure(1, &[416], Some(416), false);
+            assert_eq!(session.configured(), [1]);
+            assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x115));
+        }
+        session.stop();
+        assert!(session.of_type("error").is_empty());
+        assert_eq!((flags(&sim, 83), flags(&sim, 416)), (0x104, 0x104));
+        assert_eq!(*session.restored(), true);
+        assert_eq!(session.journal(), None);
+    }
 }
 
 #[test]
