@@ -1,2 +1,1 @@
-# Optional fallback for Smart Actions when native Wayland input is unavailable.
 ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"
