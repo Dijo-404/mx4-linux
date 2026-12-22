@@ -255,6 +255,7 @@ impl Fixture<'_> {
             scan: Mutex::new(scan),
             operations: Mutex::default(),
             broken: Mutex::default(),
+            cancel: Mutex::default(),
         });
         let answering = mouse.clone();
         self.host
@@ -269,12 +270,17 @@ struct Mouse {
     operations: Mutex<Vec<String>>,
     /// The operation that fails.
     broken: Mutex<Option<&'static str>>,
+    /// The user changes their mind during this operation.
+    cancel: Mutex<Option<(&'static str, Flag)>>,
 }
 
 impl Mouse {
     fn answer(&self, request: &Value) -> Result<Value> {
         let op = request["op"].as_str().unwrap();
         self.operations.lock().unwrap().push(op.to_owned());
+        if let Some((_, intent)) = self.cancel.lock().unwrap().take_if(|(at, _)| *at == op) {
+            intent.set();
+        }
         if *self.broken.lock().unwrap() == Some(op) {
             bail!("{op} failed");
         }
@@ -463,12 +469,19 @@ fn a_ring_opened_right_after_a_choice_replaces_it() {
     configured(|test| {
         test.show_ring();
         test.ring.choose("copy");
+        test.time.advance(UNMAP / 2);
         test.controller.open_ring(false, false);
-        test.time.advance(UNMAP);
+        assert!(test.controller.ring.selection.borrow().is_none());
         test.settle(|| test.ring.visible());
-        test.ring.dismiss();
-        test.finish_work();
-        assert!(test.launched().is_empty() && !test.controller.ring_in_use());
+        test.ring.choose("paste");
+        test.time.advance(UNMAP / 2);
+        assert!(
+            !test.controller.action_busy(),
+            "this was the time of the first"
+        );
+        test.time.advance(UNMAP / 2);
+        test.settle(|| !test.controller.ring_in_use());
+        assert_eq!(test.launched(), ["paste"]);
     });
 }
 
@@ -1627,6 +1640,15 @@ fn a_stop_during_the_reconnect_job_prevents_all_that_follows() {
         assert_eq!(test.called("show_scan"), 0);
         test.never_reconnects();
     });
+    listening(|test| {
+        let mouse = test.mouse("mouse");
+        test.event(STOPPED);
+        *mouse.cancel.lock().unwrap() = Some(("recover", test.controller.intent()));
+        test.reconnects_after(SECOND);
+        test.host.run_job();
+        assert_eq!(mouse.operations(), ["scan", "recover"]);
+        assert!(!test.controller.starting());
+    });
 }
 
 #[test]
@@ -1804,6 +1826,14 @@ fn a_repaired_file_replaces_its_error_and_resumes_the_integration() {
         assert!(controller.error().is_none());
         assert_eq!(controller.message(), "Local action configuration loaded.");
         assert!(!controller.reconnect_scheduled());
+
+        controller.config.take(); // As if it had been broken from the beginning.
+        controller.reconcile_config();
+        assert_eq!(test.called("config_loaded"), 1);
+        let revision = controller.focus.revision.get();
+        controller.reconcile_config();
+        assert_eq!(test.called("config_loaded"), 1);
+        assert_eq!(controller.focus.revision.get(), revision, "nothing changed");
 
         break_file();
         controller.want(true);
