@@ -15,11 +15,12 @@ use gtk::subclass::prelude::ObjectSubclassIsExt;
 use gtk::{cairo, gdk, glib, pango};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use mx4_core::config::{Action, Config};
+use mx4_core::execute::Direction;
 use mx4_core::motion::Transition;
 use mx4_core::ring_model::{
-    BUTTON_RADIUS, Bounds, CENTER_RADIUS, CENTER_X, CENTER_Y, CHILD_RADIUS, Circle, Direction,
-    HEIGHT, HorizontalDrag, ORBIT_RADIUS, Point, RingGeometry, RingState, WIDTH, button_at,
-    button_center, child_layout, place_callout,
+    BUTTON_RADIUS, Bounds, CENTER_RADIUS, CENTER_X, CENTER_Y, CHILD_RADIUS, Circle, HEIGHT,
+    HorizontalDrag, ORBIT_RADIUS, Point, RingGeometry, RingState, WIDTH, button_at, button_center,
+    child_layout, place_callout,
 };
 
 use crate::ring_icons::action_icon;
