@@ -520,14 +520,22 @@ pub fn quoted(text: &str) -> String {
     result
 }
 
-/// Not a control, format, private, unassigned or separator character, except for the space.
+/// Not a control, format, private-use or separator character, except for the space.
+///
+/// Python also refused characters that its Unicode version did not know yet. A table of those
+/// would only age, and the standard library's own (behind `{:?}`) refuses combining marks.
 fn printable(character: char) -> bool {
-    if character.is_ascii() {
-        return !character.is_ascii_control();
-    }
-    // The standard library only exposes its table through this escape. A combining mark is also
-    // escaped, but only at the start of a string.
-    format!("a{character}").escape_debug().count() == 2
+    character == ' '
+        || !(character.is_control()
+            || character.is_whitespace()
+            || matches!(character,
+                '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
+                | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{e000}'..='\u{f8ff}'
+                | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}'
+                | '\u{f0000}'..='\u{10ffff}'))
 }
 
 /// Whether text can be shown on one line and has `1..=maximum` characters.
@@ -1450,5 +1458,24 @@ impl DesktopConfigStore {
 
     fn cannot_save(&self, error: impl std::fmt::Display) -> anyhow::Error {
         anyhow!("Cannot save {}: {error}", self.path.display())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_terminal_is_split_into_literal_arguments() {
+        let all = |_: &str| true;
+        assert_eq!(
+            terminal_argv("kitty --title \"hello $(touch nope)\"", all),
+            ["kitty", "--title", "hello $(touch nope)"]
+        );
+        let only = |known: &'static str| move |program: &str| program == known;
+        for preferred in ["", "\"unclosed", "'  '", "missing --flag"] {
+            assert_eq!(terminal_argv(preferred, only("foot")), ["foot"]);
+        }
+        assert_eq!(terminal_argv("", |_| false), ["x-terminal-emulator"]);
     }
 }

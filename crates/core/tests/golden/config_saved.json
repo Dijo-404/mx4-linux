@@ -1,0 +1,357 @@
+{
+  "version": 1,
+  "ring": [
+    "overview",
+    "screenshot",
+    "terminal",
+    "workspace-next",
+    "paste",
+    "copy",
+    "undo",
+    "workspace-previous"
+  ],
+  "actions": {
+    "overview": {
+      "label": "Overview",
+      "steps": [
+        {
+          "type": "niri",
+          "action": "toggle-overview",
+          "args": []
+        }
+      ]
+    },
+    "screenshot": {
+      "label": "Screenshot",
+      "steps": [
+        {
+          "type": "niri",
+          "action": "screenshot",
+          "args": []
+        }
+      ]
+    },
+    "terminal": {
+      "label": "Terminal",
+      "steps": [
+        {
+          "type": "command",
+          "argv": [
+            "kitty"
+          ]
+        }
+      ]
+    },
+    "workspace-next": {
+      "label": "Next workspace",
+      "steps": [
+        {
+          "type": "niri",
+          "action": "focus-workspace-down",
+          "args": []
+        }
+      ]
+    },
+    "paste": {
+      "label": "Paste",
+      "steps": [
+        {
+          "type": "shortcut",
+          "keys": [
+            "CTRL",
+            "V"
+          ]
+        }
+      ]
+    },
+    "copy": {
+      "label": "Copy",
+      "steps": [
+        {
+          "type": "shortcut",
+          "keys": [
+            "CTRL",
+            "C"
+          ]
+        }
+      ]
+    },
+    "undo": {
+      "label": "Undo",
+      "steps": [
+        {
+          "type": "shortcut",
+          "keys": [
+            "CTRL",
+            "Z"
+          ]
+        }
+      ]
+    },
+    "workspace-previous": {
+      "label": "Previous workspace",
+      "steps": [
+        {
+          "type": "niri",
+          "action": "focus-workspace-up",
+          "args": []
+        }
+      ]
+    },
+    "every": {
+      "label": "Every step ✓",
+      "icon": "edit-copy-symbolic",
+      "steps": [
+        {
+          "type": "niri",
+          "action": "screenshot"
+        },
+        {
+          "type": "niri",
+          "action": "focus-column",
+          "args": [
+            "3"
+          ]
+        },
+        {
+          "type": "command",
+          "argv": [
+            "echo",
+            "a b",
+            "$(x)"
+          ]
+        },
+        {
+          "type": "application",
+          "desktop_id": "org.example.Editor.desktop"
+        },
+        {
+          "type": "shortcut",
+          "keys": [
+            "CTRL",
+            "SHIFT",
+            "KEY_F5"
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Unicode ✓\nline \"two\" \u0001"
+        },
+        {
+          "type": "date",
+          "format": "iso-week"
+        },
+        {
+          "type": "pointer",
+          "operation": "click",
+          "button": "left",
+          "count": 2
+        },
+        {
+          "type": "pointer",
+          "operation": "move",
+          "dx": -4096,
+          "dy": 0
+        },
+        {
+          "type": "pointer",
+          "operation": "scroll",
+          "horizontal": 0,
+          "vertical": 20
+        },
+        {
+          "type": "clipboard",
+          "operation": "sentence-case"
+        },
+        {
+          "type": "local",
+          "operation": "switch-profile",
+          "profile_id": "editor"
+        },
+        {
+          "type": "local",
+          "operation": "adapt-to-app",
+          "enabled": false
+        },
+        {
+          "type": "local",
+          "operation": "stopwatch"
+        },
+        {
+          "type": "local",
+          "operation": "tap-tempo"
+        },
+        {
+          "type": "local",
+          "operation": "bell"
+        },
+        {
+          "type": "delay",
+          "milliseconds": 30000
+        }
+      ],
+      "app_id": "org.example.App"
+    },
+    "volume": {
+      "label": "Volume",
+      "steps": [
+        {
+          "type": "shortcut",
+          "keys": [
+            "MUTE"
+          ]
+        }
+      ],
+      "adjustment": {
+        "increase": [
+          {
+            "type": "shortcut",
+            "keys": [
+              "VOLUMEUP"
+            ]
+          }
+        ],
+        "decrease": [
+          {
+            "type": "shortcut",
+            "keys": [
+              "VOLUMEDOWN"
+            ]
+          },
+          {
+            "type": "delay",
+            "milliseconds": 5
+          }
+        ]
+      }
+    },
+    "toggle": {
+      "label": "Toggle",
+      "steps": [
+        {
+          "type": "text",
+          "text": "a"
+        }
+      ],
+      "toggle_steps": [
+        [
+          {
+            "type": "text",
+            "text": "b"
+          }
+        ],
+        [
+          {
+            "type": "delay",
+            "milliseconds": 1
+          },
+          {
+            "type": "local",
+            "operation": "switch-profile",
+            "profile_id": "general"
+          }
+        ]
+      ]
+    }
+  },
+  "button_bindings": {
+    "82": "copy",
+    "195": "every"
+  },
+  "ring_button": 416,
+  "haptic_feedback": true,
+  "ring_groups": {
+    "2": [
+      "copy",
+      "paste",
+      "undo"
+    ],
+    "7": [
+      "overview"
+    ]
+  },
+  "assignment_profiles": {
+    "general": {
+      "label": "General",
+      "app_id": "*",
+      "ring": [
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy"
+      ],
+      "button_bindings": {
+        "83": "undo"
+      }
+    },
+    "editor": {
+      "label": "Editor",
+      "app_id": "org.example.Editor",
+      "ring": [
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy"
+      ],
+      "button_bindings": {
+        "416": "copy"
+      },
+      "ring_groups": {
+        "1": [
+          "undo",
+          "copy"
+        ]
+      },
+      "ring_button": 83,
+      "thumb_wheel": null
+    },
+    "manual": {
+      "label": "Manual",
+      "app_id": "x",
+      "ring": [
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy",
+        "copy"
+      ],
+      "button_bindings": {
+        "83": "undo"
+      },
+      "ring_button": null
+    }
+  },
+  "active_profiles": {
+    "*": "general",
+    "org.example.Editor": "editor"
+  },
+  "ring_scale": 120,
+  "ring_motion_gain": 0.45,
+  "ring_deadzone": 24,
+  "haptic_events": {
+    "open": true,
+    "hover": false
+  },
+  "haptic_waveforms": {
+    "open": 0,
+    "select": 255
+  },
+  "haptic_power_save": true,
+  "appearance": "dark",
+  "autostart": false,
+  "background": true,
+  "resume_integration": false,
+  "adapt_to_app": true,
+  "thumb_wheel": null
+}

@@ -153,3 +153,20 @@ pub fn file_lock(path: &Path, blocking: bool) -> Result<FileLock> {
     }
     Ok(FileLock { _file: file })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_base_directory_counts_as_unset() {
+        let home = std::env::home_dir().unwrap_or_else(|| "/".into());
+        let fallback = home.join(".config/mx4-linux");
+        assert_eq!(base_dir(None, ".config"), fallback);
+        assert_eq!(base_dir(Some("".into()), ".config"), fallback);
+        assert_eq!(
+            base_dir(Some("/x".into()), ".config"),
+            Path::new("/x/mx4-linux")
+        );
+    }
+}
