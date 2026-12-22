@@ -921,6 +921,39 @@ fn a_crashed_session_is_recovered_before_the_next_baseline() {
 }
 
 #[test]
+fn a_button_with_a_changed_mapping_is_left_alone_and_the_rest_is_restored() {
+    let sim = sim();
+    let mut session = Session::start(
+        &sim,
+        json!({"controls": [82, 83, 416], "thumb_wheel": true}),
+    );
+    set(&sim, 83, 0x105, 86);
+    session.stop();
+    session.assert_failed("Previous reporting mapping conflicts", false);
+    assert_eq!(session.of_type("error")[0]["reason"], "ownership-conflict");
+    assert_eq!(
+        [82, 83, 416].map(|cid| flags(&sim, cid)),
+        [0x104, 0x105, 0x104]
+    );
+    assert_eq!(sim.lock().mouse.control(83).mapping, 86);
+    assert_eq!(sim.lock().mouse.thumb, [0x00, 0x01]);
+    assert!(session.journal().is_some());
+
+    // A failure elsewhere is still tried again.
+    let sim = self::sim();
+    let mut session = Session::start(&sim, json!({"controls": [82, 83, 416]}));
+    set(&sim, 83, 0x105, 86);
+    sim.lock()
+        .fail(REPROG_CONTROLS, 0x30, 0, 1, Fault::LoseRequest);
+    session.stop();
+    session.assert_failed("Previous reporting mapping conflicts", false);
+    assert_eq!(
+        [82, 83, 416].map(|cid| flags(&sim, cid)),
+        [0x104, 0x105, 0x104]
+    );
+}
+
+#[test]
 fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     let sim = sim();
     set(&sim, 82, 0x105, 83);
@@ -932,7 +965,8 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
     );
     session.assert_failed("Previous reporting mapping conflicts", false);
     assert_eq!(session.events[0]["reason"], "ownership-conflict");
-    assert!(sim.writes().is_empty());
+    assert_eq!(changes(&sim), [(82, 2)]);
+    assert_eq!((flags(&sim, 82), flags(&sim, 416)), (0x104, 0x115));
     assert!(session.journal().is_some());
 
     // The volatile mapping was reset together with the flags.
@@ -949,7 +983,7 @@ fn a_changed_mapping_blocks_recovery_only_while_a_bit_needs_restoring() {
             .is::<OwnershipConflict>()
     );
     assert!(journal(journals.path()).is_some());
-    assert!(sim.writes().is_empty());
+    assert_eq!(sim.writes().len(), 1);
 }
 
 #[test]
