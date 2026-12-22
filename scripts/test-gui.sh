@@ -4,6 +4,8 @@
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 home=$(mktemp -d)
+# Server and tests meet in this directory. Without it, each would use its own cache directory.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$home}"
 display=$((RANDOM % 900 + 100))
 gtk4-broadwayd --port=$((8080 + display)) ":$display" >/dev/null 2>&1 &
 server=$!
