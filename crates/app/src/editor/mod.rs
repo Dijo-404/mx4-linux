@@ -59,7 +59,7 @@ pub struct Editor {
     loading: Cell<bool>,
     /// The next close needs no question.
     allow_close: Cell<bool>,
-    close_dialog: RefCell<Option<adw::MessageDialog>>,
+    close_dialog: RefCell<Option<adw::AlertDialog>>,
     compact: Cell<bool>,
     ring_page: ring_page::RingPage,
     actions_page: actions_page::ActionsPage,
@@ -134,7 +134,7 @@ impl Editor {
 
     /// The open question about unsaved changes, for a Quit that waits for its answer:
     /// connect to `response`, which is `confirm` to discard them.
-    pub fn close_question(&self) -> Option<adw::MessageDialog> {
+    pub fn close_question(&self) -> Option<adw::AlertDialog> {
         self.close_dialog.borrow().clone()
     }
 
