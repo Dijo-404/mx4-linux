@@ -1,15 +1,8 @@
-//! Native interaction tests. They need a display; a private one is enough:
-//!
-//! ```sh
-//! gtk4-broadwayd :7 &
-//! GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 cargo test -p mx4-linux ring -- --ignored
-//! ```
-
 use super::*;
+use crate::mouse_view::tests::set_animations;
 use fixture::*;
 use mx4_core::config::{Adjustment, Step, default_config};
 
-/// Small helpers, so that the cases below read like the interaction they test.
 mod fixture {
     use super::*;
 
@@ -67,19 +60,16 @@ mod fixture {
             fixture
         }
 
-        /// Show a preview, at rest.
         pub fn show(&self, config: Config) {
             self.show_ring(config, false, true).unwrap();
             self.settle();
         }
 
-        /// Show for real, at rest.
-        pub fn show_live(&self, config: Config, held: bool) {
-            self.show_ring(config, held, false).unwrap();
+        pub fn show_live(&self, config: Config) {
+            self.show_ring(config, false, false).unwrap();
             self.settle();
         }
 
-        /// Finish all animations and allocate the window.
         pub fn settle(&self) {
             self.motion.borrow_mut().finish();
             self.apply_frame(monotonic());
@@ -93,7 +83,6 @@ mod fixture {
             self.window.allocate(width, height, -1, None);
         }
 
-        /// The surface position of a layout position.
         pub fn at(&self, position: Point) -> Point {
             let (x, y) = self.geometry.get().point(position);
             let (left, top) = self.origin.get();
@@ -152,7 +141,6 @@ mod fixture {
             (f64::from(center.x()), f64::from(center.y()))
         }
 
-        /// The widget is allocated inside the window, give or take half a pixel of rounding.
         pub fn is_inside(&self, widget: &impl IsA<gtk::Widget>, slack: f32) -> bool {
             let bounds = self.bounds(widget);
             let (width, height) = (self.window.width() as f32, self.window.height() as f32);
@@ -162,7 +150,6 @@ mod fixture {
                 && bounds.y() + bounds.height() <= height + slack
         }
 
-        /// As on a layer surface that covers an output of 1440 x 900.
         pub fn place_on_output(&self, config: Config, pointer: Option<Point>) {
             self.show_ring(config, false, true).unwrap();
             self.window.set_resizable(true);
@@ -182,12 +169,6 @@ mod fixture {
             assert_eq!(gesture.propagation_phase(), gtk::PropagationPhase::Capture);
             gesture
         }
-    }
-
-    pub fn set_animations(enabled: bool) {
-        gtk::Settings::default()
-            .unwrap()
-            .set_gtk_enable_animations(enabled);
     }
 
     pub fn close_to(a: Point, b: Point, tolerance: f64) -> bool {
@@ -210,19 +191,16 @@ mod fixture {
         config
     }
 
-    /// Copy and Paste at three o'clock.
     pub fn grouped() -> Config {
         with_groups(default_config(), &[(2, &["copy", "paste"])])
     }
 
-    /// Six actions at every position.
     pub fn all_groups(mut config: Config) -> Config {
         let ids: Vec<String> = config.actions.keys().take(6).cloned().collect();
         config.ring_groups = Some((0..8).map(|slot| (slot, ids.clone())).collect());
         config
     }
 
-    /// Copy at twelve o'clock, with an adjustment.
     pub fn adjustable() -> Config {
         let mut config = default_config();
         let text = |text: &str| {
@@ -264,9 +242,8 @@ fn faces_and_labels_stay_on_the_output_in_every_corner() {
             let position = ring.middle(&root.button);
             assert_eq!(ring.target(position), Some(Face::Root(index)));
             ring.point(position);
-            assert_eq!(ring.state().selected, Some(index));
+            assert_eq!(ring.root_selected.get(), Some(index));
             ring.settle();
-            // Fractional CSS padding at 75%/150% rounds by up to half a pixel.
             assert!(
                 ring.is_inside(&ring.callout, 1.0),
                 "{scale} {pointer:?} {index}"
@@ -345,12 +322,12 @@ fn primary_clicks_are_captured_and_select_only_the_painted_circle() {
     gesture.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
     assert!(ring.has_class(Face::Root(0), "pressed"));
     gesture.emit_by_name::<()>("released", &[&1i32, &x, &y]);
-    ring.roots[1].button.emit_clicked(); // A stale native activation must not run another action.
+    ring.roots[1].button.emit_clicked();
     assert_eq!(ring.chosen(), ["overview"]);
     assert_eq!(ring.dismissed.get(), 0);
 
     ring.show(default_config());
-    ring.click((x + BUTTON_RADIUS, y + BUTTON_RADIUS)); // The corner of the native button.
+    ring.click((x + BUTTON_RADIUS, y + BUTTON_RADIUS));
     assert_eq!(ring.chosen().len(), 1);
 }
 
@@ -371,7 +348,6 @@ fn right_clicks_close_only_outside_the_action_circles() {
         let (x, y) = ring.root(0);
         ring.secondary_press(x, y);
         assert!(ring.visible());
-        // The square corner of the native button.
         let half = BUTTON_RADIUS * f64::from(scale) / 100.0;
         ring.secondary_press(x + half, y + half);
         assert_eq!(ring.dismissed.replace(0), 1);
@@ -446,9 +422,9 @@ fn native_activation_runs_once_and_center_or_outside_clicks_run_nothing() {
 fn arrows_move_the_focus_with_the_highlight_and_enter_uses_it() {
     let ring = Fixture::new();
     ring.roots[2].button.grab_focus();
-    assert_eq!(ring.state().selected, Some(2));
+    assert_eq!(ring.root_selected.get(), Some(2));
     assert!(ring.key_pressed(gdk::Key::Right));
-    assert_eq!(ring.state().selected, Some(3));
+    assert_eq!(ring.root_selected.get(), Some(3));
     assert!(ring.focused(Face::Root(3)) && ring.has_class(Face::Root(3), "selected"));
     assert!(!ring.has_class(Face::Root(2), "selected"));
     assert_eq!(ring.callout_label.text(), "Next workspace");
@@ -466,7 +442,7 @@ fn hovering_opens_a_group_and_leaves_the_parent_action_alone() {
     ring.point(ring.root(2));
     ring.settle();
     assert_eq!((ring.group.get(), ring.child_count()), (Some(2), 2));
-    assert_eq!(ring.callout.opacity(), 0.0); // The parent of an open group has no label.
+    assert_eq!(ring.callout.opacity(), 0.0);
     assert!(!ring.children[2].button.is_visible());
     let tooltip = ring.roots[2].button.tooltip_text().unwrap();
     assert!(tooltip.ends_with("Open action group"));
@@ -511,7 +487,7 @@ fn a_straight_walk_to_a_child_keeps_the_group_open() {
                 assert_eq!(ring.child_selected.get(), Some(index));
             }
         }
-        assert!(crossed > 0); // The walks really pass over other faces.
+        assert!(crossed > 0);
         ring.click(ring.child(5));
         assert_eq!(ring.selected.take(), ["copy"]);
     }
@@ -536,13 +512,16 @@ fn resting_on_another_face_switches_or_closes_the_group() {
     assert_eq!(ring.group.get(), Some(2));
     rest();
     assert_eq!(
-        (ring.group.get(), ring.state().selected),
+        (ring.group.get(), ring.root_selected.get()),
         (Some(3), Some(3))
     );
     ring.point(ring.root(4));
     assert_eq!(ring.group.get(), Some(3));
     rest();
-    assert_eq!((ring.group.get(), ring.state().selected), (None, Some(4)));
+    assert_eq!(
+        (ring.group.get(), ring.root_selected.get()),
+        (None, Some(4))
+    );
 }
 
 #[gtk::test]
@@ -580,7 +559,7 @@ fn jitter_off_the_faces_keeps_the_keyboard_selection() {
     ring.key_pressed(gdk::Key::Right);
     ring.point((x + 1.0, y));
     ring.pointer_leave();
-    assert_eq!(ring.state().selected, Some(1));
+    assert_eq!(ring.root_selected.get(), Some(1));
     ring.key_pressed(gdk::Key::Return);
     assert_eq!(ring.selected.take(), ["screenshot"]);
 
@@ -594,7 +573,7 @@ fn jitter_off_the_faces_keeps_the_keyboard_selection() {
     ring.point((x, y));
     ring.key_pressed(gdk::Key::Escape);
     ring.point((x + 1.0, y));
-    assert_eq!(ring.state().selected, Some(2));
+    assert_eq!(ring.root_selected.get(), Some(2));
 }
 
 #[gtk::test]
@@ -643,32 +622,6 @@ fn every_way_to_choose_a_child_runs_it_once() {
 
 #[gtk::test]
 #[ignore = "needs a display"]
-fn releasing_the_held_button_runs_an_action_or_opens_a_group() {
-    let ring = Fixture::new();
-    ring.show_ring(grouped(), true, true).unwrap();
-    ring.motion(100.0, 0.0);
-    assert!(ring.has_class(Face::Root(2), "selected"));
-    ring.release_button();
-    assert!(ring.visible() && !ring.state().held);
-    assert_eq!(
-        (ring.group.get(), ring.child_selected.get()),
-        (Some(2), Some(0))
-    );
-    assert!(ring.chosen().is_empty());
-    ring.key_pressed(gdk::Key::Return);
-    assert_eq!(ring.selected.take(), ["copy"]);
-
-    ring.show_ring(grouped(), true, true).unwrap();
-    ring.release_button(); // A short click latches.
-    assert!(ring.visible() && !ring.state().held);
-    ring.show_ring(grouped(), true, true).unwrap();
-    ring.motion(0.0, -100.0);
-    ring.release_button();
-    assert_eq!(ring.chosen(), ["overview"]);
-}
-
-#[gtk::test]
-#[ignore = "needs a display"]
 fn escape_returns_to_the_parent_and_then_closes() {
     let ring = Fixture::new();
     for back in [gdk::Key::Escape, gdk::Key::BackSpace] {
@@ -676,8 +629,10 @@ fn escape_returns_to_the_parent_and_then_closes() {
         ring.commit(2);
         ring.key_pressed(back);
         assert!(ring.visible() && ring.focused(Face::Root(2)));
-        assert_eq!((ring.group.get(), ring.state().selected), (None, Some(2)));
-        // Closing children shrink away in place but can no longer be hit.
+        assert_eq!(
+            (ring.group.get(), ring.root_selected.get()),
+            (None, Some(2))
+        );
         let children = || ring.children.iter().map(|child| &child.button);
         assert!(children().any(|child| child.is_visible()));
         assert!(!children().any(|child| child.is_visible() && child.can_target()));
@@ -686,10 +641,9 @@ fn escape_returns_to_the_parent_and_then_closes() {
         ring.key_pressed(gdk::Key::Escape);
         assert_eq!(ring.dismissed.replace(0), 1);
     }
-    ring.show_ring(grouped(), true, true).unwrap();
-    ring.motion(100.0, 0.0);
+    ring.show(grouped());
+    ring.key_pressed(gdk::Key::Right);
     ring.key_pressed(gdk::Key::Escape);
-    ring.release_button();
     ring.hide_ring(false);
     assert!(ring.group.get().is_none() && ring.tick.borrow().is_none());
     assert_eq!(ring.dismissed.get(), 1);
@@ -831,7 +785,7 @@ fn a_choice_runs_at_once_and_then_collapses_without_input() {
     ring.show(default_config());
     ring.dismiss();
     assert!(ring.exiting.get());
-    ring.show(default_config()); // Reopened during the collapse.
+    ring.show(default_config());
     assert!(!ring.exiting.get() && ring.visible() && ring.window.is_visible());
 }
 
@@ -911,7 +865,7 @@ fn a_new_scale_applies_to_a_label_before_the_first_frame() {
 #[ignore = "needs a display"]
 fn the_wheel_adjusts_the_face_under_the_pointer_and_keeps_the_ring_open() {
     let ring = Fixture::new();
-    ring.show_live(adjustable(), false);
+    ring.show_live(adjustable());
     let (x, y) = ring.root(0);
     assert!(ring.adjust_at(x, y, 0.0, -1.0));
     assert!(ring.adjust_at(x, y, 0.0, 1.0));
@@ -934,35 +888,19 @@ fn the_wheel_adjusts_the_face_under_the_pointer_and_keeps_the_ring_open() {
 
     ring.adjusted.take();
     let config = with_groups(adjustable(), &[(2, &["copy", "paste"])]);
-    ring.show_live(config.clone(), false);
+    ring.show_live(config.clone());
     ring.commit(2);
     let (x, y) = ring.child(0);
     ring.motion.borrow_mut().group_reveal.set(0.0);
     ring.adjust_at(x, y, 0.0, -1.0);
-    assert!(ring.adjusted.borrow().is_empty()); // Not yet revealed.
+    assert!(ring.adjusted.borrow().is_empty());
     ring.motion.borrow_mut().group_reveal.set(1.0);
     ring.adjust_at(x, y, 1.0, 0.0);
     assert_eq!(ring.adjusted.take(), [Increase]);
     ring.show(config);
     let (x, y) = ring.root(0);
     assert!(!ring.adjust_at(x, y, 0.0, -1.0));
-    assert!(ring.adjusted.borrow().is_empty()); // A preview runs nothing.
-}
-
-#[gtk::test]
-#[ignore = "needs a display"]
-fn an_adjustment_during_a_hold_latches_the_ring_once() {
-    let ring = Fixture::new();
-    ring.show_live(adjustable(), true);
-    ring.motion(0.0, -100.0);
-    let (x, y) = ring.root(0);
-    assert!(ring.adjust_at(x, y, 0.0, -1.0));
-    ring.release_button();
-    assert!(ring.visible() && !ring.state().held && ring.chosen().is_empty());
-    ring.show_live(adjustable(), true);
-    ring.motion(0.0, -100.0);
-    ring.release_button();
-    assert_eq!(ring.chosen(), ["copy"]);
+    assert!(ring.adjusted.borrow().is_empty());
 }
 
 #[gtk::test]
@@ -972,29 +910,27 @@ fn a_horizontal_drag_adjusts_its_first_face_and_is_no_click() {
     for scale in SCALES {
         let mut config = adjustable();
         config.ring_scale = Some(scale);
-        ring.show_live(config, false);
+        ring.show_live(config);
         let unit = f64::from(scale) / 100.0;
         let (x, y) = ring.root(0);
         ring.pointer_press(x, y);
         ring.pointer_drag(22.0 * unit, 2.0 * unit);
-        ring.point(ring.root(2)); // Pinned: another face under the pointer changes nothing.
+        ring.point(ring.root(2));
         ring.pointer_drag(10.0 * unit, 0.0);
         ring.pointer_release(x + 10.0 * unit, y);
         assert_eq!(ring.adjusted.take(), [Increase, Increase, Decrease]);
         assert!(ring.visible() && ring.chosen().is_empty());
     }
-    // A refused step and a way back to the start are no click either.
     ring.accept.set(false);
-    ring.show_live(adjustable(), false);
+    ring.show_live(adjustable());
     let (x, y) = ring.root(0);
     ring.pointer_press(x, y);
     ring.pointer_drag(30.0, 0.0);
     ring.pointer_drag(0.0, 0.0);
     ring.pointer_release(x, y);
     assert!(ring.visible() && ring.chosen().is_empty());
-    // Below the threshold it is an ordinary click.
     ring.adjusted.take();
-    ring.show_live(adjustable(), false);
+    ring.show_live(adjustable());
     ring.pointer_press(x, y);
     ring.pointer_drag(9.0, 2.0);
     ring.pointer_release(x + 9.0, y + 2.0);
@@ -1007,10 +943,10 @@ fn a_horizontal_drag_adjusts_its_first_face_and_is_no_click() {
 #[ignore = "needs a display"]
 fn a_child_drag_keeps_its_group_until_the_group_changes() {
     let ring = Fixture::new();
-    ring.show_live(
-        with_groups(adjustable(), &[(2, &["copy", "paste"]), (3, &["copy"])]),
-        false,
-    );
+    ring.show_live(with_groups(
+        adjustable(),
+        &[(2, &["copy", "paste"]), (3, &["copy"])],
+    ));
     ring.commit(2);
     ring.settle();
     let (x, y) = ring.child(0);
@@ -1039,16 +975,16 @@ fn drags_that_start_on_nothing_adjustable_are_inert() {
         ring.pointer_drag(dx, 0.0);
         ring.cancel_pointer();
     };
-    ring.show(config.clone()); // A preview.
+    ring.show(config.clone());
     drag(ring.root(0), 50.0);
-    ring.show_live(config, false);
-    drag(ring.root(2), 50.0); // The parent of a group.
+    ring.show_live(config);
+    drag(ring.root(2), 50.0);
     drag((0.0, 0.0), 50.0);
     drag((f64::NAN, 0.0), 50.0);
     drag(ring.root(0), f64::INFINITY);
     ring.commit(2);
     ring.motion.borrow_mut().group_reveal.set(0.0);
-    drag(ring.child(0), 50.0); // Still growing.
+    drag(ring.child(0), 50.0);
     assert!(ring.adjusted.borrow().is_empty() && ring.chosen().is_empty());
 }
 
@@ -1070,7 +1006,7 @@ fn a_click_needs_the_same_face_at_both_ends() {
     assert!(ring.has_class(Face::Root(1), "pressed"));
     ring.cancel_pointer();
     ring.pointer_release(x, y);
-    ring.roots[1].button.emit_clicked(); // Late native release.
+    ring.roots[1].button.emit_clicked();
     assert!(!ring.has_class(Face::Root(1), "pressed"));
     assert!(ring.visible() && ring.chosen().is_empty());
 }
@@ -1079,8 +1015,11 @@ fn a_click_needs_the_same_face_at_both_ends() {
 #[ignore = "needs a display"]
 fn the_keyboard_returns_to_the_face_that_had_it() {
     let ring = Fixture::new();
-    // Its label explains the keys, and "generic" widgets have no name.
-    assert_eq!(ring.canvas.accessible_role(), gtk::AccessibleRole::Group);
+    assert_eq!(
+        ring.canvas.accessible_role(),
+        gtk::AccessibleRole::Group,
+        "a widget with the generic role has no label"
+    );
     ring.roots[3].button.grab_focus();
     ring.yield_keyboard();
     assert!(ring.keyboard_yielded.get());

@@ -1,5 +1,3 @@
-//! The style sheet, the color theme, reduced motion and the narrow layout.
-
 use adw::prelude::*;
 use gtk::accessible::Property;
 use gtk::glib;
@@ -7,10 +5,10 @@ use gtk::glib;
 use mx4_core::config::{Appearance, Config};
 
 use crate::mouse_view::{animations_enabled, connect_animations};
+use crate::widgets::set_css_class;
 
 use super::Shell;
 
-/// Without a preference the theme is dark.
 pub(super) fn preferred(config: Option<&Config>) -> Appearance {
     config
         .and_then(|config| config.appearance)
@@ -46,7 +44,7 @@ impl Shell {
         self.apply_appearance(preferred(self.controller.config().as_deref()));
     }
 
-    pub fn apply_appearance(&self, appearance: Appearance) {
+    pub(super) fn apply_appearance(&self, appearance: Appearance) {
         adw::StyleManager::default().set_color_scheme(match appearance {
             Appearance::Light => adw::ColorScheme::ForceLight,
             Appearance::Dark => adw::ColorScheme::ForceDark,
@@ -57,26 +55,16 @@ impl Shell {
 
     fn apply_theme_class(&self) {
         let light = !adw::StyleManager::default().is_dark();
-        self.set_class("mx4-light", light);
+        set_css_class(&self.widget, "mx4-light", light);
     }
 
-    fn set_class(&self, class: &str, present: bool) {
-        if present {
-            self.widget.add_css_class(class);
-        } else {
-            self.widget.remove_css_class(class);
-        }
-    }
-
-    /// The user's own choice; the system setting counts as well.
     pub(super) fn motion_enabled(&self) -> bool {
         !self.pause.is_active()
     }
 
-    /// Follow the pause button and the system setting in all drawings.
     pub(super) fn sync_motion(&self) {
         let (allowed, enabled) = (animations_enabled(), self.motion_enabled());
-        self.set_class("reduced-motion", !allowed);
+        set_css_class(&self.widget, "reduced-motion", !allowed);
         self.pause.set_sensitive(allowed);
         let text = match (allowed, enabled) {
             (false, _) => "Animations disabled by system preference",
@@ -102,11 +90,10 @@ impl Shell {
 
     pub(super) fn set_narrow(&self, narrow: bool) {
         self.narrow.set(narrow);
-        self.set_class("mx4-compact", narrow);
+        set_css_class(&self.widget, "mx4-compact", narrow);
         self.heading
             .set_max_width_chars(if narrow { 12 } else { 30 });
         self.home.set_narrow(narrow);
-        // The menu has them too.
         for button in &self.utility_buttons {
             button.set_visible(!narrow);
         }

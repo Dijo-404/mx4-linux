@@ -1,6 +1,3 @@
-//! Choosing the application whose assignments are shown: a bar below the header when narrow, and
-//! a group in the header otherwise.
-
 use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 
@@ -14,15 +11,10 @@ use crate::window::Window;
 use super::{Shell, with_window};
 
 pub(super) struct ContextBar {
-    /// Below the header.
     pub bar: gtk::Revealer,
-    /// In the header.
     pub header: gtk::Revealer,
-    /// The dropdowns of both, which show the same.
     pub dropdowns: [gtk::DropDown; 2],
-    /// The applications they offer after General.
     applications: RefCell<Vec<String>>,
-    /// The program, not the user, changes the selection.
     updating: Cell<bool>,
 }
 
@@ -63,11 +55,9 @@ impl ContextBar {
 }
 
 impl Shell {
-    /// Offer the applications that have an active profile, and name the profile in use.
     pub fn update_context(&self) {
         let config = self.controller.config();
         let active = config.as_ref().and_then(|c| c.active_profiles.as_ref());
-        // Without an active profile, edits for an application would land in General.
         let mut applications: Vec<_> = active
             .into_iter()
             .flat_map(|active| active.keys())
@@ -101,7 +91,6 @@ impl Shell {
         self.context.applications.replace(applications);
     }
 
-    /// The user chose another context.
     pub(super) fn context_changed(&self, dropdown: &gtk::DropDown) {
         if self.context.updating.get() {
             return;
@@ -125,7 +114,6 @@ impl Shell {
         }
     }
 
-    /// Contexts apply only while an awake mouse is on the screen.
     pub(super) fn sync_context_reveal(&self) {
         let shown = self.window().is_some_and(|window| {
             let route = window.route();

@@ -1,5 +1,3 @@
-//! The page in place of the workspace while there is no awake mouse.
-
 use std::path::Path;
 use std::rc::Rc;
 
@@ -15,19 +13,15 @@ use super::{Shell, with_window};
 const DOCS_URL: &str =
     "https://github.com/Dijo-404/mx4-linux/blob/main/docs/install.md#device-access";
 
-/// Why there is nothing to configure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disconnected {
     Missing,
-    /// The device node may not be opened.
     Denied,
     Offline,
 }
 
-/// Dropping it stops the picture.
 pub(super) struct ConnectPage {
     pub picture: ModelPicture,
-    /// Turns when the window is narrow.
     pub body: gtk::Box,
 }
 
@@ -47,7 +41,6 @@ struct Text {
 }
 
 impl Disconnected {
-    /// `mouse` is the name of the shown one.
     fn text(self, mouse: Option<String>) -> Text {
         match self {
             Self::Missing => Text {
@@ -108,8 +101,6 @@ impl Disconnected {
     }
 }
 
-/// The script that grants access, beside the program in a source checkout and in an installed
-/// release; otherwise the documentation.
 fn access_script() -> String {
     let program = std::env::current_exe().unwrap_or_default();
     let mut directories = program.ancestors().map(Path::to_owned);
@@ -124,9 +115,6 @@ impl Shell {
         self.connect.borrow().clone()
     }
 
-    /// Put the page into `controls`. `diagnostics` appear under Details.
-    ///
-    /// It keeps the language of the home card: a live model, a status line and the next steps.
     pub fn build_connect_page(&self, reason: Disconnected, diagnostics: &str) {
         let current = self.window().and_then(|window| window.current());
         let text = reason.text(current.map(|device| device.name.clone()));
@@ -183,7 +171,7 @@ impl Shell {
                 .build();
             let marker = label(&format!("[{}]", index + 1), Some("mx4-nav-marker"));
             marker.set_valign(gtk::Align::Start);
-            marker.set_margin_top(2); // Optical baseline with the larger step title.
+            marker.set_margin_top(2);
             row.append(&marker);
             let copy = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
@@ -192,7 +180,6 @@ impl Shell {
                 .build();
             copy.append(&label(step, Some("heading")));
             let detail = label(detail, Some("mx4-subtle"));
-            // The command must be copyable into a terminal.
             detail.set_selectable(reason == Disconnected::Denied && index == 0);
             copy.append(&detail);
             row.append(&copy);

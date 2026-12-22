@@ -1,8 +1,5 @@
-//! The switches and choices of the pages that are saved in `desktop.json` at once.
-
 use mx4_core::config::{Appearance, Config, HapticSource};
 
-/// One changed preference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preference {
     Appearance(Appearance),

@@ -1,5 +1,3 @@
-//! Files compiled into the binary.
-
 use std::sync::LazyLock;
 
 use mx4_core::{gltf::SurfaceAnchors, mouse_motion::Orbit};
@@ -7,14 +5,8 @@ use serde_json::Value;
 
 pub const STYLESHEET: &str = include_str!("../assets/reference.css");
 pub const APP_ICON: &[u8] = include_bytes!("../icons/io.github.mx4linux.Control.svg");
-/// JetBrains Mono, regular and bold.
-pub const FONTS: [&[u8]; 2] = [
-    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
-];
 pub const MODEL: &[u8] = include_bytes!("../assets/mouse/model.glb");
 
-// The `expect`s below read constants of this binary; the tests cover them.
 pub static ANCHORS: LazyLock<SurfaceAnchors> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../assets/mouse/surface-anchors.json"))
         .expect("surface-anchors.json is valid")
@@ -22,7 +14,6 @@ pub static ANCHORS: LazyLock<SurfaceAnchors> = LazyLock::new(|| {
 pub static ORBIT: LazyLock<Orbit> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../assets/mouse/orbit.json")).expect("orbit.json is valid")
 });
-/// Picture names of one turn of the scroll wheel, in order.
 pub static WHEEL_TIMELINE: LazyLock<Vec<String>> = LazyLock::new(|| {
     let manifest: Value = serde_json::from_str(include_str!("../assets/mouse/manifest.json"))
         .expect("manifest.json is valid");
@@ -31,7 +22,6 @@ pub static WHEEL_TIMELINE: LazyLock<Vec<String>> = LazyLock::new(|| {
     names.map(str::to_owned).collect()
 });
 
-/// The file of a baked mouse picture, for example `overview.png`.
 pub fn picture(name: &str) -> Option<&'static [u8]> {
     let found = PICTURES.iter().find(|(known, _)| *known == name);
     found.map(|(_, data)| *data)

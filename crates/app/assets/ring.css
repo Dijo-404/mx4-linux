@@ -1,10 +1,7 @@
-/* The Actions Ring overlay. */
 window.mx4-ring {
     background: transparent; box-shadow: none;
     font-family: "Berkeley Mono", "JetBrains Mono", "IBM Plex Mono", "Adwaita Mono", monospace;
 }
-/* White faces with dark icons; the hovered face turns dark.
-   Colors are the only state change, so circles never move. */
 .mx4-ring button.ring-action {
     background: #fbfbfc; color: #26262e;
     border: none; border-radius: 9999px; padding: 0;
@@ -19,7 +16,6 @@ window.mx4-ring {
     background: none; border: none; box-shadow: none; padding: 0;
     min-width: 0; min-height: 0; border-radius: 9999px;
 }
-/* Red while releasing or clicking would choose nothing. */
 .mx4-ring .ring-dot {
     background: #b3c1f5; color: #26262e; border-radius: 9999px;
     box-shadow: 0 1px 2px rgba(0,0,0,.3);
@@ -33,7 +29,6 @@ window.mx4-ring {
     box-shadow: 0 1px 3px rgba(0,0,0,.3);
 }
 
-/* The ring diagram of the editor. */
 .mx4-ring-preview {
     font-family: "Berkeley Mono", "JetBrains Mono", "IBM Plex Mono", "Adwaita Mono", monospace;
 }
@@ -55,22 +50,18 @@ window.mx4-ring {
 .mx4-ring-preview button.preview-ring-action:hover > image {
     transform: scale(1.12);
 }
-/* Like the main window's mouse callouts: a light fill and a focus-blue border. */
 .mx4-ring-preview button.preview-ring-action.selected {
     background: #f1eeee; color: #201d1d; border-color: #77acdf;
 }
 .mx4-ring-preview button.preview-ring-action:focus-visible {
     outline: 2px solid #77acdf; outline-offset: 3px;
 }
-/* Captions are quiet text beside their face; only the edited one gets a pill,
- * bordered in the same blue as the selected face and the main window's callouts. */
 .mx4-ring-preview label.preview-ring-label {
     background: transparent; color: #b9b5b5;
     border: 1px solid transparent; border-radius: 9999px;
     padding: 2px 8px; font-size: 12px;
     transition: color 120ms ease-out, background-color 120ms ease-out, border-color 140ms ease-out;
 }
-/* Each caption is its face's next sibling, so hover/focus lifts the matching name. */
 .mx4-ring-preview button.preview-ring-action:hover + label.preview-ring-label,
 .mx4-ring-preview button.preview-ring-action:focus-visible + label.preview-ring-label {
     color: #fdfcfc;
