@@ -579,6 +579,25 @@ fn one_wrong_or_lost_pairing_reply_does_not_hide_the_mouse() {
         let (devices, diagnostics) = scan(&sim);
         assert_eq!((devices.len(), diagnostics), (1, vec![]));
     }
+    // While it sleeps, the receiver's record is the only source of its name.
+    for fault in [Fault::Meanwhile(foreign), Fault::LoseRequest] {
+        let sim = Sim::new(Bolt);
+        sim.lock().asleep = Some(Sleep::Refused(9));
+        sim.lock().fail(0x83B5, 0x60 + SLOT, 0, 1, fault);
+        let (devices, diagnostics) = scan(&sim);
+        assert_eq!((devices.len(), diagnostics), (1, vec![]));
+        assert!(!devices[0].online());
+    }
+    let sim = Sim::new(Bolt);
+    sim.lock().asleep = Some(Sleep::Refused(9));
+    sim.lock()
+        .fail(0x83B5, 0x60 + SLOT, 0, 2, Fault::LoseRequest);
+    let (devices, diagnostics) = scan(&sim);
+    assert!(devices.is_empty());
+    assert_eq!(
+        diagnostics[0].message,
+        "The mouse in slot 2 did not report its name; wake it and scan again"
+    );
 }
 
 #[test]
