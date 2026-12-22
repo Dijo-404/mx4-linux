@@ -4,7 +4,7 @@ use gtk::pango;
 use gtk::prelude::*;
 
 use crate::mouse_view::ModelPicture;
-use crate::setup_cli::MOUSE_ACCESS_COMMAND;
+use crate::setup_cli::mouse_access_command;
 use crate::widgets::{self, button, label};
 use crate::window::Window;
 
@@ -64,7 +64,7 @@ impl Disconnected {
                 status: "Device access denied".to_owned(),
                 token: "○ no access",
                 steps: [
-                    ("Install access", MOUSE_ACCESS_COMMAND.to_owned()),
+                    ("Install access", mouse_access_command()),
                     (
                         "Reconnect",
                         "Replug the receiver or toggle Bluetooth so the rule applies.".to_owned(),

@@ -2,6 +2,7 @@ use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use tempfile::TempDir;
 
@@ -40,7 +41,11 @@ const FAKES: [(&str, &str); 7] = [
     ),
 ];
 
+// A program just written cannot start while the child of another test still holds its file open.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 struct Computer {
+    _turn: MutexGuard<'static, ()>,
     directory: TempDir,
     home: PathBuf,
     app: PathBuf,
@@ -54,10 +59,12 @@ impl Computer {
         // SAFETY: geteuid takes no arguments and cannot fail.
         let user = unsafe { libc::geteuid() };
         assert_ne!(user, 0, "root would change this system");
+        let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let home = directory.path().join("home with spaces");
         let data = home.join(".local/share");
         let computer = Self {
+            _turn: turn,
             app: data.join("mx4-linux/app"),
             unit: home.join(".config/systemd/user/mx4-linux.service"),
             link: home.join(".local/bin/mx4-linux"),
@@ -584,10 +591,54 @@ fn the_launcher_is_added_without_a_user_session() {
     let mut desktop = computer.installed_program(&computer.app);
     let (code, output) = run(desktop.args(["desktop", "--autostart"]));
     assert_eq!(code, Some(1), "{output}");
-    assert!(output.contains("systemctl failed"), "{output}");
+    assert!(
+        output.contains(
+            "The launcher was added, but the login service could not be enabled: systemctl failed"
+        ),
+        "{output}"
+    );
     assert!(computer.launcher.exists());
     let update = &mut computer.command(computer.app.join("bin/mx4-linux"));
     succeeds(update.args(["setup", "desktop"]));
+}
+
+#[test]
+fn links_to_the_launcher_and_the_service_are_kept() {
+    let computer = Computer::new();
+    let dotfiles = computer.home.join("dotfiles");
+    fs::create_dir(&dotfiles).unwrap();
+    for path in [&computer.unit, &computer.launcher] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        symlink(dotfiles.join(path.file_name().unwrap()), path).unwrap();
+    }
+    let mut desktop = computer.installed_program(&computer.app);
+    succeeds(desktop.args(["desktop", "--autostart"]));
+    for path in [&computer.unit, &computer.launcher] {
+        assert!(path.is_symlink());
+        let target = dotfiles.join(path.file_name().unwrap());
+        assert!(text(target).contains("/bin/mx4-linux\""));
+    }
+}
+
+#[test]
+fn the_access_command_starts_this_program() {
+    let computer = Computer::new();
+    computer.installed_program(&computer.app);
+    let program = computer.app.join("bin/mx4-linux");
+    let shows = |command: &str| {
+        let output = succeeds(computer.command(&program).args(["doctor", "--json"]));
+        assert!(
+            output.contains(&format!("Run {command} setup mouse-access,")),
+            "{output}"
+        );
+    };
+    let full = format!("'{}'", program.display());
+    computer.fake("mx4-linux", "");
+    shows(&full);
+    let on_path = computer.path("fakes/mx4-linux");
+    fs::remove_file(&on_path).unwrap();
+    symlink(&program, &on_path).unwrap();
+    shows("mx4-linux");
 }
 
 #[test]
@@ -633,6 +684,14 @@ fn access_is_only_printed_in_a_dry_run_and_else_given_through_sudo() {
         computer.log(),
         format!("sudo -- {PROGRAM} setup keyboard-access\n")
     );
+    if !Path::new("/etc/udev/rules.d/70-mx4-linux.rules").exists() {
+        fs::write(computer.path("log"), "").unwrap();
+        setup(&["mouse-access"]);
+        assert_eq!(
+            computer.log(),
+            format!("sudo -- {PROGRAM} setup mouse-access\n")
+        );
+    }
 }
 
 #[test]
@@ -641,7 +700,10 @@ fn wtype_is_built_from_the_expected_source_only() {
     for name in ["ninja", "pkg-config", "cc", "wayland-scanner"] {
         computer.fake(name, "");
     }
-    computer.fake("curl", r#"for last; do :; done; echo source >"$last""#);
+    computer.fake(
+        "curl",
+        r#"for last; do :; done; echo source >"$last"; stat -c %a "${last%/*}" >>"$LOG""#,
+    );
     computer.fake("tar", r#"for last; do :; done; source="$last/wtype-d71be3a7b3f93b534a2823fd68cabd7ac2a02359"; mkdir "$source"; echo MIT >"$source/LICENSE""#);
     computer.fake(
         "meson",
@@ -655,6 +717,7 @@ fn wtype_is_built_from_the_expected_source_only() {
     let (code, output) = run(&mut wtype);
     assert_eq!(code, Some(1));
     assert!(output.contains("checksum failed"), "{output}");
+    assert_eq!(computer.log(), "700\n");
     assert!(!computer.app.join("bin/wtype").exists());
 
     let sum = "0e16ae99778082fa4c85a52b3a9222291b776c79dffb31085c275c2b5da11360";

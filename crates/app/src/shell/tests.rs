@@ -7,6 +7,7 @@ use super::*;
 use crate::controller::Host;
 use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
+use crate::setup_cli::mouse_access_command;
 use crate::testing::{application, gui, pump};
 use crate::window::Job;
 
@@ -313,9 +314,7 @@ fn disconnected_pages_explain_the_next_steps() {
             assert!(details.iter().all(|details| !details.is_expanded()));
             let copied: Vec<_> = all::<gtk::Label>(&shell.controls)
                 .into_iter()
-                .filter(|label| {
-                    label.is_selectable() && label.text() == "mx4-linux setup mouse-access"
-                })
+                .filter(|label| label.is_selectable() && label.text() == mouse_access_command())
                 .collect();
             assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
         }

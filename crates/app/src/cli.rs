@@ -32,7 +32,7 @@ use crate::{
     backend::Backend,
     desktop_cli,
     device_process::DeviceProcess,
-    setup_cli::{self, MOUSE_ACCESS_COMMAND},
+    setup_cli::{self, mouse_access_command},
 };
 
 const UDEV_RULES: [&str; 4] = [
@@ -471,7 +471,7 @@ fn doctor(root: &Path) -> Json {
         "logitech_nodes": nodes,
         "udev_rule": rule.map(|rule| format!("/{rule}")),
         "solaar_running": is_solaar_running(&root.join("proc")),
-        "permission_help": format!("Run {MOUSE_ACCESS_COMMAND}, then refresh the app."),
+        "permission_help": format!("Run {}, then refresh the app.", mouse_access_command()),
     })
 }
 
@@ -795,7 +795,7 @@ mod tests {
         assert!(text.contains("\n/dev/hidraw7 · Logitech USB Receiver · permission denied\n"));
         assert!(!text.contains("hidraw1"), "{text}");
         assert!(text.contains("Persistent access rule: not installed"));
-        assert!(text.contains("Run mx4-linux setup mouse-access, then refresh the app."));
+        assert!(text.contains(" setup mouse-access, then refresh the app."));
         assert!(text.contains("Solaar is running"));
 
         file(&root.join("dev/hidraw7"), b"")?;

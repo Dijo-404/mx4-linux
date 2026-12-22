@@ -88,7 +88,7 @@ pub(crate) fn atomic_write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 // `fs::canonicalize` fails for a dangling link, whose target must work as well.
-pub(crate) fn link_target(path: &Path) -> PathBuf {
+pub fn link_target(path: &Path) -> PathBuf {
     let mut target = path.to_path_buf();
     for _ in 0..40 {
         let Ok(next) = fs::read_link(&target) else {

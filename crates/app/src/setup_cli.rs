@@ -11,13 +11,11 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use gtk::glib;
-use mx4_core::{config::which, input::wtype_beside};
+use mx4_core::{config::which, input::wtype_beside, storage::link_target};
 use mx4_device::hidraw::{self, SYSTEM_CLASS};
 use tempfile::NamedTempFile;
 
 use crate::{assets::APP_ICON, cli::is_accessible};
-
-pub const MOUSE_ACCESS_COMMAND: &str = "mx4-linux setup mouse-access";
 
 const MOUSE_RULE_PATH: &str = "/etc/udev/rules.d/70-mx4-linux.rules";
 const MOUSE_RULE: &str = include_str!("../../../data/70-mx4-linux.rules");
@@ -39,6 +37,15 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 const WTYPE_COMMIT: &str = "d71be3a7b3f93b534a2823fd68cabd7ac2a02359";
 const WTYPE_SHA256: &str = "0e16ae99778082fa4c85a52b3a9222291b776c79dffb31085c275c2b5da11360";
+
+pub fn mouse_access_command() -> String {
+    let on_path = which("mx4-linux").and_then(|path| path.canonicalize().ok());
+    let program = match env::current_exe() {
+        Ok(program) if on_path.as_ref() != Some(&program) => glib::shell_quote(program),
+        _ => "mx4-linux".into(),
+    };
+    format!("{} setup mouse-access", program.display())
+}
 
 pub fn desktop(autostart: bool, remove_autostart: bool) -> Result<String> {
     let unit = glib::user_config_dir()
@@ -66,7 +73,7 @@ pub fn desktop(autostart: bool, remove_autostart: bool) -> Result<String> {
         );
         let start = format!("ExecStart=\"{}\" gui", program.replace('%', "%%"));
         let service = SERVICE.replace("ExecStart=mx4-linux gui", &start);
-        write(&unit, service.as_bytes(), 0o644)?;
+        write(&link_target(&unit), service.as_bytes(), 0o644)?;
         let _ = systemctl(&["daemon-reload"]);
     }
 
@@ -86,7 +93,7 @@ pub fn desktop(autostart: bool, remove_autostart: bool) -> Result<String> {
         &format!("Exec=\"{}\"", desktop_quoted(program)),
     );
     let path = data.join("applications/io.github.mx4linux.Control.desktop");
-    write(&path, launcher.as_bytes(), 0o644)?;
+    write(&link_target(&path), launcher.as_bytes(), 0o644)?;
 
     if !has_font(80) || !has_font(200) {
         let fonts = data.join("fonts");
@@ -105,7 +112,9 @@ pub fn desktop(autostart: bool, remove_autostart: bool) -> Result<String> {
 
     let mut output = format!("Launcher added for {program}\n");
     if autostart {
-        systemctl(&["enable", "--now", SERVICE_NAME])?;
+        systemctl(&["enable", "--now", SERVICE_NAME]).map_err(|error| {
+            anyhow!("The launcher was added, but the login service could not be enabled: {error}")
+        })?;
         let _ = writeln!(output, "Login autostart enabled: {}", unit.display());
     }
     Ok(output)
@@ -115,9 +124,7 @@ pub fn mouse_access(dry_run: bool) -> Result<String> {
     let interfaces = hidraw::interfaces(Path::new(SYSTEM_CLASS));
     let interfaces: Vec<_> = interfaces.into_iter().map(|(path, _)| path).collect();
     if !dry_run && !is_root() {
-        let installed = fs::read(MOUSE_RULE_PATH).is_ok_and(|rule| rule == MOUSE_RULE.as_bytes());
-        let mut nodes = interfaces.iter().filter_map(|path| path.file_name());
-        if installed && nodes.all(|name| is_accessible(&Path::new("/dev").join(name))) {
+        if has_mouse_access(Path::new(MOUSE_RULE_PATH), &interfaces, Path::new("/dev")) {
             return Ok("Mouse access is already set up.\n".to_owned());
         }
         return as_root("mouse-access");
@@ -135,6 +142,12 @@ pub fn mouse_access(dry_run: bool) -> Result<String> {
         output += "Connect the receiver or Bluetooth mouse to apply device access.\n";
     }
     Ok(output)
+}
+
+fn has_mouse_access(rule: &Path, interfaces: &[PathBuf], dev: &Path) -> bool {
+    let mut nodes = interfaces.iter().filter_map(|path| path.file_name());
+    fs::read(rule).is_ok_and(|rule| rule == MOUSE_RULE.as_bytes())
+        && nodes.all(|name| is_accessible(&dev.join(name)))
 }
 
 pub fn keyboard_access(dry_run: bool) -> Result<String> {
@@ -178,7 +191,9 @@ pub fn wtype() -> Result<String> {
     run(Command::new("pkg-config").args(["--exists", "wayland-client", "wayland-cursor", "xkbcommon"]))
         .map_err(|_| anyhow!("Cannot build wtype: install Wayland and xkbcommon development packages, or your distribution's wtype package."))?;
 
-    let work = tempfile::tempdir()?;
+    let work = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()?;
     let archive = work.path().join("wtype.tar.gz");
     run(Command::new("curl")
         .args(["--fail", "--location", "--proto", "=https", "--tlsv1.2"])
@@ -330,4 +345,27 @@ fn write(path: &Path, content: &[u8], mode: u32) -> Result<()> {
         Ok(())
     };
     replace().map_err(|error| anyhow!("Cannot write {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_access_needs_the_current_rule_and_every_node() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let rule = folder.path().join("rule");
+        let interfaces = ["hidraw1", "hidraw2"].map(|name| Path::new(SYSTEM_CLASS).join(name));
+        let is_ready = || has_mouse_access(&rule, &interfaces, folder.path());
+        fs::write(folder.path().join("hidraw1"), "")?;
+        fs::write(folder.path().join("hidraw2"), "")?;
+        assert!(!is_ready());
+        fs::write(&rule, "an older rule")?;
+        assert!(!is_ready());
+        fs::write(&rule, MOUSE_RULE)?;
+        assert!(is_ready());
+        fs::remove_file(folder.path().join("hidraw2"))?;
+        assert!(!is_ready());
+        Ok(())
+    }
 }
