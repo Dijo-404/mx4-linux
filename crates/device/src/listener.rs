@@ -730,6 +730,11 @@ impl Listener {
                 (actual.flags ^ desired) & OWNED_BITS == 0 && actual.mapping == now.mapping,
                 "Device did not confirm reporting configuration for control {cid}"
             );
+            if !selection.controls.contains(&cid) {
+                // Another program may use it from now on. A failed write only leaves the older, longer
+                // record.
+                let _ = self.journal.forget(cid);
+            }
             self.snapshots.insert(
                 cid,
                 Snapshot {

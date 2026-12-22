@@ -864,6 +864,40 @@ fn a_deleted_journal_is_written_again_when_the_mouse_is_out_of_reach() {
 }
 
 #[test]
+fn a_damaged_journal_is_replaced_by_the_session_that_wrote_it() {
+    let damages: [fn(&Path); 2] = [
+        |file| fs::write(file, "").unwrap(),
+        |file| fs::set_permissions(file, Permissions::from_mode(0o000)).unwrap(),
+    ];
+    let request = json!({"controls": [83, 416], "thumb_wheel": true});
+    for damage in damages {
+        let sim = sim();
+        let before = state(&sim);
+        let mut session = Session::start(&sim, request.clone());
+        damage(&journal_file(session.journals.path()).unwrap());
+        session.stop();
+        assert_eq!(*session.restored(), true);
+        assert_eq!(state(&sim), before);
+        assert_eq!(session.journal(), None);
+
+        // Out of reach: the next start needs the whole record.
+        let mut session = Session::start(&sim, request.clone());
+        let written = session.journal();
+        damage(&journal_file(session.journals.path()).unwrap());
+        session.mouse(|state| state.unplugged = true);
+        assert_eq!(*session.restored(), false);
+        assert_eq!(session.journal(), written);
+
+        sim.lock().unplugged = false;
+        let mut session = Session::with_journals(&sim, request.clone(), session.journals);
+        session.stop();
+        assert_eq!(*session.restored(), true);
+        assert_eq!(state(&sim), before);
+        assert_eq!(session.journal(), None);
+    }
+}
+
+#[test]
 fn a_full_disk_at_the_stop_does_not_leave_the_buttons_diverted() {
     let sim = sim();
     let before = state(&sim);
@@ -1229,6 +1263,42 @@ fn configurations_divert_and_give_back_exactly_their_buttons() {
     assert_eq!(session.configured(), [1, 2, 3, 4, 5, 6]);
     assert_eq!(*session.restored(), true);
     assert_eq!(state(&sim), before);
+}
+
+#[test]
+fn a_button_given_back_during_the_session_belongs_to_the_next_program() {
+    let request = json!({"controls": [83, 86], "ring_button": null, "raw_xy": false});
+    for mapping in [86, 82] {
+        let sim = sim();
+        let native = flags(&sim, 83);
+        set(&sim, 86, 0, 86);
+        let mut session = Session::start(&sim, request.clone());
+        session.configure(1, &[83], None, false);
+        assert_eq!(session.configured(), [1]);
+        set(&sim, 86, 1, mapping);
+        session.wait(6000);
+        session.stop();
+        assert_eq!(*session.restored(), true, "{:?}", session.events);
+        assert_eq!((flags(&sim, 83), flags(&sim, 86)), (native, 1));
+        assert_eq!(session.journal(), None);
+    }
+
+    // Selected again it is recorded again, and its new owner is still noticed.
+    let sim = sim();
+    set(&sim, 86, 0, 86);
+    let mut session = Session::start(&sim, request);
+    let recorded = |session: &Session| {
+        let journal = session.journal().unwrap();
+        journal["controls"].as_array().unwrap().len()
+    };
+    for (id, controls, count) in [(1, &[83][..], 1), (2, &[83, 86], 2), (3, &[83], 1)] {
+        session.configure(id, controls, None, false);
+        assert_eq!(recorded(&session), count);
+    }
+    set(&sim, 86, 1, 82);
+    session.configure(4, &[83, 86], None, false);
+    session.assert_failed("Control 86 mapping changed", true);
+    assert_eq!(flags(&sim, 86), 1);
 }
 
 #[test]

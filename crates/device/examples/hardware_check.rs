@@ -973,17 +973,20 @@ impl Guide {
                 ensure!(now == value, "wrote {value} but the mouse has {now}");
                 Ok(())
             };
-            guide.step("scroll-ratchet to free spin", |guide| {
+            let free_spin = guide.step("scroll-ratchet to free spin", |guide| {
                 mode(guide, 1)?;
                 Ok(String::new())
             })?;
-            guide.step("SmartShift is refused in free spin", |guide| {
-                match guide.write(shift, None, &json!(25)) {
-                    Err(error) if error.to_string().contains("free spin") => Ok(String::new()),
-                    Err(error) => Err(error),
-                    Ok(()) => bail!("it was accepted"),
-                }
-            })?;
+            // A ratcheted wheel would rightly accept it.
+            if free_spin {
+                guide.step("SmartShift is refused in free spin", |guide| {
+                    match guide.write(shift, None, &json!(25)) {
+                        Err(error) if error.to_string().contains("free spin") => Ok(String::new()),
+                        Err(error) => Err(error),
+                        Ok(()) => bail!("it was accepted"),
+                    }
+                })?;
+            }
             let ratcheted = guide.step("scroll-ratchet to ratcheted", |guide| {
                 mode(guide, 2)?;
                 Ok(String::new())
@@ -1063,6 +1066,10 @@ impl Guide {
             native = Some(guide.owned_reporting()?);
             guide.listen()
         })?;
+        if native.is_none() {
+            // No session was started, so there is nothing to stop or compare.
+            return Ok(());
+        }
         if ready {
             self.press_everything(mouse)?;
             self.panel_motion()?;

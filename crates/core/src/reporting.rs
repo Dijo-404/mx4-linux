@@ -122,7 +122,7 @@ impl Control {
 pub struct Ownership {
     stable_id: String,
     path: PathBuf,
-    /// The last record, in case the file is deleted while the buttons are diverted.
+    /// The last record, in case the file is deleted or damaged while the buttons are diverted.
     written: RefCell<Option<Record>>,
     _lock: FileLock,
 }
@@ -143,9 +143,13 @@ impl Ownership {
         &self.stable_id
     }
 
-    /// The unfinished record, if there is one. A damaged record is an error and stays as it is.
+    /// The unfinished record, if there is one. A damaged record is an error and stays as it is,
+    /// unless this value wrote it and so still knows its content.
     pub fn read(&self) -> Result<Option<Record>> {
-        Ok(self.stored()?.or_else(|| self.written.borrow().clone()))
+        match &*self.written.borrow() {
+            Some(record) => Ok(Some(record.clone())),
+            None => self.stored(),
+        }
     }
 
     fn stored(&self) -> Result<Option<Record>> {
@@ -205,9 +209,19 @@ impl Ownership {
         self.write(record)
     }
 
+    /// Drop a control once the mouse confirmed that it is given back.
+    pub fn forget(&self, cid: u16) -> Result<()> {
+        let Some(mut record) = self.read()? else {
+            return Ok(());
+        };
+        record.controls.retain(|control| control.cid != cid);
+        self.write(record)
+    }
+
     /// A record that is already stored needs no space on a full disk.
     fn write(&self, record: Record) -> Result<()> {
-        if self.stored()?.as_ref() != Some(&record) {
+        // Every caller has just read the record, so only a known one can be unreadable here.
+        if self.stored().ok().flatten().as_ref() != Some(&record) {
             // The whole directory may have been deleted.
             storage::create_dir(self.path.parent().unwrap_or(Path::new(".")))?;
             storage::atomic_json(&self.path, &record)?;
@@ -216,7 +230,7 @@ impl Ownership {
         Ok(())
     }
 
-    /// Store the record again if its file was deleted, because it outlives this value.
+    /// Store the record again if its file was deleted or damaged, because it outlives this value.
     pub fn keep(&self) -> Result<()> {
         self.read()?.map_or(Ok(()), |record| self.write(record))
     }

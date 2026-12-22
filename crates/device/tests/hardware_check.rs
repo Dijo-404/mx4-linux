@@ -394,6 +394,39 @@ fn one_lost_reply_at_the_end_is_no_changed_setting() -> Result<()> {
 }
 
 #[test]
+fn a_failed_step_does_not_blame_the_mouse_for_what_depends_on_it() -> Result<()> {
+    let losses: [(fn(&mut State), _, _); 3] = [
+        (
+            |state| state.fail(0x2111, 0x20, 0, 1, Fault::LoseRequest),
+            "FAIL  scroll-ratchet to free spin",
+            "SmartShift is refused in free spin",
+        ),
+        (
+            |state| state.fail(0x2111, 0x10, 10, 1, Fault::LoseReply),
+            "FAIL  scroll-ratchet to free spin",
+            "SmartShift is refused in free spin",
+        ),
+        (
+            |state| state.fail(0x1B04, 0x20, 84, 1, Fault::LoseReply),
+            "FAIL  Listen to the buttons",
+            "Stop listening",
+        ),
+    ];
+    for (lose, failed, skipped) in losses {
+        let sim = Sim::new(Bolt);
+        lose(&mut sim.lock());
+        let outcome = check(&sim, false, None)?;
+        let screen = &outcome.screen;
+        assert!(screen.contains(failed), "{screen}");
+        assert!(!screen.contains(skipped), "{screen}");
+        assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+        assert_eq!(outcome.after, outcome.before, "{screen}");
+        assert!(!outcome.journal_left, "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_threshold_is_put_back_although_the_wheel_is_in_free_spin() -> Result<()> {
     // The writes: free spin, ratcheted, another threshold, and the old one, which is lost.
     for (lost, commands) in [(1, 0), (99, 1)] {
