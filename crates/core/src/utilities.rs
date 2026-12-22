@@ -150,6 +150,13 @@ fn clipboard_process(
         }
         let mut chunk = [0; 8192];
         loop {
+            if input.is_none() && output.is_none() {
+                match child.try_wait().context(FAILED)? {
+                    Some(status) if status.success() => return Ok(()),
+                    Some(_) => bail!("Clipboard helper failed."),
+                    None => {}
+                }
+            }
             guard.check()?;
             ensure!(Instant::now() < finish, "Clipboard helper timed out.");
             let mut moved = 0;
@@ -177,13 +184,6 @@ fn clipboard_process(
                     output = None;
                 }
                 moved += length;
-            }
-            if input.is_none() && output.is_none() {
-                match child.try_wait().context(FAILED)? {
-                    Some(status) if status.success() => return Ok(()),
-                    Some(_) => bail!("Clipboard helper failed."),
-                    None => {}
-                }
             }
             if moved == 0 {
                 thread::sleep(POLL);
@@ -751,6 +751,28 @@ mod tests {
         assert!(alive(pid));
         // SAFETY: a signal to the `sleep` that this test started.
         unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+
+    #[test]
+    fn a_cancel_after_a_successful_exit_leaves_the_clipboard_owner() {
+        let directory = tempfile::tempdir().unwrap();
+        let [owner, leader] = ["owner", "leader"].map(|name| directory.path().join(name));
+        let script = format!(
+            "sleep 30 & echo $! > {}; echo $$ > {1}.new; mv {1}.new {1}",
+            owner.display(),
+            leader.display()
+        );
+        let cancelled = || leader.exists() && !alive(written_pid(&leader));
+        let guard = Guard::new(&cancelled, Duration::from_secs(60));
+        let result = clipboard_process(Path::new("sh"), &["-c", &script], &guard, None, 0);
+        let owner = written_pid(&owner);
+        let survived = alive(owner);
+        if survived {
+            // SAFETY: a signal to the `sleep` that this test started.
+            unsafe { libc::kill(owner, libc::SIGKILL) };
+        }
+        result.unwrap();
+        assert!(survived);
     }
 
     #[test]
