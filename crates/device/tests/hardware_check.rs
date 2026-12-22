@@ -185,6 +185,7 @@ fn check_in(
             signals.into(),
             screen.clone(),
         );
+        guide.proc = Some(journals.join("proc"));
         let passed = guide.run(read_only);
         done.store(true, Ordering::Relaxed);
         user.join().expect("simulated user")?;
@@ -445,6 +446,149 @@ fn buttons_that_are_not_given_back_are_tried_again_and_then_named() -> Result<()
     let (_, summary) = outcome.screen.split_once("===== Summary").expect("summary");
     assert!(summary.contains(warning), "{summary}");
     assert!(summary.contains("NOT COMPARED"), "{summary}");
+    let unknown = "NOT CHECKED  smart-shift: the mouse does not answer; it stored [0, 18]";
+    assert!(summary.contains(unknown), "{summary}");
+    assert!(!summary.contains("NOT EXACTLY AS BEFORE"), "{summary}");
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_while_the_mouse_is_off_asks_to_switch_it_on() -> Result<()> {
+    for connection in [Bolt, Bluetooth] {
+        let sim = Sim::new(connection);
+        sim.lock().mouse.dpi = 2400;
+        sim.lock().forget = |mouse| mouse.dpi = mouse.dpi_default;
+        let twists = [
+            Twist {
+                line: "Switch the mouse ON",
+                action: |_| {},
+                keys: "",
+                ctrl_c: true,
+            },
+            answer("Not everything is back yet", wake, "\n"),
+        ];
+        let outcome = check(&sim, false, twists)?;
+        let screen = &outcome.screen;
+        assert!(screen.contains("Putting everything back..."), "{screen}");
+        assert!(screen.contains("STOPPED: Interrupted"), "{screen}");
+        assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+        assert_eq!(outcome.after, outcome.before, "{screen}");
+        assert!(!outcome.journal_left, "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_session_that_dies_while_the_mouse_is_switched_off_is_a_failure() -> Result<()> {
+    // The mouse comes back and rejects the first or a later diversion.
+    let actions: [fn(&mut State); 2] = [
+        |state| {
+            state.fail(0x1B04, 0x30, 0, 1, Fault::Reject(5));
+            wake(state);
+        },
+        |state| {
+            state.fail(0x1B04, 0x30, 3, 1, Fault::Reject(5));
+            wake(state);
+        },
+    ];
+    for action in actions {
+        let sim = Sim::new(Bolt);
+        let outcome = check(&sim, false, [answer("Switch the mouse OFF", action, "")])?;
+        let screen = &outcome.screen;
+        let line = "FAIL  Switching off is noticed: the session ended: The mouse rejected";
+        assert!(screen.contains(line), "{screen}");
+        assert!(!outcome.passed);
+        assert_eq!(outcome.after, outcome.before, "{screen}");
+        assert!(!outcome.journal_left, "{screen}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rejected_pulses_while_listening_are_reported() -> Result<()> {
+    let sim = Sim::new(Bolt);
+    let twist = answer(
+        "PASS  Listen to the buttons",
+        |state| state.fail(0x19B0, 0x40, 0, 99, Fault::Reject(5)),
+        "",
+    );
+    let outcome = check(&sim, false, [twist])?;
+    let screen = &outcome.screen;
+    let line = "FAIL  Pulses while listening: Haptic feedback is unavailable.";
+    assert!(screen.contains(line), "{screen}");
+    assert!(screen.contains("PASS  Every button reports"), "{screen}");
+    assert!(screen.contains("RESULT: 1 failed"), "{screen}");
+
+    // The user has turned haptics off.
+    let sim = Sim::new(Bolt);
+    sim.lock().mouse.haptic[..2].copy_from_slice(&[0, 30]);
+    let outcome = check(&sim, false, None)?;
+    let screen = &outcome.screen;
+    let line = "NOTE  Pulses while listening: Haptic feedback is unavailable.";
+    assert!(screen.contains(line), "{screen}");
+    assert!(outcome.passed, "{screen}");
+    Ok(())
+}
+
+/// The program that a process runs, as `/proc` shows it.
+fn process(proc: &Path, command: &[&str]) -> io::Result<()> {
+    fs::create_dir_all(proc.join("1"))?;
+    fs::write(proc.join("1/cmdline"), command.join("\0") + "\0")
+}
+
+#[test]
+fn only_a_program_that_uses_the_mouse_counts_as_one() -> Result<()> {
+    let proc = tempfile::tempdir()?;
+    let module = "mx4_linux.event_worker";
+    for (command, expected) in [
+        (&["code", "/home/me/mx4-linux"][..], None),
+        (&["vim", "/x/src/mx4_linux"], None),
+        (&["nvim", "/src/solaar"], None),
+        (&["python3", "/x/tool.py", "/src/solaar"], None),
+        (
+            &["/x/.venv/bin/python", "/x/.venv/bin/mx4-linux", "gui"],
+            Some("MX4 Linux"),
+        ),
+        (&["python3", "-m", "mx4_linux", "gui"], Some("MX4 Linux")),
+        (&["/usr/bin/python3.14", "-m", module], Some("MX4 Linux")),
+        (&["/usr/bin/mx4-linux", "device"], Some("MX4 Linux")),
+        (
+            &["/usr/bin/python3", "-sP", "/usr/bin/solaar"],
+            Some("Solaar"),
+        ),
+    ] {
+        process(proc.path(), command)?;
+        let found: Vec<_> = hardware_check::running(proc.path()).into_iter().collect();
+        assert_eq!(found, Vec::from_iter(expected), "{command:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn nothing_is_changed_while_the_installed_service_runs() -> Result<()> {
+    let journals = tempfile::tempdir()?;
+    let proc = journals.path().join("proc");
+    process(&proc, &["python", "-m", "mx4_linux.event_worker"])?;
+    let sim = Sim::new(Bolt);
+    let outcome = check_in(journals.path(), &sim, false, None)?;
+    let screen = &outcome.screen;
+    assert!(!outcome.passed);
+    assert!(sim.writes().is_empty(), "{screen}");
+    let still =
+        "MX4 Linux is still running and uses the mouse too. Closing the window is not enough.";
+    assert_eq!(screen.matches(still).count(), 1, "{screen}");
+    let stopped = "STOPPED: MX4 Linux is still running; stop it and start this check again";
+    assert!(screen.contains(stopped), "{screen}");
+    assert!(!screen.contains("Start the installed version again"));
+
+    // Reading does not disturb it much, and Solaar may be needed for something else.
+    let outcome = check_in(journals.path(), &sim, true, None)?;
+    assert!(outcome.passed, "{}", outcome.screen);
+    process(&proc, &["python", "/usr/bin/solaar"])?;
+    let outcome = check_in(journals.path(), &sim, false, None)?;
+    let note = "NOTE  Solaar was running during the test";
+    assert!(outcome.passed, "{}", outcome.screen);
+    assert!(outcome.screen.contains(note), "{}", outcome.screen);
     Ok(())
 }
 
@@ -539,10 +683,15 @@ fn a_mouse_that_does_not_answer_yet_is_waited_for() -> Result<()> {
         (Bolt, "Next: every setting is changed"),
         (Bolt, "Next: the buttons report"),
         (Bluetooth, "Next: the buttons report"),
+        (Bolt, "Put your hand on the mouse"),
+        (Bluetooth, "Put your hand on the mouse"),
+        (Bolt, "Did you feel it?"),
+        (Bluetooth, "Did you feel it?"),
     ] {
         let sim = Sim::new(connection);
+        let keys = if line.ends_with('?') { "y\n" } else { "\n" };
         let twists = [
-            answer(line, |state| state.sleep(Sleep::Refused(9)), "\n"),
+            answer(line, |state| state.sleep(Sleep::Refused(9)), keys),
             answer("Move the mouse to wake it", wake, "\n"),
         ];
         let outcome = check(&sim, false, twists)?;

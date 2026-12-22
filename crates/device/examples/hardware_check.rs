@@ -217,7 +217,7 @@ pub struct Guide {
     screen: Box<dyn Write>,
     log: Option<PathBuf>,
     /// Where running programs are looked up.
-    proc: Option<PathBuf>,
+    pub proc: Option<PathBuf>,
     /// The user was asked to stop the installed version.
     service_stopped: bool,
     summary: Vec<String>,
@@ -278,12 +278,16 @@ impl Guide {
             "Each setting is changed for a moment and then put back. Ctrl+C stops at any time and puts everything back."
         });
         let result = self.steps(read_only);
+        if result.is_err() && !self.before.is_null() {
+            // A mouse that does not answer makes this slow.
+            self.say("Putting everything back...");
+        }
         // Always: end the session, put back what is left and look once more.
         self.engine.stop();
         self.take_events();
         // An older journal is no reason to change anything in a run that only reads.
         if !read_only {
-            self.restore_rest(result.is_ok());
+            self.restore_rest();
             self.restore_stored();
         }
         let before = self.before.clone();
@@ -325,7 +329,7 @@ impl Guide {
     }
 
     fn steps(&mut self, read_only: bool) -> Result<()> {
-        self.other_programs()?;
+        self.other_programs(read_only)?;
         let mouse = self.find_mouse()?;
         self.inspect(&mouse)?;
         if read_only {
@@ -564,11 +568,13 @@ impl Guide {
     fn restore_stored(&mut self) {
         for (setting, feature, old) in std::mem::take(&mut self.stored) {
             if let Err(error) = self.write_stored(feature, old) {
+                let name = setting.name();
                 self.failed += 1;
-                self.summary.push(format!(
-                    "NOT EXACTLY AS BEFORE  {}: the mouse stored {old:?}: {error}",
-                    setting.name()
-                ));
+                self.summary.push(if self.device().is_ok() {
+                    format!("NOT EXACTLY AS BEFORE  {name}: the mouse stored {old:?}: {error}")
+                } else {
+                    format!("NOT CHECKED  {name}: the mouse does not answer; it stored {old:?}")
+                });
             }
         }
     }
@@ -696,7 +702,17 @@ impl Guide {
     }
 
     /// Give back the buttons and put back every setting, also those that the mouse has lost.
-    fn restore_rest(&mut self, mut may_ask: bool) {
+    fn restore_rest(&mut self) {
+        // A Ctrl+C has done its work; the next one ends the questions below.
+        if self
+            .engine
+            .wait([self.signals.as_fd()], Some(Duration::ZERO))
+            .is_ok_and(|[ready]| ready)
+            && let Ok(signals) = self.signals.try_clone()
+        {
+            let _ = File::from(signals).read(&mut [0; 128]);
+        }
+        let mut may_ask = true;
         // Without a start there is nothing to compare with, and nothing was changed.
         let mut compared = self.before.is_null();
         for attempt in 1..=5 {
@@ -773,7 +789,7 @@ impl Guide {
     // The steps
 
     /// Two programs that talk to the mouse at the same time disturb each other.
-    fn other_programs(&mut self) -> Result<()> {
+    fn other_programs(&mut self, read_only: bool) -> Result<()> {
         let Some(proc) = self.proc.clone() else {
             return Ok(());
         };
@@ -782,15 +798,24 @@ impl Guide {
             if running.is_empty() {
                 return Ok(());
             }
-            self.service_stopped |= running.contains("MX4 Linux");
+            let service = running.contains("MX4 Linux");
+            if attempt == 3 && service && !read_only {
+                self.service_stopped = false;
+                bail!("MX4 Linux is still running; stop it and start this check again");
+            }
+            self.service_stopped |= service;
             let names = running.into_iter().collect::<Vec<_>>().join(" and ");
             if attempt == 3 {
                 self.summary
                     .push(format!("NOTE  {names} was running during the test"));
                 return Ok(());
             }
+            let (state, hint) = match attempt {
+                1 => ("is running", ""),
+                _ => ("is still running", " Closing the window is not enough."),
+            };
             self.ask(&format!(
-                "{names} is running and uses the mouse too. In another terminal run\n    \
+                "{names} {state} and uses the mouse too.{hint} In another terminal run\n    \
                  systemctl --user stop mx4-linux.service\n\
                  and quit Solaar if you use it (also its tray icon). Then press [Enter].",
             ))?;
@@ -1005,8 +1030,10 @@ impl Guide {
                 let now = guide.read(Setting::HapticLevel, None)?;
                 ensure!(now == loud, "wrote {loud} but the mouse has {now}");
                 guide.ask("Put your hand on the mouse and press [Enter] to feel a pulse.")?;
+                guide.awake()?;
                 guide.write(Setting::HapticPlay, None, &waveform)?;
                 guide.confirm("Did you feel it?")?;
+                guide.awake()?;
                 Ok(format!("0, then {loud}; you felt the pulse"))
             })
         })?;
@@ -1024,14 +1051,14 @@ impl Guide {
             guide.listen()
         })?;
         if ready {
-            self.press_everything()?;
+            self.press_everything(mouse)?;
             self.panel_motion()?;
             self.thumb_wheel()?;
             self.step("Change a setting while listening", |guide| {
                 guide.request(json!({"op": "battery"}))?;
                 guide.change(mouse, Setting::Dpi)
             })?;
-            self.off_and_on()?;
+            self.off_and_on(mouse["number"] == DIRECT)?;
         }
         self.step("Stop listening", |guide| {
             guide.engine.stop();
@@ -1099,16 +1126,21 @@ impl Guide {
         ))
     }
 
-    fn press_everything(&mut self) -> Result<()> {
+    fn press_everything(&mut self, mouse: &Json) -> Result<()> {
         self.instruct(
-            "Press and release each of these once, in any order. You have 60 seconds ([Enter] skips the rest):",
+            "Press and release each of these once, in any order. The mouse may pulse at each press. You have 60 seconds ([Enter] skips the rest):",
         )?;
         for (_, name) in BUTTONS {
             self.say(&format!("    - {name}"));
         }
         let mut pressed = BTreeSet::new();
         let mut missing: Vec<_> = BUTTONS.to_vec();
+        // The last word about the pulses; nothing is said while they work.
+        let mut pulses = None;
         let result = self.wait_for(|guide, event| {
+            if event["source"] == "haptic" {
+                pulses = Some(text(&event["message"]));
+            }
             if event["type"] != "button" {
                 return false;
             }
@@ -1133,6 +1165,20 @@ impl Guide {
             result?.done(format_args!("not seen: {}", names.join(", ")))?;
             Ok(String::new())
         })?;
+        // The answer to the last pulse.
+        for event in self.take_events() {
+            if event["source"] == "haptic" {
+                pulses = Some(text(&event["message"]));
+            }
+        }
+        if let Some(problem) = pulses.filter(|text| !text.contains("available again")) {
+            if descriptor(mouse, Setting::HapticLevel)["value"] == 0 {
+                self.summary
+                    .push(format!("NOTE  Pulses while listening: {problem}"));
+            } else {
+                self.step("Pulses while listening", |_| bail!(problem))?;
+            }
+        }
         Ok(())
     }
 
@@ -1174,12 +1220,15 @@ impl Guide {
         Ok(())
     }
 
-    fn off_and_on(&mut self) -> Result<()> {
+    fn off_and_on(&mut self, bluetooth: bool) -> Result<()> {
         self.instruct("Switch the mouse OFF with the switch on its bottom and wait. This can take 15 seconds. You have 60 seconds ([Enter] skips).")?;
-        let (mut disconnected, mut back) = (false, false);
+        let (mut lost, mut disconnected, mut back) = (false, false, false);
         let result = self.wait_for(|_, event| {
-            // Over Bluetooth the whole device disappears, which ends the session.
-            disconnected = event["type"] == "stopped";
+            // Over Bluetooth the whole device disappears, which ends the session. Any other end is a
+            // fault, which `wait_for` reports.
+            lost |= event["type"] == "error"
+                && text(&event["message"]).starts_with("The connection to the mouse was lost");
+            disconnected = bluetooth && lost && event["type"] == "stopped";
             // Switched on again before the listener looked.
             back = event["reconnected"] == true;
             disconnected || event["type"] == "warning" && event["source"].is_null()
@@ -1328,21 +1377,27 @@ fn plan(descriptor: &Json, setting: Setting) -> Result<(Original, Json)> {
 }
 
 /// Other programs that use the mouse.
-fn running(proc: &Path) -> BTreeSet<&'static str> {
+pub fn running(proc: &Path) -> BTreeSet<&'static str> {
     let mut found = BTreeSet::new();
     for entry in fs::read_dir(proc).into_iter().flatten().flatten() {
         let Ok(command) = fs::read(entry.path().join("cmdline")) else {
             continue;
         };
-        // The program, or the script that an interpreter runs.
-        for argument in command.split(|byte| *byte == 0).take(3) {
-            let argument = String::from_utf8_lossy(argument);
-            let name = argument.rsplit('/').next().unwrap_or_default();
-            if name == "solaar" {
-                found.insert("Solaar");
-            } else if name == "mx4-linux" || name.starts_with("mx4_linux") {
-                found.insert("MX4 Linux");
-            }
+        let command = String::from_utf8_lossy(&command);
+        let mut names = command
+            .split('\0')
+            .map(|argument| argument.rsplit('/').next().unwrap_or_default());
+        let mut name = names.next().unwrap_or_default();
+        // The script or module that it runs, after options such as -m.
+        if name.starts_with("python") {
+            name = names
+                .find(|name| !name.starts_with('-'))
+                .unwrap_or_default();
+        }
+        if name == "solaar" {
+            found.insert("Solaar");
+        } else if name == "mx4-linux" || name.split('.').next() == Some("mx4_linux") {
+            found.insert("MX4 Linux");
         }
     }
     found
