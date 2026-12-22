@@ -893,6 +893,20 @@ fn labels_wait_and_sit_on_the_outward_side_with_their_whole_text() {
 
 #[gtk::test]
 #[ignore = "needs a display"]
+fn a_new_scale_applies_to_a_label_before_the_first_frame() {
+    let ring = Fixture::new();
+    let widths = [75, 100, 150].map(|scale| {
+        ring.show(scaled(scale));
+        ring.focus_action(3);
+        ring.allocate();
+        assert!(!ring.callout_label.layout().is_ellipsized());
+        ring.bounds(&ring.callout).width()
+    });
+    assert!(widths[0] < widths[1] && widths[1] < widths[2]);
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
 fn the_wheel_adjusts_the_face_under_the_pointer_and_keeps_the_ring_open() {
     let ring = Fixture::new();
     ring.show_live(adjustable(), false);

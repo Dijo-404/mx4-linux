@@ -30,7 +30,7 @@ window.mx4-ring {
 .mx4-ring.reduced-motion button, .mx4-ring.reduced-motion .ring-dot { transition: none; }
 .mx4-ring .ring-callout {
     background: #fbfbfc; color: #2e2e36; border-radius: 9999px;
-    padding: 4px 11px; box-shadow: 0 1px 3px rgba(0,0,0,.3);
+    box-shadow: 0 1px 3px rgba(0,0,0,.3);
 }
 
 /* The ring diagram of the editor. */

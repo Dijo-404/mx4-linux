@@ -12,7 +12,7 @@ use anyhow::Result;
 use gtk::accessible::{Property, State};
 use gtk::prelude::*;
 use gtk::subclass::prelude::ObjectSubclassIsExt;
-use gtk::{cairo, gdk, glib};
+use gtk::{cairo, gdk, glib, pango};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use mx4_core::config::{Action, Config};
 use mx4_core::motion::Transition;
@@ -276,7 +276,6 @@ pub struct ActionsRing {
     dot_icon: gtk::Image,
     callout: gtk::Box,
     callout_label: gtk::Label,
-    scale_css: gtk::CssProvider,
 
     config: RefCell<Option<Rc<Config>>>,
     preview: Cell<bool>,
@@ -350,13 +349,6 @@ impl ActionsRing {
             window.set_exclusive_zone(-1);
         }
         load_style(&display);
-        // The sizes in the style that follow the ring scale.
-        let scale_css = gtk::CssProvider::new();
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &scale_css,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
-        );
 
         let canvas = gtk::DrawingArea::builder()
             .content_width(WIDTH as i32)
@@ -405,7 +397,7 @@ impl ActionsRing {
             .build();
         let callout_label = gtk::Label::builder()
             .single_line_mode(true)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .ellipsize(pango::EllipsizeMode::End)
             .max_width_chars(26)
             .build();
         callout.append(&callout_label);
@@ -429,7 +421,6 @@ impl ActionsRing {
             dot_icon,
             callout,
             callout_label,
-            scale_css,
             config: RefCell::default(),
             preview: Cell::default(),
             state: RefCell::default(),
@@ -803,14 +794,17 @@ impl ActionsRing {
         let diameter = geometry.size(DOT_RADIUS * 2.0);
         self.dot.set_size_request(diameter, diameter);
         self.dot_icon.set_pixel_size(geometry.size(DOT_ICON_SIZE));
-        let scale = geometry.scale;
-        self.scale_css.load_from_string(&format!(
-            ".mx4-ring .ring-callout {{ padding: {}px {}px; }}
-             .mx4-ring .ring-callout label {{ font-size: {}px; }}",
-            4.0 * scale,
-            11.0 * scale,
-            12.0 * scale,
-        ));
+        // Not in the style: that is applied only with the next frame, and a label that is placed
+        // before it would be measured with the previous scale.
+        let label = &self.callout_label;
+        let font = (12.0 * geometry.scale * f64::from(pango::SCALE)).round() as i32;
+        let attributes = pango::AttrList::new();
+        attributes.insert(pango::AttrSize::new_size_absolute(font));
+        label.set_attributes(Some(&attributes));
+        label.set_margin_top(geometry.size(4.0));
+        label.set_margin_bottom(geometry.size(4.0));
+        label.set_margin_start(geometry.size(11.0));
+        label.set_margin_end(geometry.size(11.0));
         self.position_faces();
     }
 
@@ -1709,7 +1703,6 @@ impl Drop for ActionsRing {
     fn drop(&mut self) {
         self.locator.take();
         self.unmapped();
-        gtk::style_context_remove_provider_for_display(&self.display(), &self.scale_css);
         self.window.destroy();
     }
 }
