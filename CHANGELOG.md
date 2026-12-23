@@ -4,6 +4,10 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-23
+
+Fixes from a final review of the whole application. They are covered by automated tests and not checked on a real mouse yet.
+
 ### Fixed
 
 - A mouse button that types or sends a shortcut does nothing while the Actions Ring is open and says why. Before, the ring received the keys and could run an action you did not choose. Buttons that open applications still work.
@@ -150,7 +154,8 @@ First public release, in early development. Tested on Arch Linux with Niri / Way
 - Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
 - Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.1...main
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.2...main
+[0.3.2]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...v0.2.1

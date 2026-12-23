@@ -835,7 +835,7 @@ dependencies = [
 
 [[package]]
 name = "mx4-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "mx4-device"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "indexmap",
@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "mx4-linux"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1484,7 +1484,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "anyhow",
  "clap",
