@@ -4,11 +4,15 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-23
+
+The Actions Ring shows the logos of your applications. This version was used on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet.
+
 ### Added
 
 - Applications on the Actions Ring show their own logo in the ring and in the editor instead of a general symbol.
 - **Choose a program file** under **Add application** puts a program on the ring that is not in the list of installed applications, such as an AppImage.
-- **Logo in the ring** in Smart Actions uses a picture of yours for a routine. In `desktop.json`, `icon` can be the full path of a picture. Versions before this one do not accept such a path.
+- **Logo in the ring** in Smart Actions uses a picture of yours for a routine. In `desktop.json`, `icon` can be the full path of a picture. Version 0.3.0 and older do not accept such a path.
 
 ## [0.3.0] — 2026-12-23
 
@@ -140,7 +144,8 @@ First public release, in early development. Tested on Arch Linux with Niri / Way
 - Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
 - Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.0...main
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.1...main
+[0.3.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Dijo-404/mx4-linux/releases/tag/v0.2.0

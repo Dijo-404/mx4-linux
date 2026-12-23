@@ -29,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> **MX4 Linux is in early development.** Version 0.3 is a complete rewrite in Rust. It passed its first checks on a real mouse over Bolt before its window was reworked for the release. The final version, Bluetooth, sleep and a reboot are not checked on a mouse yet. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
+> **MX4 Linux is in early development.** Version 0.3 is a complete rewrite in Rust. It works with a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
 
 ## Overview
 
