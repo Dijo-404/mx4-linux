@@ -152,7 +152,7 @@ fn capabilities_follow_the_mouse() -> Result<()> {
     assert_eq!(play["value"], Json::Null);
     assert_eq!(
         play["choices"][1],
-        json!({"value": 27, "label": "WHISPER COLLISION"})
+        json!({"value": 27, "label": "Whisper collision"})
     );
     assert_eq!(values(&play), [3, 27]);
     assert!(

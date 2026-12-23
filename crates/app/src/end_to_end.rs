@@ -239,7 +239,7 @@ fn a_mouse_from_enable_to_quit() {
         assert_eq!(device.identity(), Some(IDENTITY));
         let remembered = &window.backend().remembered;
         remembered.set_enabled(&device.unit, true).unwrap();
-        pump(|| window.status.text() == "Previous button reporting restored.");
+        pump(|| window.status.text() == "Previous button behavior restored.");
         assert!(!mouse.is_diverted());
 
         let listening =

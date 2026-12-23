@@ -19,8 +19,6 @@ pub struct Device {
     #[serde(flatten)]
     pub battery: Battery,
     #[serde(default)]
-    pub identity_source: Option<String>,
-    #[serde(default)]
     pub easy_switch: EasySwitch,
 }
 
@@ -284,17 +282,17 @@ impl Default for DemoMouse {
         };
         let waveforms: Value = (0..15)
             .chain([27])
-            .map(|value| json!({"value": value, "label": format!("Waveform {value}")}))
+            .map(|value| json!({"value": value, "label": format!("Effect {}", value + 1)}))
             .collect();
         let buttons = [82, 83, 86, 195, 196, 416];
         let keys: Value = buttons
             .iter()
             .zip([
                 "Middle button",
-                "Back button",
-                "Forward button",
+                "Back",
+                "Forward",
                 "Gesture button",
-                "Wheel mode button",
+                "Shift wheel mode",
                 "Haptic panel",
             ])
             .map(|(value, label)| {
@@ -318,23 +316,22 @@ impl Default for DemoMouse {
             "number": 1,
             "battery": "80% (simulated)",
             "stable_id": "demo:mx-master-4",
-            "identity_source": "demo",
             "battery_percent": 80,
             "battery_observed_at": unix_time(),
             "easy_switch": {"supported": true, "count": 3, "current": 0, "hosts": hosts},
             "settings": [
                 {
                     "name": "dpi",
-                    "label": "Pointer resolution",
-                    "description": "Dots per inch.",
+                    "label": "Sensitivity (DPI)",
+                    "description": "Higher values move the pointer farther for the same hand movement.",
                     "kind": "choice",
                     "value": 1000,
                     "choices": numbers(&[400, 800, 1000, 1600, 3200, 8000]),
                 },
                 {
                     "name": "smart-shift",
-                    "label": "SmartShift threshold",
-                    "description": "Wheel speed that switches to free spin.",
+                    "label": "SmartShift speed",
+                    "description": "How fast you scroll before the wheel spins freely. 50 means never. Works only when Wheel mode is Ratcheted.",
                     "kind": "range",
                     "value": 20,
                     "minimum": 1,
@@ -343,29 +340,29 @@ impl Default for DemoMouse {
                 {
                     "name": "scroll-ratchet",
                     "label": "Wheel mode",
-                    "description": "Ratchet or free spin.",
+                    "description": "Ratcheted scrolls in steps. Free spin turns without steps.",
                     "kind": "choice",
                     "value": 2,
-                    "choices": choices(&[(1, "Free spin"), (2, "Ratchet")]),
+                    "choices": choices(&[(1, "Free spin"), (2, "Ratcheted")]),
                 },
                 {
                     "name": "hires-smooth-invert",
                     "label": "Reverse vertical scrolling",
-                    "description": "Reverse the wheel direction.",
+                    "description": "",
                     "kind": "toggle",
                     "value": false,
                 },
                 {
                     "name": "thumb-scroll-invert",
-                    "label": "Reverse thumb wheel",
-                    "description": "Reverse horizontal scrolling.",
+                    "label": "Reverse horizontal scrolling",
+                    "description": "",
                     "kind": "toggle",
                     "value": false,
                 },
                 {
                     "name": "haptic-level",
                     "label": "Haptic strength",
-                    "description": "Set to zero to turn haptics off.",
+                    "description": "How strongly the mouse vibrates. 0 turns it off.",
                     "kind": "range",
                     "value": 50,
                     "minimum": 0,
@@ -373,16 +370,16 @@ impl Default for DemoMouse {
                 },
                 {
                     "name": "haptic-play",
-                    "label": "Play a haptic waveform",
-                    "description": "Send a single haptic effect to the mouse.",
+                    "label": "Haptic effect",
+                    "description": "Choose an effect and play it once. This changes no setting.",
                     "kind": "choice",
                     "value": null,
                     "choices": waveforms,
                 },
                 {
                     "name": "scroll-ratchet-torque",
-                    "label": "Wheel ratchet strength",
-                    "description": "Resistance of the wheel detents.",
+                    "label": "Ratchet strength",
+                    "description": "How firmly the wheel holds each step.",
                     "kind": "range",
                     "value": 50,
                     "minimum": 1,
@@ -390,15 +387,15 @@ impl Default for DemoMouse {
                 },
                 {
                     "name": "hires-smooth-resolution",
-                    "label": "High-resolution scrolling",
-                    "description": "Report finer vertical scroll steps.",
+                    "label": "Smooth scrolling",
+                    "description": "Scrolls in smaller steps. Turn it off if scrolling is far too fast or too slow.",
                     "kind": "toggle",
                     "value": true,
                 },
                 {
                     "name": "force-sensing",
-                    "label": "Haptic panel force",
-                    "description": "Raw supported pressure threshold.",
+                    "label": "Press force",
+                    "description": "Higher values need a firmer press.",
                     "kind": "range",
                     "value": 4515,
                     "minimum": 4515,
@@ -407,8 +404,8 @@ impl Default for DemoMouse {
                 },
                 {
                     "name": "reprogrammable-keys",
-                    "label": "Button assignments",
-                    "description": "Choose a built-in mouse function.",
+                    "label": "Mouse function",
+                    "description": "What each button of the mouse sends.",
                     "kind": "map_choice",
                     "value": mappings,
                     "keys": keys,

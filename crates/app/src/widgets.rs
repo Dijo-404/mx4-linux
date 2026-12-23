@@ -164,8 +164,6 @@ pub fn choice_row(title: &str, subtitle: &str, widget: &impl IsA<gtk::Widget>) -
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .margin_start(4)
-        .margin_end(4)
         .margin_top(12)
         .margin_bottom(12)
         .build();

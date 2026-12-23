@@ -735,6 +735,40 @@ mod changes {
 
     #[test]
     #[ignore = "needs a display"]
+    fn an_unread_value_says_so_and_becomes_usable_once_it_is_known() {
+        preview(|test| {
+            test.mouse.set("haptic-level", Value::Null, None);
+            test.mouse.set("hires-smooth-invert", Value::Null, None);
+            test.window.reload();
+            test.settle();
+            let spin = test.range("haptic-level");
+            let apply = spin.next_sibling().unwrap();
+            let switch = test.control("hires-smooth-invert", None);
+            let notes = || {
+                let mut labels = Vec::<gtk::Label>::new();
+                collect(test.window.shell.controls.upcast_ref(), &mut labels);
+                let unread =
+                    |label: &&gtk::Label| label.text().starts_with("The mouse did not report this");
+                let shown = |label: &&gtk::Label| label.get_visible();
+                labels.iter().filter(unread).filter(shown).count()
+            };
+            for control in [spin.upcast_ref(), &apply, &switch] {
+                assert!(!control.get_sensitive());
+            }
+            assert_eq!(notes(), 2);
+            test.window.confirm_value("haptic-level", None, json!(40));
+            test.window
+                .confirm_value("hires-smooth-invert", None, json!(true));
+            for control in [spin.upcast_ref(), &apply, &switch] {
+                assert!(control.get_sensitive());
+            }
+            assert_eq!((spin.value_as_int(), notes()), (40, 0));
+            assert_eq!(test.mouse.count("write"), 0);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_range_accepts_only_digits() {
         preview(|test| {
             let text = test.range("haptic-level").delegate().unwrap();
@@ -770,7 +804,7 @@ mod changes {
             let dropdown = test.dropdown("dpi", None);
             dropdown.set_selected(3);
             assert_eq!(selected(&dropdown), Some(2));
-            assert!(test.status().contains("verify its identity"));
+            assert!(test.status().contains("has not reported its ID"));
             assert!(!test.window.busy.get() && test.mouse.count("write") == 0);
         });
     }
@@ -790,7 +824,7 @@ mod changes {
                 assert_eq!(test.mouse.count("scan"), usize::from(refresh));
                 let status = test.status();
                 let note =
-                    "Applied Pointer resolution. Remembered settings were not updated: Cannot ";
+                    "Applied Sensitivity (DPI). Remembered settings were not updated: Cannot ";
                 assert!(status.starts_with(note), "{status}");
                 let shown = if refresh { 1000 } else { 1600 };
                 assert_eq!(test.setting("dpi").value, shown);
@@ -911,8 +945,8 @@ mod jobs {
                 assert_eq!(window.setting_widgets.borrow().is_empty(), read);
                 assert_eq!(test.mouse.count("scan"), 1);
                 let status = test.status();
-                assert!(status.starts_with("Previous device operation finished"));
-                assert_eq!(status.contains("with 2 confirmed changes"), !read);
+                assert!(status.starts_with("The operation finished"));
+                assert_eq!(status.contains("with 2 changes"), !read);
                 test.time.advance(Duration::ZERO);
                 assert!(!window.busy.get());
             });
@@ -953,7 +987,7 @@ mod hardware {
             test.stopped(Some(true));
             test.settle();
             assert_eq!(test.setting(MAPPINGS).value["83"], 86);
-            assert_eq!(test.status(), "Applied Button assignments.");
+            assert_eq!(test.status(), "Applied Mouse function.");
             test.confirm_listening();
             assert_eq!(
                 (test.mouse.count("write"), test.mouse.count("scan")),
@@ -1173,6 +1207,32 @@ mod reconnecting {
 
     #[test]
     #[ignore = "needs a display"]
+    fn an_open_panel_offers_the_integration_only_while_it_is_off() {
+        real(|test| {
+            let mut buttons = Vec::<gtk::Button>::new();
+            collect(test.window.shell.controls.upcast_ref(), &mut buttons);
+            buttons.retain(|button| button.label().as_deref() == Some("Enable"));
+            assert_eq!(buttons.len(), 7);
+            let shown = || {
+                let shown = |button: &gtk::Button| button.parent().unwrap().get_visible();
+                let shown: Vec<_> = buttons.iter().map(shown).collect();
+                assert!(shown.iter().all(|other| *other == shown[0]));
+                shown[0]
+            };
+            assert!(shown() && buttons[0].get_sensitive());
+            buttons[0].emit_clicked();
+            assert!(!shown());
+            test.confirm_listening();
+            assert!(!shown());
+            test.window.controller.disable();
+            assert!(!shown());
+            test.stopped(Some(true));
+            assert!(shown() && buttons[0].get_sensitive());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn the_status_line_shows_the_result_of_an_unsuccessful_attempt() {
         real(|test| {
             let controller = &test.window.controller;
@@ -1220,7 +1280,7 @@ mod recovery {
             assert_eq!(test.mouse.count("recover"), 1);
             assert!(!window.integration_warning.is_revealed() && controller.error().is_none());
             assert_eq!(controller.message(), "Previous button behavior restored.");
-            assert_eq!(test.status(), "Previous button reporting restored.");
+            assert_eq!(test.status(), "Previous button behavior restored.");
         });
     }
 
@@ -1253,7 +1313,7 @@ mod recovery {
         real(|test| {
             test.listen();
             test.window.recover_current(false, false);
-            assert!(test.status().contains("Disable it before recovering"));
+            assert!(test.status().contains("Disable it before you recover"));
             test.window.set_status("Profile saved.");
             test.window.recover_current(false, true);
             assert_eq!(test.status(), "Profile saved.");
@@ -1270,7 +1330,7 @@ mod recovery {
             test.window.recover_current(true, false);
             test.settle();
             let status = test.status();
-            assert!(status.starts_with("Previous button reporting restored."));
+            assert!(status.starts_with("Previous button behavior restored."));
             assert!(status.contains("not fully applied") && status.contains("dpi failed"));
             assert_eq!(test.window.controller.restoration_confirmed(), Some(true));
             assert_eq!(test.mouse.count("scan"), 2);
@@ -1722,7 +1782,7 @@ mod files {
             test.window.save_button_assignment(83, copy(), None);
             test.settle();
             assert_eq!(test.document().button_bindings[&83], "copy");
-            assert_eq!(test.status(), "Local assignment saved.");
+            assert_eq!(test.status(), "Action saved.");
             assert_eq!(test.sent(), ["configure"]);
             assert!(test.window.controller.session.running());
         });
@@ -1840,7 +1900,7 @@ mod files {
             test.settle();
             assert_eq!(test.mouse.count("write"), 0);
             assert_eq!(test.document(), before);
-            assert!(test.status().contains("mouse mapping was not changed"));
+            assert!(test.status().contains("mouse function was not changed"));
         });
     }
 
@@ -1855,7 +1915,7 @@ mod files {
             assert_eq!(test.window.controller.config().unwrap().ring_button, None);
             assert_eq!(
                 test.status(),
-                "Local assignment cleared; mouse mapping was not confirmed: readback missing"
+                "Action set to Default, but the mouse did not confirm its function: readback missing"
             );
         });
     }

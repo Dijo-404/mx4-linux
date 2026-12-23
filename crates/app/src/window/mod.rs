@@ -527,6 +527,7 @@ impl Window {
 
     fn update_desktop_status(&self) {
         self.shell.update_home();
+        self.shell.update_integration();
         let (controller, session) = (&self.controller, &self.controller.session);
         let unconfirmed = session.used()
             && !session.running()
@@ -790,7 +791,7 @@ impl Host for Window {
     }
 
     fn local_assignment_cleared(&self) {
-        self.local_config_finished("Local assignment cleared before applying the mouse function.");
+        self.local_config_finished("Action set to Default.");
     }
 
     fn create_ring(&self, callbacks: RingCallbacks) -> Rc<dyn RingView> {

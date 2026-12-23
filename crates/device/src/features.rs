@@ -31,22 +31,22 @@ const LEVEL_WHILE_OFF: u8 = 50;
 const UNCHANGED: u8 = 0;
 
 const WAVEFORMS: [(u8, &str); 16] = [
-    (0x00, "SHARP STATE CHANGE"),
-    (0x01, "DAMP STATE CHANGE"),
-    (0x02, "SHARP COLLISION"),
-    (0x03, "DAMP COLLISION"),
-    (0x04, "SUBTLE COLLISION"),
-    (0x05, "HAPPY ALERT"),
-    (0x06, "ANGRY ALERT"),
-    (0x07, "COMPLETED"),
-    (0x08, "SQUARE"),
-    (0x09, "WAVE"),
-    (0x0A, "FIREWORK"),
-    (0x0B, "MAD"),
-    (0x0C, "KNOCK"),
-    (0x0D, "JINGLE"),
-    (0x0E, "RINGING"),
-    (0x1B, "WHISPER COLLISION"),
+    (0x00, "Sharp state change"),
+    (0x01, "Damp state change"),
+    (0x02, "Sharp collision"),
+    (0x03, "Damp collision"),
+    (0x04, "Subtle collision"),
+    (0x05, "Happy alert"),
+    (0x06, "Angry alert"),
+    (0x07, "Completed"),
+    (0x08, "Square"),
+    (0x09, "Wave"),
+    (0x0A, "Firework"),
+    (0x0B, "Mad"),
+    (0x0C, "Knock"),
+    (0x0D, "Jingle"),
+    (0x0E, "Ringing"),
+    (0x1B, "Whisper collision"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -102,45 +102,35 @@ impl Setting {
     fn label(self) -> &'static str {
         match self {
             Self::Dpi => "Sensitivity (DPI)",
-            Self::SmartShift => "Scroll Wheel Ratchet Speed",
-            Self::ScrollRatchet => "Scroll Wheel Ratcheted",
-            Self::ScrollRatchetTorque => "Scroll Wheel Ratchet Torque",
-            Self::HiresInvert => "Scroll Wheel Direction",
-            Self::HiresResolution => "Scroll Wheel Resolution",
-            Self::ThumbInvert => "Thumb Wheel Direction",
-            Self::ReprogrammableKeys => "Key/Button Actions",
-            Self::HapticLevel => "Haptic Feedback Level",
-            Self::HapticPlay => "Play Haptic Waveform",
-            Self::ForceSensing => "Force Sensing Button",
+            Self::SmartShift => "SmartShift speed",
+            Self::ScrollRatchet => "Wheel mode",
+            Self::ScrollRatchetTorque => "Ratchet strength",
+            Self::HiresInvert => "Reverse vertical scrolling",
+            Self::HiresResolution => "Smooth scrolling",
+            Self::ThumbInvert => "Reverse horizontal scrolling",
+            Self::ReprogrammableKeys => "Mouse function",
+            Self::HapticLevel => "Haptic strength",
+            Self::HapticPlay => "Haptic effect",
+            Self::ForceSensing => "Press force",
         }
     }
 
     fn description(self) -> &'static str {
         match self {
-            Self::Dpi => {
-                "Mouse movement sensitivity\nMay need Onboard Profiles set to Disable to be effective."
-            }
+            Self::Dpi => "Higher values move the pointer farther for the same hand movement.",
             Self::SmartShift => {
-                "Use the mouse wheel speed to switch between ratcheted and freespinning.\n\
-                 The mouse wheel is always ratcheted at 50."
+                "How fast you scroll before the wheel spins freely. 50 means never. Works only when Wheel mode is Ratcheted."
             }
-            Self::ScrollRatchet => {
-                "Switch the mouse wheel between speed-controlled ratcheting and always freespin."
-            }
-            Self::ScrollRatchetTorque => "Change the torque needed to overcome the ratchet.",
-            Self::HiresInvert => "Invert direction for vertical scroll with wheel.",
+            Self::ScrollRatchet => "Ratcheted scrolls in steps. Free spin turns without steps.",
+            Self::ScrollRatchetTorque => "How firmly the wheel holds each step.",
+            Self::HiresInvert | Self::ThumbInvert => "",
             Self::HiresResolution => {
-                "High-sensitivity mode for vertical scroll with the wheel.\n\
-                 Set to ignore if scrolling is abnormally fast or slow"
+                "Scrolls in smaller steps. Turn it off if scrolling is far too fast or too slow."
             }
-            Self::ThumbInvert => "Invert thumb wheel scroll direction.",
-            Self::ReprogrammableKeys => {
-                "Change the action for the key or button.  Overridden by diversion.\n\
-                 Changing important actions (such as for the left mouse button) can result in an unusable system."
-            }
-            Self::HapticLevel => "Change power of haptic feedback.  (Zero to turn off.)",
-            Self::HapticPlay => "Tell device to play a haptic waveform.",
-            Self::ForceSensing => "Change the force required to activate button.",
+            Self::ReprogrammableKeys => "What each button of the mouse sends.",
+            Self::HapticLevel => "How strongly the mouse vibrates. 0 turns it off.",
+            Self::HapticPlay => "Choose an effect and play it once. This changes no setting.",
+            Self::ForceSensing => "Higher values need a firmer press.",
         }
     }
 }
@@ -528,7 +518,7 @@ fn domain(dev: &mut Device, setting: Setting) -> Result<Option<Domain>> {
         Setting::HiresInvert | Setting::HiresResolution | Setting::ThumbInvert => Domain::Toggle,
         Setting::SmartShift => range(1, MAX_THRESHOLD.into()),
         Setting::ScrollRatchet => named(&[
-            (FREE_SPIN.into(), "Freespinning"),
+            (FREE_SPIN.into(), "Free spin"),
             (RATCHET.into(), "Ratcheted"),
         ]),
         Setting::ScrollRatchetTorque => {
@@ -716,16 +706,16 @@ fn key_choices(control: &Control, all: &[Control]) -> Option<KeyChoices> {
 
 fn control_name(cid: u16) -> String {
     let name = match cid {
-        0x50 => "Left Button",
-        0x51 => "Right Button",
-        0x52 => "Middle Button",
-        0x53 => "Back Button",
-        0x56 => "Forward Button",
-        0xC3 => "Mouse Gesture Button",
-        0xC4 => "Smart Shift",
-        0xD0 => "MultiPlatform Gesture Button",
-        0xD7 => "Virtual Gesture Button",
-        0x1A0 => "Haptic",
+        0x50 => "Left button",
+        0x51 => "Right button",
+        0x52 => "Middle button",
+        0x53 => "Back",
+        0x56 => "Forward",
+        0xC3 => "Gesture button",
+        0xC4 => "Shift wheel mode",
+        0xD0 => "Multi-platform gesture button",
+        0xD7 => "Virtual gesture button",
+        0x1A0 => "Haptic panel",
         _ => return format!("unknown:{cid:04X}"),
     };
     name.to_owned()
@@ -733,21 +723,20 @@ fn control_name(cid: u16) -> String {
 
 fn task_name(task: u16) -> String {
     let name = match task {
-        0x38 => "Left Click",
-        0x39 => "Right Click",
-        0x3A => "Mouse Middle Button",
-        0x3B => "Back",
-        0x3C => "Mouse Back Button",
-        0x3D => "Browser Forward",
-        0x3E => "Mouse Forward Button",
-        0x3F => "Mouse Scroll Left Button",
-        0x40 => "Mouse Scroll Right Button",
-        0x48 => "Generic Mouse Button",
-        0x9C => "Gesture Button",
-        0x9D => "Smart Shift",
-        0xA9 => "Gesture Button Navigation",
-        0xAD => "Multi Platform Gesture Button",
-        0xB4 => "Virtual Gesture Button",
+        0x38 => "Left click",
+        0x39 => "Right click",
+        0x3A => "Middle click",
+        0x3B | 0x3C => "Back",
+        0x3D | 0x3E => "Forward",
+        0x3F => "Scroll left",
+        0x40 => "Scroll right",
+        0x48 => "Other mouse button",
+        0x9C => "Gesture button",
+        0x9D => "Shift wheel mode",
+        0xA9 => "Gesture navigation",
+        0xAD => "Multi-platform gesture button",
+        0xB4 => "Virtual gesture button",
+        0x119 => "Haptic panel",
         _ => return format!("unknown:{task:04X}"),
     };
     name.to_owned()

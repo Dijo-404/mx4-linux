@@ -38,12 +38,12 @@ const fn button(cid: u16, title: &'static str, anchor: &'static str, x: f64, y: 
 }
 
 pub const BUTTONS: [Button; 6] = [
-    button(82, "Middle button", "main_wheel", 20.0, -20.0),
-    button(83, "Back", "back_button", -10.0, 54.0),
-    button(86, "Forward", "forward_button", -130.0, -8.0),
-    button(195, "Gesture button", "extra_thumb_button", -145.0, -42.0),
-    button(196, "Shift wheel mode", "wheel_mode", 20.0, 10.0),
-    button(416, "Haptic panel", "haptic_panel", -150.0, 35.0),
+    button(82, "Middle button", "main_wheel", 45.0, -20.0),
+    button(83, "Back", "back_button", 10.0, 60.0),
+    button(86, "Forward", "forward_button", -110.0, -8.0),
+    button(195, "Gesture button", "extra_thumb_button", -25.0, -42.0),
+    button(196, "Shift wheel mode", "wheel_mode", 55.0, 10.0),
+    button(416, "Haptic panel", "haptic_panel", -65.0, 45.0),
 ];
 
 const TEXTURE_BUDGET: i32 = 16 * 1024 * 1024;
@@ -1096,7 +1096,7 @@ impl MouseView {
         button.add_css_class("mouse-callout");
         button.set_can_shrink(true);
         if let Some(text) = button.child().and_downcast::<gtk::Label>() {
-            text.set_max_width_chars(24);
+            text.set_max_width_chars(28);
             text.set_ellipsize(pango::EllipsizeMode::End);
             text.set_single_line_mode(true);
         }
@@ -1200,14 +1200,16 @@ impl MouseView {
             let ay = bounds.y + anchor.normalized[1] * size;
             button.set_size_request(-1, -1);
             let natural = f64::from(button.measure(gtk::Orientation::Horizontal, -1).1);
-            let bw = natural.max(72.0).min(190.0_f64.min(width * 0.42));
+            let bw = natural.max(72.0).min(230.0_f64.min(width - 12.0));
             button.set_size_request(bw as i32, -1);
             let (minimum, natural, ..) = button.measure(gtk::Orientation::Vertical, bw as i32);
             let bh = minimum.max(natural).max(40);
             button.set_size_request(bw as i32, bh);
             let bh = f64::from(bh);
-            let bx = (ax + callout.offset.0).min(width - bw - 6.0).max(6.0);
-            let by = (ay + callout.offset.1).min(height - bh - 6.0).max(6.0);
+            let (dx, dy) = callout.offset;
+            let left = if dx < 0.0 { ax + dx - bw } else { ax + dx };
+            let bx = left.min(width - bw - 6.0).max(6.0);
+            let by = (ay + dy).min(height - bh - 6.0).max(6.0);
             let by = place([bx, by, bw, bh], &placed, height);
             placed.push([bx, by, bw, bh]);
             imp.layer.move_(button, bx, by);
@@ -1758,6 +1760,51 @@ pub(crate) mod tests {
             pump(|| !view.is_mapped());
             assert!(!spinning() && !ticking(picture));
             assert!(!picture.imp().camera_hold.get() && !replaced());
+            window.destroy();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn callouts_show_their_whole_text_beside_each_other_in_a_narrow_view() {
+        gui(|| {
+            let view = MouseView::new(|_| {});
+            let window = window(&view, 400, 560);
+            pump(|| settled(view.picture()) && view.imp().art_bounds.get().is_some());
+            let buttons = BUTTONS.iter().map(|button| Callout {
+                key: button.title.to_owned(),
+                label: button.title.to_owned(),
+                anchor: button.anchor,
+                offset: button.offset,
+            });
+            let speed = Callout {
+                key: "pointer".to_owned(),
+                label: "Pointer speed · 1000 DPI".to_owned(),
+                anchor: "wheel_mode",
+                offset: (45.0, 75.0),
+            };
+            view.set_targets(
+                buttons.chain([speed]).collect(),
+                Some("pointer"),
+                View::Overview,
+            );
+            let boxes = || -> Vec<_> {
+                let callouts = view.imp().callouts.borrow();
+                let bounds = |placed: &Placed| placed.button.compute_bounds(&view).unwrap();
+                callouts.iter().map(bounds).collect()
+            };
+            pump(|| boxes().iter().all(|bounds| bounds.x() > 0.0));
+            for placed in &*view.imp().callouts.borrow() {
+                let text = placed.button.child().and_downcast::<gtk::Label>().unwrap();
+                assert!(!text.layout().is_ellipsized(), "{}", text.text());
+            }
+            let boxes = boxes();
+            for (index, bounds) in boxes.iter().enumerate() {
+                assert!(bounds.x() >= 0.0 && bounds.x() + bounds.width() <= 400.0);
+                for other in &boxes[..index] {
+                    assert!(bounds.intersection(other).is_none(), "{bounds:?} {other:?}");
+                }
+            }
             window.destroy();
         });
     }

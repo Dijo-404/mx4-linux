@@ -248,16 +248,16 @@ fn unknown_and_remapped_values_are_named_on_the_mouse() {
                 "Middle button",
                 "Forward",
                 "Do nothing",
-                "Reported mouse function",
+                "Other function",
                 "Shift wheel mode",
                 "Show Actions Ring",
                 "Horizontal scroll"
             ]
         );
         window.navigate(Route::Haptics);
-        assert_eq!(callout_texts(shell), ["Haptic feedback · —"]);
+        assert_eq!(callout_texts(shell), ["Haptic strength"]);
         window.navigate(Route::Point);
-        assert_eq!(callout_texts(shell)[3], "Pointer speed · — DPI");
+        assert_eq!(callout_texts(shell)[3], "Pointer speed");
     });
 }
 
@@ -513,13 +513,32 @@ fn pressure_presets_show_the_confirmed_threshold() {
         };
         assert_eq!(shown(), ("Current: Firm".into(), vec!["Firm"]));
         presets.update(None);
+        assert_eq!(shown(), ("Current: unknown".into(), vec![]));
+        presets.update(Some(5000));
         assert_eq!(shown(), ("Current: Custom".into(), vec![]));
         let body = &workspace.inspectors.targets[&Target::Pressure];
         let reported = all::<gtk::Button>(body)[0].tooltip_text().unwrap();
-        let minimum = reported.strip_prefix("Reported minimum: ").unwrap();
+        let minimum = reported.strip_prefix("Light: ").unwrap();
         let minimum = minimum.parse().unwrap();
         presets.update(Some(minimum));
         assert_eq!(shown().1, ["Light"]);
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn only_another_paired_computer_can_be_chosen() {
+    preview(|_, shell| {
+        let hosts = shell.workspace().unwrap().inspectors.targets[&Target::Hosts].clone();
+        let rows = all::<adw::ActionRow>(&hosts).into_iter();
+        let shown: Vec<_> = rows
+            .map(|row| (row.subtitle().unwrap(), all::<gtk::Button>(&row).len()))
+            .collect();
+        let expected = [("In use now", 0), ("Paired", 1), ("Not paired", 0)];
+        assert_eq!(
+            shown,
+            expected.map(|(state, buttons)| (state.into(), buttons))
+        );
     });
 }
 
@@ -756,10 +775,10 @@ fn paused_and_reduced_motion_reach_every_drawing() {
 #[ignore = "needs a display"]
 fn links_navigate_by_their_whole_row() {
     preview(|window, shell| {
-        window.navigate(Route::Settings);
-        let stack = shell.workspace().unwrap().inspectors.stack.clone();
-        let rows = all::<adw::ActionRow>(&stack).into_iter();
-        let mut rows = rows.filter(|row| row.title() == "Feature guide" && row.is_activatable());
+        window.navigate(Route::Application);
+        let page = shell.stack.visible_child().unwrap();
+        let rows = all::<adw::ActionRow>(&page).into_iter();
+        let mut rows = rows.filter(|row| row.title() == "Learn your mouse" && row.is_activatable());
         adw::prelude::ActionRowExt::activate(&rows.next().unwrap());
         assert_eq!(window.route(), Route::Guide);
         let guide = shell.stack.visible_child().unwrap();
@@ -817,7 +836,7 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
             let workspace = shell.workspace().unwrap();
             assert!(workspace.inspectors.bindings.is_empty());
             let body = &workspace.inspectors.targets[&Target::Button(83)];
-            assert!(texts(body).contains(&"Configuration unavailable".to_owned()));
+            assert!(texts(body).contains(&"Actions unavailable".to_owned()));
             let feedback = &workspace.inspectors.preferences;
             assert!(feedback.iter().all(|row| !row.widget.get_sensitive()));
             shell.update_readback();
