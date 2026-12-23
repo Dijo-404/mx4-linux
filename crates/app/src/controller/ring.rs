@@ -99,7 +99,7 @@ impl Controller {
 
     pub fn open_ring(&self, preview: bool, from_button: bool) {
         if self.closed.get() || self.action_busy() {
-            self.notify("A Smart Action is running; wait or cancel it first.");
+            self.refuse("A Smart Action is running; wait or cancel it first.");
             return;
         }
         if self.ring_visible() {
@@ -112,7 +112,7 @@ impl Controller {
         let before = self.config();
         self.reconcile_config();
         if let Some(error) = self.error() {
-            self.notify(error);
+            self.refuse(error);
             return;
         }
         if before.is_some()
@@ -122,7 +122,7 @@ impl Controller {
             host.desktop_config_changed();
         }
         if from_button && self.session.ready() && !self.assignments_current() {
-            self.notify(
+            self.refuse(
                 "Assignments are updating; release and press the configured ring button again.",
             );
             return;
@@ -154,7 +154,7 @@ impl Controller {
                 if let Err(error) = target.and_then(|target| controller.show_ring(target, opening))
                 {
                     controller.stop_ring_context();
-                    controller.notify(format!("Cannot show Actions Ring: {error}"));
+                    controller.refuse(format!("Cannot show Actions Ring: {error}"));
                 }
             }
         );
@@ -179,7 +179,7 @@ impl Controller {
                 && config.ring_button == opening.trigger
         };
         if stale || (opening.from_button && !same_trigger()) {
-            self.notify("Application assignments changed; release and open the ring again.");
+            self.refuse("Application assignments changed; release and open the ring again.");
             return Ok(());
         }
         let known = self.ring.view.borrow().clone();

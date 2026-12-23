@@ -961,6 +961,57 @@ mod jobs {
 
     #[test]
     #[ignore = "needs a display"]
+    fn a_refused_request_is_told_on_the_page_where_it_was_made() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            let edit = || controller.configure(None, EditorPage::Ring);
+            test.save(|document| {
+                let milliseconds = 30_000;
+                let wait = mx4_core::config::Step::Delay { milliseconds };
+                document.actions["copy"].steps = vec![wait];
+                document.button_bindings.insert(83, "copy".to_owned());
+            });
+            test.listen();
+            test.event(Event::Button {
+                control: 83,
+                pressed: true,
+                cancelled: false,
+            });
+            pump(|| controller.action_busy());
+            window.navigate(Route::Buttons);
+            let before = test.status();
+            assert_ne!(before, "Running Smart Action…");
+            edit();
+            assert_eq!(test.status(), before, "the window is hidden");
+            test.present_without_resync();
+            edit();
+            assert!(test.status().starts_with("Wait for the running routine"));
+            window.navigate(Route::Home);
+            assert_eq!(test.status(), "");
+            window.set_status("Profile saved.");
+            controller.open_ring(true, false);
+            assert!(
+                controller
+                    .message()
+                    .starts_with("A Smart Action is running")
+            );
+            assert_eq!(test.status(), "Profile saved.");
+            controller.stop_action();
+            pump(|| !controller.action_busy());
+
+            window.navigate(Route::Ring);
+            fs::write(&controller.store.path, "{").unwrap();
+            edit();
+            assert!(test.status().contains("desktop.json") && window.visible_editor().is_none());
+            assert!(!window.integration_warning.is_revealed());
+            controller.open_ring(true, false);
+            assert!(window.integration_warning.is_revealed());
+            assert_eq!(test.status(), "");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_cancelled_profile_reports_what_it_changed() {
         preview(|test| {
             let gate = test.mouse.block("write");

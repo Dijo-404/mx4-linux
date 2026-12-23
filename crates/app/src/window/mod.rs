@@ -365,6 +365,11 @@ impl Window {
         } else if route != present {
             self.history.borrow_mut().push((present, target));
         }
+        self.show_route();
+    }
+
+    fn show_route(&self) {
+        self.drop_repeated_message();
         self.shell.update_route();
     }
 
@@ -401,7 +406,7 @@ impl Window {
         self.route.set(route);
         self.selected_target
             .set(target.filter(|target| self.available(*target)));
-        self.shell.update_route();
+        self.show_route();
     }
 
     fn key_pressed(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
@@ -450,6 +455,16 @@ impl Window {
 
     pub fn set_status(&self, text: &str) {
         self.status.set_text(text);
+    }
+
+    fn message_shown(&self) -> bool {
+        self.route.get() == Route::Home || self.integration_warning.is_revealed()
+    }
+
+    fn drop_repeated_message(&self) {
+        if self.message_shown() && self.status.text() == self.controller.message() {
+            self.set_status("");
+        }
     }
 
     pub(super) fn toast(&self, text: &str) {
@@ -804,6 +819,14 @@ impl Host for Window {
 
     fn update_desktop_status(&self) {
         self.update_desktop_status();
+    }
+
+    fn request_refused(&self) {
+        if self.message_shown() {
+            self.drop_repeated_message();
+        } else if self.widget.is_visible() {
+            self.set_status(&self.controller.message());
+        }
     }
 
     fn desktop_config_changed(&self) {

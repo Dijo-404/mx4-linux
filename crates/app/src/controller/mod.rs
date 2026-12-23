@@ -67,6 +67,7 @@ pub trait Host {
     fn allow_replay(&self);
     fn replay_after_wake(&self);
     fn update_desktop_status(&self);
+    fn request_refused(&self);
     fn desktop_config_changed(&self);
     fn local_assignment_cleared(&self);
     fn create_ring(&self, callbacks: RingCallbacks) -> Rc<dyn RingView>;
@@ -208,6 +209,15 @@ impl Controller {
         }
     }
 
+    fn refuse(&self, message: impl Into<String>) {
+        self.notify(message);
+        if !self.closed.get()
+            && let Some(host) = self.host()
+        {
+            host.request_refused();
+        }
+    }
+
     fn resolved(&self) -> Result<Arc<Config>> {
         let config = self
             .config()
@@ -281,14 +291,14 @@ impl Controller {
 
     pub fn configure(&self, cid: Option<u16>, page: EditorPage) {
         if self.action_busy() {
-            self.notify("Wait for the running routine or stop it before editing.");
+            self.refuse("Wait for the running routine or stop it before editing.");
             return;
         }
         self.abandon_input();
         if let Some(host) = self.host()
             && let Err(error) = host.open_editor(cid, page)
         {
-            self.notify(error.to_string());
+            self.refuse(error.to_string());
         }
     }
 
