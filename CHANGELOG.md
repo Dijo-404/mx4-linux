@@ -6,6 +6,14 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. It was checked on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet.
 
+### Added
+
+- A main menu (`F10`) with every page, **Pause mouse animation**, help and **Quit MX4 Linux**. `Ctrl+,` opens **App settings**, and `Alt+1` to `Alt+5` open the mouse pages.
+- The **Mouse profiles** page lists the saved profiles, each with **Apply** and **Delete**.
+- The **Actions Ring** page shows the commands that allow typing and system keys while they are still needed, with a **Copy** button.
+- The button and haptics panels say when mouse integration is off and offer to enable it.
+- **Copy** buttons for the paths of your files, the mouse model and the mouse ID.
+
 ### Changed
 
 - The whole application is one native program. Python, its virtual environment and Solaar are no longer needed.
@@ -19,7 +27,13 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 - For developers, `cargo xtask` with `package`, `check-package`, `check-clean`, `test-gui` and `layer-shell` replaces the remaining scripts, and `cargo test` covers the installer. The folder `scripts/` is gone; only `install.sh` is still a shell script.
 - Pointer steps work without building the `mx4-pointer` helper.
 - Opening the Actions Ring with the haptic panel no longer adds a "Ring opens" pulse to the click of the panel itself. Every other way to open the ring keeps the pulse.
-- **Application settings** and **Configuration files** are now called **App settings** and **Config files**. Mistakes in a Smart Action name the step and mark its row.
+- The header keeps only refresh, **Add device** and the main menu. **Actions Ring** and **Smart Actions** share one page with **Edit ring**, **Edit routines** and **Try the ring**.
+- Settings have everyday names: for example **SmartShift speed**, **Ratchet strength**, **Haptic effect** and **Press sensitivity**. Each button has an **Action** and a **Mouse function**.
+- **Application settings** and **Configuration files** are now called **App settings** and **Config files**.
+- The choice of an application appears only on the **Buttons** page, and only if an application has its own profile.
+- The list of pages stays beside an open panel in windows from 1160 pixels, and the window can be as small as 400 × 440 pixels.
+- Mistakes in a Smart Action name the step and mark its row.
+- Lists, buttons and switches are easier to see in both themes, and the labels on the mouse show their whole text.
 
 ### Removed
 
@@ -29,6 +43,9 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 
 - The app launcher works when the install path contains quotes, backslashes or dollar signs.
 - A button that another program has remapped no longer keeps the other buttons and the thumb wheel from being given back, and neither does a state folder that cannot be written.
+- The editor opened from the **Buttons** page changes the ring and buttons of the application chosen there instead of those of every application.
+- `mx4-linux ring` prints the reason and returns 1 if the ring cannot open because the configuration cannot be read. The window shows on every page why the ring or the editor does not open.
+- Preferences changed by a Smart Action or another program are shown in the window.
 - Cancelling a refresh keeps the values on the page. If the mouse cannot be read, the page shows the error and **Check again** instead of staying empty.
 - **Switch** on the Easy-Switch page no longer turns mouse integration off: it starts again when the mouse returns.
 - Plugging in another device, a mouse that wakes up or mouse integration that reconnects no longer discards a slider value or profile name you have not applied yet.
