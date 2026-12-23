@@ -3,6 +3,7 @@ use gtk::prelude::*;
 
 use crate::backend::Device;
 use crate::background::Flag;
+use crate::widgets::counted;
 
 use super::Window;
 use super::device::READING;
@@ -99,8 +100,9 @@ impl Window {
                 format!("The cancelled operation reported: {detail}")
             }
             Ok(result) => {
-                let progress = (job.changes)(&result)
-                    .map_or_else(String::new, |count| format!(" with {count} changes"));
+                let progress = (job.changes)(&result).map_or_else(String::new, |count| {
+                    format!(" with {}", counted(count, "change"))
+                });
                 format!("The operation finished{progress} before it was cancelled.")
             }
         };

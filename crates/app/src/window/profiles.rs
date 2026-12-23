@@ -4,7 +4,7 @@ use gtk::accessible::Property;
 use gtk::glib;
 use mx4_core::profiles::Profile;
 
-use crate::widgets::{Question, button, choice_row, clear, confirm, label};
+use crate::widgets::{Question, button, choice_row, clear, confirm, counted, label};
 
 use super::device::text_row;
 use super::{Job, Window};
@@ -198,7 +198,7 @@ impl Window {
             move || backend.apply_profile(&device.unit, &profile, &|| operation.is_set()),
             |window, result| {
                 window.refresh_after_write(match result {
-                    Ok(count) => format!("Profile applied · {count} changes."),
+                    Ok(count) => format!("Profile applied · {}.", counted(count, "change")),
                     Err(error) => error.to_string(),
                 });
             },

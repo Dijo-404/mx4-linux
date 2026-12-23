@@ -15,6 +15,11 @@ pub fn label(text: &str, style: Option<&str>) -> gtk::Label {
     label
 }
 
+pub fn counted(count: usize, noun: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {noun}{plural}")
+}
+
 pub fn button(text: &str, icon: Option<&str>, clicked: impl Fn() + 'static) -> gtk::Button {
     let button = gtk::Button::builder()
         .label(text)

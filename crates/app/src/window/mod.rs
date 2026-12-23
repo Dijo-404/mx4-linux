@@ -73,6 +73,7 @@ pub struct Window {
     battery_timer: Timer,
     wake_timer: Timer,
     refresh_timer: Timer,
+    refresh_due: Cell<bool>,
     monitor: RefCell<Option<glib::SourceId>>,
 
     route: Cell<Route>,
@@ -166,6 +167,7 @@ impl Window {
                 battery_timer: Timer::default(),
                 wake_timer: Timer::default(),
                 refresh_timer: Timer::default(),
+                refresh_due: Cell::default(),
                 monitor: RefCell::default(),
                 route: Cell::new(Route::Home),
                 history: RefCell::default(),
@@ -284,6 +286,7 @@ impl Window {
                     window.resync_settings();
                     window.refresh_battery();
                 }
+                window.refresh_if_due();
                 window.watch_battery();
             }
         ));

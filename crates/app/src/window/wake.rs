@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::backend::{Battery, Device, Scan};
 use crate::timer;
+use crate::widgets::counted;
 
 use super::device::connection;
 use super::{Job, Window};
@@ -96,7 +97,10 @@ impl Window {
             |window, result| {
                 window.wake_replaying.set(false);
                 window.refresh_after_write(match result {
-                    Ok(count) => format!("Remembered settings applied · {count} changes."),
+                    Ok(count) => format!(
+                        "Remembered settings applied · {}.",
+                        counted(count, "change")
+                    ),
                     Err(error) => format!("Remembered settings were not fully applied: {error}"),
                 });
             },
@@ -153,6 +157,7 @@ impl Window {
                         if !window.battery_needed() {
                             return ControlFlow::Break(());
                         }
+                        window.refresh_if_due();
                         window.refresh_battery();
                         ControlFlow::Continue(())
                     }

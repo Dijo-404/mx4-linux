@@ -358,7 +358,9 @@ fn app_profile(document: &Config, app_id: &str) -> mx4_core::config::Profile {
     }
 }
 
-const DRAFTS: [fn(&Fixture); 2] = [
+type Act = fn(&Fixture);
+
+const DRAFTS: [Act; 2] = [
     |test| {
         let text = test.range("haptic-level").delegate().unwrap();
         text.set_text("7");
@@ -672,24 +674,34 @@ mod devices {
 
     #[test]
     #[ignore = "needs a display"]
-    fn a_changed_node_waits_for_a_visible_draft() {
+    fn a_changed_node_waits_for_a_visible_draft_without_a_timer() {
+        let hide = |test: &Fixture| test.window.widget.set_visible(false);
+        let clear = |test: &Fixture| {
+            test.range("haptic-level").set_value(50.0);
+            let entry = test.window.profile_name.borrow().clone().unwrap();
+            entry.set_text("");
+        };
+        let endings: [(Act, Duration); 2] = [(hide, SECOND), (clear, 31 * SECOND)];
         for draft in DRAFTS {
-            real(move |test| {
-                let window = &test.window;
-                test.present_without_resync();
-                test.mouse.forget();
-                draft(test);
-                let shown = test.range("haptic-level");
-                window.schedule_refresh(true);
-                test.time.advance(3 * SECOND);
-                assert_eq!(test.mouse.count("scan"), 0);
-                assert_eq!(test.range("haptic-level"), shown);
-                window.widget.set_visible(false);
-                test.time.advance(SECOND);
-                test.settle();
-                assert_eq!(test.mouse.count("scan"), 1);
-                assert!(!window.refresh_timer.is_set());
-            });
+            for (end, delay) in endings {
+                real(move |test| {
+                    let window = &test.window;
+                    test.present_without_resync();
+                    test.mouse.forget();
+                    draft(test);
+                    let shown = test.range("haptic-level");
+                    window.schedule_refresh(true);
+                    test.time.advance(3 * SECOND);
+                    assert_eq!(test.mouse.count("scan"), 0);
+                    assert_eq!(test.range("haptic-level"), shown);
+                    assert!(!window.refresh_timer.is_set());
+                    end(test);
+                    test.time.advance(delay);
+                    test.settle();
+                    assert_eq!(test.mouse.count("scan"), 1);
+                    assert!(!window.refresh_timer.is_set());
+                });
+            }
         }
     }
 

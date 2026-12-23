@@ -17,6 +17,7 @@ use crate::backend::{Computer, Device, Diagnostic, Scan};
 use crate::route::Route;
 use crate::shell::Disconnected;
 use crate::timer;
+use crate::widgets::counted;
 
 use super::{Job, Window};
 
@@ -259,17 +260,25 @@ impl Window {
                         if window.occupied() {
                             return ControlFlow::Continue(());
                         }
+                        let blocked =
+                            automatic && window.awake().is_some() && window.unsaved_draft();
                         if window.demo || !window.controller.reconnect_now() {
-                            if automatic && window.unsaved_draft() {
-                                return ControlFlow::Continue(());
+                            window.refresh_due.set(blocked);
+                            if !blocked {
+                                window.reload();
                             }
-                            window.reload();
                         }
                     }
                     ControlFlow::Break(())
                 }
             ),
         );
+    }
+
+    pub(super) fn refresh_if_due(&self) {
+        if self.refresh_due.get() && !self.unsaved_draft() {
+            self.schedule_refresh(true);
+        }
     }
 
     pub fn add_device(&self) {
@@ -513,10 +522,8 @@ impl Window {
         }
         let mut text = "Previous button behavior restored.".to_owned();
         if recovery.changes > 0 {
-            text += &format!(
-                " Remembered settings applied · {} changes.",
-                recovery.changes
-            );
+            let changes = counted(recovery.changes, "change");
+            text += &format!(" Remembered settings applied · {changes}.");
         }
         if let Some(error) = &recovery.replay_error {
             text += &format!(" Remembered settings were not fully applied: {error}");
