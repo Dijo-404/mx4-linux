@@ -295,7 +295,7 @@ pub fn apply_profile(
     let unfinished = Ownership::acquire(identity, reporting)?.read()?;
     ensure!(
         unfinished.is_none(),
-        "Recover previous button reporting before applying a hardware profile"
+        "Recover the mouse buttons before applying a profile"
     );
     apply_settings(backend, &device, &profile.settings, remember, cancelled)
 }

@@ -395,18 +395,18 @@ impl Engine {
             && ratchet.read(dev)? == Some(Value::Number(1))
         {
             bail!(
-                "The wheel is in free spin. Switch it to Ratcheted to change the SmartShift threshold"
+                "The wheel is in free spin. Switch it to Ratcheted to change the SmartShift speed"
             );
         }
         if setting == Setting::HapticPlay && matches!(features::haptics_enabled(dev), Ok(false)) {
-            bail!("Haptics are off. Raise the haptic strength above 0 to play a waveform");
+            bail!("Haptics are off. Raise the haptic strength above 0 to play a haptic effect");
         }
         {
             let _ownership = if setting == Setting::ReprogrammableKeys {
                 let ownership = Ownership::acquire(&identity, &self.journals)?;
                 ensure!(
                     ownership.read()?.is_none(),
-                    "Recover previous button reporting before changing button mappings"
+                    "Recover the mouse buttons before changing what they do"
                 );
                 Some(ownership)
             } else {
@@ -468,7 +468,7 @@ impl Engine {
         let ownership = Ownership::acquire(&identity, &self.journals)?;
         ensure!(
             ownership.read()?.is_none(),
-            "Previous mouse reporting needs recovery before switching computers"
+            "Recover the mouse buttons before switching computers"
         );
         let index = request["index"]
             .as_i64()

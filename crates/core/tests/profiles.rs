@@ -341,7 +341,7 @@ fn a_real_profile_refreshes_the_mouse_and_excludes_the_listener() {
     assert!(error.contains("already owned"));
     drop(owner);
     let error = apply(&keep, &device, dpi.clone(), false).unwrap_err();
-    assert!(error.starts_with("Recover previous button reporting"));
+    assert!(error.starts_with("Recover the mouse buttons"));
     Ownership::acquire(UNIT, &reporting)
         .unwrap()
         .clear()

@@ -764,7 +764,7 @@ impl Host for Window {
         work: Box<dyn FnOnce() -> Result<Reconnected> + Send>,
         done: Box<dyn FnOnce(Result<Reconnected>)>,
     ) {
-        const SEARCHING: &str = "Looking for this mouse and recovering previous button reporting…";
+        const SEARCHING: &str = "Looking for this mouse and recovering its buttons…";
         self.job(Job::device(SEARCHING), work, move |window, result| {
             done(result);
             if window.status.text() == SEARCHING {

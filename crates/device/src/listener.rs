@@ -802,7 +802,7 @@ impl Listener {
         };
         let change = capability
             .check(waveform, None)
-            .map_err(|_| HapticError::Command("This waveform is not supported by the device"))?;
+            .map_err(|_| HapticError::Command("The mouse does not support this haptic effect"))?;
         dev.require_identity(Some(self.journal.stable_id()))
             .map_err(unavailable)?;
         capability
