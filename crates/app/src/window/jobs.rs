@@ -70,13 +70,13 @@ impl Window {
             window.busy.set(false);
             window.show_busy(false);
             window.cancel_device.set_visible(false);
-            let stale = operation.is_set();
-            if stale {
+            let stale = operation.is_set() && job.kind != Kind::Files;
+            if stale && job.kind == Kind::Device {
                 window.forget_values();
                 window.selected_target.set(None);
             }
             window.update_desktop_status();
-            if stale && job.kind != Kind::Files {
+            if stale {
                 window.report_stale(&job, result);
             } else {
                 done(&window, result);
@@ -86,6 +86,13 @@ impl Window {
     }
 
     fn report_stale<T>(&self, job: &Job<T>, result: Result<T>) {
+        const REFRESH: &str = "Refresh to see the current settings.";
+        if job.kind == Kind::Scan {
+            const CANCELLED: &str = "Reading was cancelled.";
+            self.show_unread(CANCELLED);
+            self.set_status(&format!("{CANCELLED} {REFRESH}"));
+            return;
+        }
         let message = match result {
             Err(error) => {
                 let detail: String = error.to_string().trim().chars().take(1200).collect();
@@ -97,10 +104,8 @@ impl Window {
                 format!("The operation finished{progress} before it was cancelled.")
             }
         };
-        self.set_status(&format!("{message} Refresh to see the current settings."));
-        if job.kind != Kind::Scan {
-            self.reload_with(Some(message), READING, false);
-        }
+        self.set_status(&format!("{message} {REFRESH}"));
+        self.reload_with(Some(message), READING, false);
     }
 
     pub fn background<T: Send + 'static>(

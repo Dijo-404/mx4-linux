@@ -58,6 +58,7 @@ impl Window {
                     window.resume_hardware(confirmed);
                 }
                 Err(error) => {
+                    window.show_unread(&error.to_string());
                     window.resume_hardware(false);
                     window.set_status(&match notice {
                         Some(notice) => format!("{notice} {error}"),
@@ -115,6 +116,19 @@ impl Window {
             .replace(scan.devices.into_iter().map(Arc::new).collect());
         self.diagnostics.replace(scan.diagnostics);
         self.render();
+    }
+
+    pub(super) fn show_unread(&self, reason: &str) {
+        if self.current().is_none() {
+            self.show(Scan {
+                diagnostics: vec![Diagnostic {
+                    path: None,
+                    message: reason.to_owned(),
+                    permission_denied: false,
+                }],
+                ..Scan::default()
+            });
+        }
     }
 
     pub(super) fn render(&self) {

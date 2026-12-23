@@ -280,6 +280,23 @@ impl Fixture {
     fn present_without_resync(&self) {
         self.window.resynced_at.set(Some(timer::now()));
         self.window.widget.present();
+        self.settle();
+    }
+
+    fn offers_another_check(&self) -> bool {
+        let mut buttons = Vec::<gtk::Button>::new();
+        collect(self.window.shell.controls.upcast_ref(), &mut buttons);
+        let label = |button: &gtk::Button| button.label();
+        buttons
+            .iter()
+            .any(|button| label(button).as_deref() == Some("Check again"))
+    }
+
+    fn details(&self) -> String {
+        let mut expanders = Vec::<gtk::Expander>::new();
+        collect(self.window.shell.controls.upcast_ref(), &mut expanders);
+        let report = expanders[0].child().and_downcast::<gtk::Label>();
+        report.unwrap().text().into()
     }
 
     fn edited(&self) -> Rc<Editor> {
@@ -736,7 +753,8 @@ mod changes {
             assert_eq!(test.mouse.count("scan"), 1);
             let window = &test.window;
             assert!(window.current().is_none() && window.setting_widgets.borrow().is_empty());
-            assert!(window.shell.controls.first_child().is_none());
+            assert!(test.offers_another_check());
+            assert_eq!(test.details(), "Related settings unavailable");
             assert_eq!(
                 test.status(),
                 "Simulated change. Related settings unavailable"
@@ -985,6 +1003,7 @@ mod jobs {
                 let window = &test.window;
                 window.navigate(Route::Buttons);
                 window.select_target(Target::Button(83));
+                let shown = test.dropdown("dpi", None);
                 let (release, wait) = mpsc::channel::<()>();
                 if read {
                     test.mouse.script(move |_| {
@@ -1004,17 +1023,52 @@ mod jobs {
                 assert!(test.status().starts_with("Cancelling"));
                 drop(release);
                 test.settle();
-                assert_eq!(window.selected_target(), None);
-                assert_eq!(window.current().is_none(), read);
-                assert_eq!(window.setting_widgets.borrow().is_empty(), read);
+                let target = read.then_some(Target::Button(83));
+                assert_eq!(window.selected_target(), target);
+                assert!(window.awake().is_some());
+                assert_eq!(test.dropdown("dpi", None) == shown, read);
                 assert_eq!(test.mouse.count("scan"), 1);
-                let status = test.status();
-                assert!(status.starts_with("The operation finished"));
-                assert_eq!(status.contains("with 2 changes"), !read);
+                assert!(test.status().starts_with(if read {
+                    "Reading was cancelled."
+                } else {
+                    "The operation finished with 2 changes"
+                }));
                 test.time.advance(Duration::ZERO);
                 assert!(!window.busy.get());
             });
         }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_cancelled_read_after_a_write_offers_another_check() {
+        preview(|test| {
+            let window = &test.window;
+            let gate = test.mouse.block("scan");
+            window.refresh_after_write("Profile partly applied.".to_owned());
+            window.cancel_hardware();
+            drop(gate);
+            test.settle();
+            assert!(window.current().is_none() && window.setting_widgets.borrow().is_empty());
+            assert!(test.offers_another_check());
+            window.reload();
+            test.settle();
+            assert!(window.awake().is_some() && !window.setting_widgets.borrow().is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_failed_refresh_keeps_the_shown_values() {
+        preview(|test| {
+            let shown = test.dropdown("dpi", None);
+            test.mouse.fail("scan", "Mouse still unavailable");
+            test.window.reload();
+            test.settle();
+            assert_eq!(test.dropdown("dpi", None), shown);
+            assert!(test.window.awake().is_some() && !test.offers_another_check());
+            assert_eq!(test.status(), "Mouse still unavailable");
+        });
     }
 
     #[test]
@@ -1025,7 +1079,8 @@ mod jobs {
             test.window
                 .refresh_after_write("Profile partly applied.".to_owned());
             test.settle();
-            assert!(test.window.current().is_none());
+            assert!(test.window.current().is_none() && test.offers_another_check());
+            assert_eq!(test.details(), "Mouse still unavailable");
             assert_eq!(
                 test.status(),
                 "Profile partly applied. Mouse still unavailable"
