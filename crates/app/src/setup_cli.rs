@@ -38,13 +38,13 @@ const FONTS: [(&str, &[u8]); 3] = [
 const WTYPE_COMMIT: &str = "d71be3a7b3f93b534a2823fd68cabd7ac2a02359";
 const WTYPE_SHA256: &str = "0e16ae99778082fa4c85a52b3a9222291b776c79dffb31085c275c2b5da11360";
 
-pub fn mouse_access_command() -> String {
+pub fn setup_command(task: &str) -> String {
     let on_path = which("mx4-linux").and_then(|path| path.canonicalize().ok());
     let program = match env::current_exe() {
         Ok(program) if on_path.as_ref() != Some(&program) => glib::shell_quote(program),
         _ => "mx4-linux".into(),
     };
-    format!("{} setup mouse-access", program.display())
+    format!("{} setup {task}", program.display())
 }
 
 pub fn desktop(autostart: bool, remove_autostart: bool) -> Result<String> {

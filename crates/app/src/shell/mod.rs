@@ -240,11 +240,7 @@ impl Shell {
         device.append(&self.controls);
         self.stack.add_named(&device, Some(Route::Buttons.page()));
         self.actions_box.append(&label(
-            "Your shortcuts, one gesture away",
-            Some("mx4-heading"),
-        ));
-        self.actions_box.append(&label(
-            "Customize the ring and build local routines. Selecting or editing an action never runs it.",
+            "The ring and your button shortcuts work while mouse integration is on. You can enable it on Home.",
             Some("mx4-subtle"),
         ));
         self.stack.add_named(
@@ -252,9 +248,8 @@ impl Shell {
             Some(Route::Ring.page()),
         );
         let profiles = widgets::page_box(18, 24);
-        profiles.append(&label("A setup for every task", Some("mx4-heading")));
         profiles.append(&label(
-            "Save confirmed hardware settings for this mouse. Button shortcuts and ring positions are configured separately.",
+            "A profile keeps the settings stored in the mouse, such as pointer speed, wheels and haptics. It changes the mouse only when you select Apply. The Actions Ring and your button shortcuts are not part of it.",
             Some("mx4-subtle"),
         ));
         profiles.append(&self.profile_controls);

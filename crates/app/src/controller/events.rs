@@ -128,7 +128,9 @@ impl Controller {
         self.error.take();
         let trigger = self.active_config().and_then(|config| config.ring_button);
         self.notify(match trigger {
-            None => "Enabled · manual Actions Ring and configured button shortcuts.".to_owned(),
+            None => {
+                "Enabled · your button shortcuts work. No button opens the Actions Ring.".to_owned()
+            }
             Some(cid) => {
                 let name = button_name(cid).map_or(format!("button {cid}"), str::to_lowercase);
                 format!("Enabled · press the {name} once, then click an action.")

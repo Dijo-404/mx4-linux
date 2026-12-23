@@ -4,7 +4,7 @@ use gtk::pango;
 use gtk::prelude::*;
 
 use crate::mouse_view::ModelPicture;
-use crate::setup_cli::mouse_access_command;
+use crate::setup_cli::setup_command;
 use crate::widgets::{self, button, label};
 use crate::window::Window;
 
@@ -43,8 +43,7 @@ impl Disconnected {
             Self::Missing => Text {
                 title: "Connect your\nMX Master 4",
                 eyebrow: "[ no device ]",
-                lede: "MX4 Linux looks for the mouse through a Logi Bolt receiver or Bluetooth. \
-                       Checking never changes a setting.",
+                lede: "MX4 Linux finds the mouse over Bluetooth or a Logi Bolt receiver.",
                 status: "No MX Master 4 found".to_owned(),
                 token: "○ not connected",
                 steps: [
@@ -60,36 +59,36 @@ impl Disconnected {
             Self::Denied => Text {
                 title: "Allow access to\nyour mouse",
                 eyebrow: "[ access needed ]",
-                lede: "The mouse is connected, but this account cannot open its device node yet.",
-                status: "Device access denied".to_owned(),
+                lede: "The mouse is connected, but your user account is not allowed to use it yet.",
+                status: "No permission for the mouse".to_owned(),
                 token: "○ no access",
                 steps: [
-                    ("Install access", mouse_access_command()),
+                    ("Run this in a terminal", setup_command("mouse-access")),
                     (
-                        "Reconnect",
-                        "Replug the receiver or toggle Bluetooth so the rule applies.".to_owned(),
+                        "Enter your password",
+                        "Only this step needs administrator rights.".to_owned(),
                     ),
                     (
                         "Check again",
-                        "Settings are read only; nothing is written.".to_owned(),
+                        "Still no access? Unplug the receiver and plug it in again, or turn Bluetooth off and on.".to_owned(),
                     ),
                 ],
             },
             Self::Offline => Text {
                 title: "Wake your\nmouse",
                 eyebrow: "[ asleep ]",
-                lede: "The mouse is paired but not responding. It sleeps after a few idle minutes.",
+                lede: "The mouse is paired but does not respond. It sleeps when you do not use it for a few minutes.",
                 status: mouse.unwrap_or_else(|| "MX Master 4".to_owned()),
                 token: "○ asleep",
                 steps: [
                     ("Wake it", "Move or click the mouse."),
                     (
                         "Charge it",
-                        "Connect the USB-C cable if the battery may be empty.",
+                        "If it stays asleep, connect the USB-C cable.",
                     ),
                     (
                         "Check again",
-                        "Settings appear as soon as the mouse answers.",
+                        "The settings appear when the mouse responds.",
                     ),
                 ]
                 .map(|(step, detail)| (step, detail.to_owned())),
@@ -167,10 +166,16 @@ impl Shell {
                 .hexpand(true)
                 .build();
             copy.append(&label(step, Some("heading")));
-            let detail = label(detail, Some("mx4-subtle"));
-            detail.set_selectable(reason == Disconnected::Denied && index == 0);
-            copy.append(&detail);
+            let text = label(detail, Some("mx4-subtle"));
+            copy.append(&text);
             row.append(&copy);
+            if reason == Disconnected::Denied && index == 0 {
+                text.set_selectable(true);
+                text.set_wrap_mode(pango::WrapMode::WordChar);
+                let copy = widgets::copy_button("command", detail);
+                copy.add_css_class("mx4-secondary");
+                row.append(&copy);
+            }
             rows.append(&row);
         }
         note.append(&rows);

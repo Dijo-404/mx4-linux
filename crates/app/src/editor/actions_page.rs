@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::widgets::{Question, bounded_dropdown, label, selected};
 
 use super::draft::{self, Field, StepKind, Steps};
-use super::{Editor, Lists, alert, dropdown, intro, page, show_alert};
+use super::{Editor, Lists, alert, dropdown, page, show_alert};
 
 pub(super) struct ActionsPage {
     pub page: gtk::Box,
@@ -25,6 +25,7 @@ pub(super) struct ActionsPage {
     pub id: adw::EntryRow,
     pub app: adw::EntryRow,
     pub details_error: gtk::Label,
+    pub id_error: gtk::Label,
     pub advanced: adw::ExpanderRow,
     pub steps: adw::PreferencesGroup,
     pub step_rows: RefCell<Vec<adw::ExpanderRow>>,
@@ -41,12 +42,11 @@ pub(super) struct ActionsPage {
 impl ActionsPage {
     pub fn new(lists: &Lists) -> Self {
         let (page, scroll) = page();
-        let (heading, _) = intro(
-            "Make a shortcut your own",
-            "Choose a routine, name it, then add the steps you need. Assign it to a ring position \
-             or mouse button in Actions Ring. Editing and saving never run a routine.",
-        );
-        page.append(&heading);
+        page.append(&label(
+            "A routine runs one or more steps. Put it on a ring position or a mouse button in the \
+             Actions Ring tab. Nothing runs while you edit.",
+            Some("dim-label"),
+        ));
 
         let routines = column(12);
         routines.append(&label("Routine", Some("heading")));
@@ -83,18 +83,17 @@ impl ActionsPage {
         let details = adw::PreferencesGroup::builder()
             .title("Routine details")
             .description(
-                "Leave the application empty to run anywhere. To limit a routine, enter the exact \
-                 focused Niri app ID.",
+                "Leave the application empty to use the routine everywhere. To find the app ID of an \
+                 open window, run niri msg focused-window.",
             )
             .build();
         let name = entry("Name", 80);
         let id = entry("Action ID", 64);
-        let app = entry("Only in this application (optional)", 256);
+        let app = entry("Only in this application (app ID, optional)", 256);
         details.add(&name);
         details.add(&app);
-        page.append(&details);
         let details_error = alert();
-        page.append(&details_error);
+        page.append(&with_error(&details, &details_error));
 
         let steps_section = column(12);
         let steps = adw::PreferencesGroup::builder().title("Steps").build();
@@ -155,12 +154,13 @@ impl ActionsPage {
             .build();
         advanced.add_row(&id);
         advanced.add_row(&hint(
-            "Action IDs use lowercase letters, numbers, hyphens and underscores. Ring positions \
-             and button assignments follow ID changes automatically.",
+            "The name of this routine in the settings file and in mx4-linux commands. Use \
+             lowercase letters, numbers, hyphens and underscores.",
         ));
-        more.add(&advanced);
         more.add(&help());
-        page.append(&more);
+        more.add(&advanced);
+        let id_error = alert();
+        page.append(&with_error(&more, &id_error));
 
         Self {
             page,
@@ -175,6 +175,7 @@ impl ActionsPage {
             id,
             app,
             details_error,
+            id_error,
             advanced,
             steps,
             step_rows: RefCell::default(),
@@ -192,6 +193,13 @@ impl ActionsPage {
 
 fn column(spacing: i32) -> gtk::Box {
     gtk::Box::new(gtk::Orientation::Vertical, spacing)
+}
+
+fn with_error(group: &adw::PreferencesGroup, error: &gtk::Label) -> gtk::Box {
+    let section = column(8);
+    section.append(group);
+    section.append(error);
+    section
 }
 
 fn add_row(dropdown: &gtk::DropDown, button: &gtk::Button) -> gtk::Box {
@@ -227,9 +235,7 @@ fn help() -> adw::ExpanderRow {
         .margin_bottom(12)
         .build();
     content.append(&label(
-        "Use a JSON array containing one or more steps. Command arguments are literal strings. \
-         Text and in-app shortcuts need wtype; niri commands and application conditions need \
-         niri. Saving a routine does not execute it.",
+        "When you edit steps as JSON, write a list of steps like these:",
         Some("dim-label"),
     ));
     let examples = json!([
@@ -255,10 +261,10 @@ fn help() -> adw::ExpanderRow {
             .build(),
     );
     content.append(&label(
-        "Use Linux key names such as CTRL, ALT, SHIFT, SUPER, ENTER and F1. Super, media, volume, \
-         brightness and Print keys, and Alt+Tab, Alt+Grave and Alt+F4, need the optional \
-         input-access rule. Without it, use a niri or command step. A routine can contain up to 64 \
-         steps. Each delay is at most 30 seconds, with 60 seconds total.",
+        "Key names are CTRL, ALT, SHIFT, SUPER, ENTER, F1 and so on. Super, media, volume, \
+         brightness and Print keys, and Alt+Tab, Alt+Grave and Alt+F4, work only after you run \
+         mx4-linux setup keyboard-access in a terminal. A routine can have up to 64 steps. One \
+         wait can take 30 seconds, all waits together 60 seconds.",
         Some("dim-label"),
     ));
     let row = adw::ExpanderRow::builder()
@@ -405,21 +411,22 @@ impl Editor {
             let drafts = self.drafts.borrow();
             drafts.check(&self.config.borrow(), &self.selected.borrow())
         };
-        let (mut details, mut steps) = (String::new(), String::new());
-        let entry = match result {
-            Ok(()) => None,
-            Err((Field::Steps, message)) => {
-                steps = message;
-                None
-            }
-            Err((field, message)) => {
-                details = message;
-                Some(if field == Field::Name {
-                    &page.name
-                } else {
-                    &page.id
-                })
-            }
+        let (failed, message) = match result {
+            Ok(()) => (None, String::new()),
+            Err((field, message)) => (Some(field), message),
+        };
+        for (field, alert) in [
+            (Field::Name, &page.details_error),
+            (Field::Id, &page.id_error),
+            (Field::Steps, &page.step_error),
+        ] {
+            let shown = failed == Some(field);
+            show_alert(alert, if shown { &message } else { "" });
+        }
+        let entry = match failed {
+            Some(Field::Name) => Some(&page.name),
+            Some(Field::Id) => Some(&page.id),
+            Some(Field::Steps) | None => None,
         };
         if let Some(entry) = entry {
             entry.add_css_class("error");
@@ -429,10 +436,7 @@ impl Editor {
                 page.advanced.set_expanded(true);
             }
         }
-        let valid = details.is_empty() && steps.is_empty();
-        show_alert(&page.details_error, &details);
-        show_alert(&page.step_error, &steps);
-        valid
+        failed.is_none()
     }
 
     fn toggle_json(&self) {
@@ -463,14 +467,14 @@ impl Editor {
         }
         ensure!(
             self.validate_selected(),
-            "Fix the JSON steps before returning to the step builder."
+            "Fix the JSON before you go back to the list of steps."
         );
         let steps: Vec<Step> = serde_json::from_value(steps)?;
         let steps = Steps::of(&steps)?;
         if matches!(steps, Steps::Json(_)) {
             bail!(
-                "This routine uses steps the builder can't edit (date, clipboard, pointer or \
-                 local). Keep editing it as JSON."
+                "This routine has steps that can only be edited as JSON (date, clipboard, pointer or \
+                 local)."
             );
         }
         Ok(steps)

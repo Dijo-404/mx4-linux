@@ -146,7 +146,8 @@ impl Controller {
             effective: RefCell::default(),
             error: RefCell::default(),
             message: RefCell::new(
-                "Enable mouse integration to use configured button assignments.".to_owned(),
+                "Enable mouse integration to use the Actions Ring and your button shortcuts."
+                    .to_owned(),
             ),
             closed: Cell::default(),
             integration: integration::Integration::default(),
@@ -238,9 +239,9 @@ impl Controller {
             if self.error().is_some_and(|error| error == self.message()) {
                 self.message.replace(
                     if self.reacquire_blocked() {
-                        "Another application changed button reporting. Use Recover or enable integration explicitly to continue."
+                        "Another program took over the mouse buttons. Use Recover or enable mouse integration to continue."
                     } else {
-                        "Local action configuration loaded."
+                        "Your actions are loaded."
                     }
                     .to_owned(),
                 );
@@ -282,7 +283,7 @@ impl Controller {
 
     pub fn configure(&self, cid: Option<u16>, page: EditorPage) {
         if self.action_busy() {
-            self.notify("Wait for or cancel the running routine before editing.");
+            self.notify("Wait for the running routine or stop it before editing.");
             return;
         }
         self.abandon_input();

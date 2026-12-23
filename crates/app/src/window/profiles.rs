@@ -1,11 +1,10 @@
-use std::collections::BTreeMap;
-
 use adw::prelude::*;
+use anyhow::Result;
 use gtk::accessible::Property;
 use gtk::glib;
 use mx4_core::profiles::Profile;
 
-use crate::widgets::{bounded_dropdown, choice_row, clear, label, selected};
+use crate::widgets::{Question, button, choice_row, clear, confirm, label};
 
 use super::device::text_row;
 use super::{Job, Window};
@@ -18,27 +17,96 @@ impl Window {
             self.shell.profile_controls.append(&self.wake_notice());
             return;
         }
-        let group = adw::PreferencesGroup::builder()
-            .title("Profiles")
-            .description(
-                "Save current settings and apply them manually. Haptic playback is excluded.",
-            )
+        let current = adw::PreferencesGroup::new();
+        current.add(&choice_row("Save the current settings", "", &self.save_controls()).row);
+        self.shell.profile_controls.append(&current);
+        let saved = adw::PreferencesGroup::builder()
+            .title("Saved profiles")
             .build();
-        self.shell.profile_controls.append(&group);
-        group.add(&choice_row("Save current settings", "", &self.save_controls()).row);
-        let profiles: BTreeMap<_, _> = match self.profiles.read() {
-            Ok(profiles) => profiles
-                .into_iter()
-                .filter(|(_, profile)| profile.demo == self.demo)
-                .collect(),
+        self.shell.profile_controls.append(&saved);
+        let mut profiles = match self.profiles.read() {
+            Ok(profiles) => profiles,
             Err(error) => {
-                group.add(&text_row("Profiles unavailable", &error.to_string()));
+                saved.add(&text_row("Profiles cannot be read", &error.to_string()));
                 return;
             }
         };
-        if !profiles.is_empty() {
-            let controls = self.apply_controls(profiles);
-            group.add(&choice_row("Apply a saved profile", "", &controls).row);
+        profiles.retain(|_, profile| profile.demo == self.demo);
+        profiles.sort_unstable_keys();
+        if profiles.is_empty() {
+            saved.add(&text_row("No profiles yet", ""));
+        }
+        for (name, profile) in profiles {
+            saved.add(&self.profile_row(name, profile));
+        }
+    }
+
+    fn profile_row(&self, name: String, profile: Profile) -> adw::ActionRow {
+        let row = text_row(&name, "");
+        let apply = gtk::Button::builder()
+            .label("Apply")
+            .valign(gtk::Align::Center)
+            .build();
+        apply.update_property(&[Property::Label(&format!("Apply {name}"))]);
+        apply.connect_clicked(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |_| window.apply_profile(profile.clone())
+        ));
+        row.add_suffix(&apply);
+        let delete = button(
+            &format!("Delete {name}"),
+            Some("user-trash-symbolic"),
+            glib::clone!(
+                #[weak(rename_to = window)]
+                self,
+                move || {
+                    window.ask_to_delete_profile(&name);
+                }
+            ),
+        );
+        delete.add_css_class("mx4-delete");
+        row.add_suffix(&delete);
+        row
+    }
+
+    pub(super) fn ask_to_delete_profile(&self, name: &str) -> adw::AlertDialog {
+        let question = Question {
+            heading: &format!("Delete {name}?"),
+            body: "You cannot undo this. The mouse keeps its current settings.",
+            cancel: "Cancel",
+            confirm: "Delete profile",
+        };
+        let name = name.to_owned();
+        let answered = glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |confirmed| {
+                if confirmed {
+                    window.delete_profile(name.clone());
+                }
+            }
+        );
+        confirm(&self.widget, &question, answered)
+    }
+
+    fn delete_profile(&self, name: String) {
+        let store = self.profiles.clone();
+        self.job(
+            Job::files("Deleting profile…"),
+            move || store.delete(&name),
+            |window, result| window.profiles_changed(result, "Profile deleted."),
+        );
+    }
+
+    fn profiles_changed(&self, result: Result<()>, message: &str) {
+        match result {
+            Ok(()) => {
+                self.set_status(message);
+                self.add_profiles();
+                self.toast(message);
+            }
+            Err(error) => self.set_status(&error.to_string()),
         }
     }
 
@@ -48,7 +116,7 @@ impl Window {
             .css_classes(["mx4-prompt"])
             .build();
         let text = label(
-            "Connect and wake your mouse to save or apply profiles.",
+            "Connect your mouse and move it to wake it. Then you can save and apply profiles.",
             Some("mx4-prompt-text"),
         );
         text.set_hexpand(true);
@@ -113,41 +181,8 @@ impl Window {
         self.job(
             Job::device("Saving profile…"),
             move || store.save(&name, &device.unit),
-            |window, result| match result {
-                Ok(()) => {
-                    window.set_status("Profile saved.");
-                    window.add_profiles();
-                    window.toast("Profile saved.");
-                }
-                Err(error) => window.set_status(&error.to_string()),
-            },
+            |window, result| window.profiles_changed(result, "Profile saved."),
         );
-    }
-
-    fn apply_controls(&self, profiles: BTreeMap<String, Profile>) -> gtk::Box {
-        let names: Vec<_> = profiles.keys().map(String::as_str).collect();
-        let chooser = bounded_dropdown(&names, "Saved mouse profile", 22);
-        chooser.set_hexpand(true);
-        let apply = gtk::Button::builder()
-            .label("Apply")
-            .valign(gtk::Align::Center)
-            .build();
-        let profiles: Vec<_> = profiles.into_values().collect();
-        apply.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            #[weak]
-            chooser,
-            move |_| {
-                if let Some(profile) = selected(&chooser).and_then(|index| profiles.get(index)) {
-                    window.apply_profile(profile.clone());
-                }
-            }
-        ));
-        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        controls.append(&chooser);
-        controls.append(&apply);
-        controls
     }
 
     pub(super) fn apply_profile(&self, profile: Profile) {

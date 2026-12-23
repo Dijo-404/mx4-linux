@@ -29,6 +29,17 @@ pub fn button(text: &str, icon: Option<&str>, clicked: impl Fn() + 'static) -> g
     button
 }
 
+pub fn copy_button(name: &str, text: &str) -> gtk::Button {
+    let copy = gtk::Button::builder()
+        .label("Copy")
+        .valign(gtk::Align::Center)
+        .build();
+    copy.update_property(&[Property::Label(&format!("Copy {name}"))]);
+    let text = text.to_owned();
+    copy.connect_clicked(move |copy| copy.clipboard().set_text(&text));
+    copy
+}
+
 pub fn page_box(spacing: i32, margin: i32) -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)

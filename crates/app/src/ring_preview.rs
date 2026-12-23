@@ -133,7 +133,7 @@ mod imp {
             preview.set_hexpand(true);
             preview.add_css_class("mx4-ring-preview");
             preview.update_property(&[Property::Label(
-                "Actions Ring assignment preview. Arrow keys or numbers 1 through 8 select; Enter or Space edits the assignment.",
+                "Actions Ring preview. Arrow keys or numbers 1 to 8 select a position; Enter or Space changes its action.",
             )]);
             for (index, slot) in self.slots.iter().enumerate() {
                 slot.button.set_parent(&*preview);
@@ -246,6 +246,8 @@ mod imp {
                     _ => y - h / 2.0,
                 };
                 let top = top.min(height - h).max(0.0);
+                // Text between two pixels loses the left edge of its first letter.
+                let (left, top) = (left.round(), top.round());
                 allocate(&slot.label, left, top, label_width, label_height);
             }
             allocate_circle(&self.center, cx, cy, whole(CENTER_RADIUS * 2.0 * scale));
@@ -565,17 +567,41 @@ mod tests {
 
     #[gtk::test]
     #[ignore = "needs a display"]
+    fn labels_start_on_whole_pixels_at_every_size() {
+        let (preview, _) = preview();
+        let mut config = default_config();
+        for scale in [75, 100, 110, 150] {
+            config.ring_scale = Some(scale);
+            preview.update_config(&config);
+            for width in [360, 617, 640, 681] {
+                allocate(&preview, width);
+                for slot in &preview.imp().slots {
+                    let [left, top, ..] = bounds(&preview, &slot.label);
+                    let text = slot.label.text();
+                    assert_eq!(
+                        (left.fract(), top.fract()),
+                        (0.0, 0.0),
+                        "{text} {scale} {width}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
     fn captions_sit_beside_their_faces_on_one_line() {
         let (preview, _) = preview();
         let slots = &preview.imp().slots;
+        let beside = |edge: f32, expected: f64| (f64::from(edge) - expected).abs() <= 0.51;
         for (index, slot) in slots.iter().enumerate() {
             let face = bounds(&preview, &slot.button).map(f64::from);
             let caption = bounds(&preview, &slot.label);
             assert!(match index {
-                0 => close(caption[3], face[1] - LABEL_GAP - CAPTION_LIFT),
-                4 => close(caption[1], face[3] + LABEL_GAP + CAPTION_LIFT),
-                1..4 => close(caption[0], face[2] + LABEL_GAP),
-                _ => close(caption[2], face[0] - LABEL_GAP),
+                0 => beside(caption[3], face[1] - LABEL_GAP - CAPTION_LIFT),
+                4 => beside(caption[1], face[3] + LABEL_GAP + CAPTION_LIFT),
+                1..4 => beside(caption[0], face[2] + LABEL_GAP),
+                _ => beside(caption[2], face[0] - LABEL_GAP),
             });
         }
         let top = bounds(&preview, &slots[0].label)[1];

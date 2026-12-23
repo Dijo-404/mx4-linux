@@ -107,44 +107,35 @@ pub(super) fn application(
     };
     let adapt = switch(
         "Adapt to App",
-        "Use the active application profile; otherwise use General assignments.",
+        "Use an app's own ring and button shortcuts while you work in it.",
         adapt_to_app,
         Preference::AdaptToApp,
     );
     let keep_running = switch(
-        "Keep integration running when the window closes",
-        "Enabled mouse shortcuts stay available. Reopen MX4 Linux to change settings; choose Quit from the menu to stop it.",
+        "Keep mouse integration on when the window closes",
+        "Your shortcuts keep working. To stop them, choose Quit from the menu.",
         background,
         Preference::Background,
     );
 
     let body = widgets::page_box(18, 24);
-    body.append(&label("Application Settings", Some("mx4-heading")));
-    body.append(&label(
-        "MX4 Linux · native local controls",
-        Some("mx4-subtle"),
-    ));
     body.append(&group("Appearance", &[&theme_row.widget]));
     body.append(&group("Actions Ring", &[&adapt.widget]));
     body.append(&group("Window behavior", &[&keep_running.widget]));
     let guide = link_row(
-        "Learn your mouse",
-        "An optional guide to controls and local actions.",
+        "Feature guide",
+        "What you can change and where to find it.",
         link_to(window, Route::Guide),
     );
     let support = link_row(
         "Project support",
-        "Installation, permissions and issue reports.",
+        "Opens the setup instructions in your browser.",
         with_window(window, Window::open_support),
     );
-    body.append(&group("Help", &[guide.upcast_ref(), support.upcast_ref()]));
-    body.append(&label(
-        "Local assignments and mouse settings work without a vendor account.",
-        Some("mx4-subtle"),
-    ));
+    let files = configuration_link(window);
     body.append(&group(
-        "Local configuration",
-        &[configuration_link(window).upcast_ref()],
+        "Help and files",
+        &[guide.upcast_ref(), support.upcast_ref(), files.upcast_ref()],
     ));
     (
         widgets::clamped(&body, 760),
@@ -155,7 +146,7 @@ pub(super) fn application(
 pub(super) fn configuration_link(window: &Weak<Window>) -> adw::ActionRow {
     link_row(
         "Configuration files",
-        "Find your saved actions, preferences and mouse profiles.",
+        "Where your actions, settings and mouse profiles are saved.",
         link_to(window, Route::Configuration),
     )
 }
@@ -173,47 +164,36 @@ pub(super) fn configuration(
     ));
     body.append(&label(
         if demo {
-            "Preview only: these temporary files are deleted when you close the preview. Your own configuration is not used."
+            "This is a preview: its temporary files are deleted when you close it. Your own files are not used."
         } else {
-            "Find your saved actions, preferences and mouse profiles below. You can copy these locations for your own backups."
+            "To make a backup, copy these files."
         },
         Some("mx4-subtle"),
     ));
-    let paths = label(
-        &format!(
-            "Actions and preferences: {}\n\nMouse profiles: {}\n\nRemembered mouse settings: {}",
-            desktop.display(),
-            profiles.display(),
-            remembered.display()
-        ),
-        Some("mx4-paths"),
-    );
-    paths.set_selectable(true);
-    body.append(&paths);
-    let copy = button(
-        "Copy configuration locations",
-        None,
-        glib::clone!(
-            #[weak]
-            paths,
-            move || paths.clipboard().set_text(&paths.text())
-        ),
-    );
-    copy.add_css_class("mx4-secondary");
-    copy.set_halign(gtk::Align::Start);
-    body.append(&copy);
-    body.append(&label(
-        "Opening this page does not change settings or reset a device.",
-        Some("mx4-subtle"),
-    ));
+    let files = adw::PreferencesGroup::new();
+    for (name, path) in [
+        ("Actions and application settings", desktop),
+        ("Mouse profiles", profiles),
+        ("Remembered mouse settings", remembered),
+    ] {
+        let path = path.display().to_string();
+        let row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(name)
+            .subtitle(&path)
+            .subtitle_selectable(true)
+            .build();
+        row.add_suffix(&widgets::copy_button(&format!("path of {name}"), &path));
+        files.add(&row);
+    }
+    body.append(&files);
     widgets::clamped(&body, 760)
 }
 
 pub(super) fn guide(window: &Weak<Window>) -> gtk::ScrolledWindow {
     let body = widgets::page_box(24, 24);
-    body.append(&label("Meet your MX Master 4", Some("mx4-heading")));
     body.append(&label(
-        "Choose a feature to explore. You can leave this guide at any time and return from Settings.",
+        "Choose what you want to change. You can open this guide again from Application settings.",
         Some("mx4-subtle"),
     ));
     let links = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -222,31 +202,31 @@ pub(super) fn guide(window: &Weak<Window>) -> gtk::ScrolledWindow {
         (
             "[1]",
             "Make each button yours",
-            "Select a callout to choose a built-in function or edit its local shortcut.",
+            "Select a button on the picture and choose what it does.",
             Route::Buttons,
         ),
         (
             "[2]",
             "Point, scroll and press",
-            "Set pointer resolution, wheel behavior and the supported panel threshold.",
+            "Set the pointer speed, both wheels and how hard you press the haptic panel.",
             Route::Point,
         ),
         (
             "[3]",
             "Feel your actions",
-            "Adjust physical strength and choose local Actions Ring feedback events.",
+            "Set how strong the pulses are and when the Actions Ring uses them.",
             Route::Haptics,
         ),
         (
             "[4]",
             "Your paired computers",
-            "Read the three channels and explicitly request a paired channel.",
+            "See the three Easy-Switch channels and move the mouse to another computer.",
             Route::EasySwitch,
         ),
         (
             "[5]",
-            "Actions, close at hand",
-            "Preview the ring safely, then build your own local routines.",
+            "Actions Ring and Smart Actions",
+            "Put your actions on the ring and build routines of several steps.",
             Route::Ring,
         ),
     ] {
@@ -258,7 +238,7 @@ pub(super) fn guide(window: &Weak<Window>) -> gtk::ScrolledWindow {
         ));
     }
     body.append(&links);
-    let done = button("All set · Home", None, link_to(window, Route::Home));
+    let done = button("Go to Home", None, link_to(window, Route::Home));
     done.add_css_class("mx4-secondary");
     done.set_halign(gtk::Align::Start);
     body.append(&done);

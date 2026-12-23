@@ -431,7 +431,7 @@ impl Window {
         }
         if automatic && controller.reacquire_blocked() {
             self.set_status(
-                "Another application changed button reporting. Use Recover or enable integration explicitly to continue.",
+                "Another program took over the mouse buttons. Use Recover or enable mouse integration to continue.",
             );
             return;
         }

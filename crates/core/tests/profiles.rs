@@ -590,6 +590,11 @@ fn profile_names_are_checked_and_other_profiles_are_kept() {
     assert_eq!(store.read().unwrap().len(), 2);
     assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 2);
 
+    store.delete(&"é".repeat(64)).unwrap();
+    assert!(store.path.is_symlink());
+    let saved: Value = serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+    assert_eq!(saved["profiles"], json!({"Old": old}));
+
     let full =
         json!({"model": "MX Master 4", "settings": {}, "note": "a".repeat(1024 * 1024 - 150)});
     let full = json!({"version": 1, "profiles": {"Old": full}}).to_string();
@@ -600,8 +605,10 @@ fn profile_names_are_checked_and_other_profiles_are_kept() {
     assert_eq!(store.read().unwrap().len(), 1);
 
     fs::write(&target, "broken").unwrap();
-    let error = store.save("Work", &device).unwrap_err().to_string();
-    assert!(error.starts_with("Cannot read "));
+    for result in [store.save("Work", &device), store.delete("Old")] {
+        let error = result.unwrap_err().to_string();
+        assert!(error.starts_with("Cannot read "), "{error}");
+    }
     assert_eq!(fs::read_to_string(&target).unwrap(), "broken");
 }
 

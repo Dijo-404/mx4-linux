@@ -7,7 +7,7 @@ use super::*;
 use crate::controller::Host;
 use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
-use crate::setup_cli::mouse_access_command;
+use crate::setup_cli::setup_command;
 use crate::testing::{application, gui, pump};
 use crate::window::Job;
 
@@ -69,6 +69,11 @@ fn click(root: &impl IsA<gtk::Widget>, text: &str) {
     };
     let button = all(root).into_iter().find(named);
     button.unwrap_or_else(|| panic!("{text}")).emit_clicked();
+}
+
+fn copied_text(window: &Window) -> String {
+    let content = window.widget.clipboard().content().unwrap();
+    content.value(glib::Type::STRING).unwrap().get().unwrap()
 }
 
 fn callouts(shell: &Shell) -> Vec<gtk::ToggleButton> {
@@ -294,7 +299,7 @@ fn disconnected_pages_explain_the_next_steps() {
             (
                 Disconnected::Denied,
                 "Allow access to\nyour mouse",
-                "Install access",
+                "Run this in a terminal",
                 "/dev/hidraw3: Permission denied",
             ),
             (
@@ -314,9 +319,17 @@ fn disconnected_pages_explain_the_next_steps() {
             assert!(details.iter().all(|details| !details.is_expanded()));
             let copied: Vec<_> = all::<gtk::Label>(&shell.controls)
                 .into_iter()
-                .filter(|label| label.is_selectable() && label.text() == mouse_access_command())
+                .filter(|label| {
+                    label.is_selectable() && label.text() == setup_command("mouse-access")
+                })
                 .collect();
             assert_eq!(copied.len(), usize::from(reason == Disconnected::Denied));
+            if reason == Disconnected::Denied {
+                click(&shell.controls, "Copy");
+                assert_eq!(copied_text(window), setup_command("mouse-access"));
+            }
+            let (minimum, ..) = shell.controls.measure(gtk::Orientation::Horizontal, -1);
+            assert!(minimum <= 760, "{reason:?} needs {minimum} px");
         }
         let page = shell.connect_page().unwrap();
         assert!(page.picture.motion_enabled());
@@ -658,30 +671,43 @@ fn an_unknown_battery_is_named_everywhere() {
 fn identifiers_and_locations_can_be_copied() {
     preview(|window, shell| {
         window.navigate(Route::Settings);
-        let copied = || {
-            let content = window.widget.clipboard().content().unwrap();
-            content.value(glib::Type::STRING).unwrap().get().unwrap()
+        let values = |page: &gtk::Widget| -> Vec<String> {
+            all(page)
+                .into_iter()
+                .filter(|b: &gtk::Button| b.label().as_deref() == Some("Copy"))
+                .map(|copy| {
+                    copy.emit_clicked();
+                    copied_text(window)
+                })
+                .collect()
         };
         let stack = shell.workspace().unwrap().inspectors.stack.clone();
-        let copies: Vec<gtk::Button> = all(&stack)
-            .into_iter()
-            .filter(|b: &gtk::Button| b.label().as_deref() == Some("Copy"))
-            .collect();
-        let values: Vec<String> = copies
-            .iter()
-            .map(|copy| {
-                copy.emit_clicked();
-                copied()
-            })
-            .collect();
-        assert_eq!(values, ["MX Master 4 · Demo", "demo:mx-master-4"]);
+        assert_eq!(
+            values(stack.upcast_ref()),
+            ["MX Master 4 · Demo", "demo:mx-master-4"]
+        );
 
         window.navigate(Route::Configuration);
         let page = shell.stack.visible_child().unwrap();
         assert!(texts(&page)[1].contains("temporary files are deleted"));
-        click(&page, "Copy configuration locations");
-        let path = window.controller.store.path.display().to_string();
-        assert!(copied().contains(&path) && copied().contains("remembered.json"));
+        let copied = values(&page);
+        assert_eq!(
+            copied[0],
+            window.controller.store.path.display().to_string()
+        );
+        assert_eq!(copied[1], window.profiles.path.display().to_string());
+        assert!(copied.len() == 3 && copied[2].ends_with("remembered.json"));
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn home_fits_the_smallest_wide_window() {
+    preview(|_, shell| {
+        assert!(!shell.narrow.get());
+        let page = &shell.home.page;
+        let (minimum, ..) = page.measure(gtk::Orientation::Horizontal, -1);
+        assert!(minimum <= 760, "{minimum} px");
     });
 }
 

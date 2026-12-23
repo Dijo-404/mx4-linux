@@ -79,7 +79,7 @@ impl Editor {
         if self.close_question().is_none() {
             let question = Question {
                 heading: "Discard unsaved changes?",
-                body: "Your ring assignments and routines have not been saved.",
+                body: "Your changes to the ring and the routines are not saved.",
                 cancel: "Keep editing",
                 confirm: "Discard changes",
             };

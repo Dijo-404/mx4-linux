@@ -28,8 +28,8 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-secondary:active { background: #3a3535; }
 
 .mx4-shell headerbar { background: #201d1d; border: none; border-bottom: 1px solid #fdfcfc1f; box-shadow: none; padding: 4px 8px; }
-.mx4-shell headerbar button:not(.mx4-secondary) { background: transparent; }
-.mx4-shell headerbar button:not(.mx4-secondary):hover { background: #302c2c; }
+.mx4-shell headerbar button:not(.mx4-secondary):not(.suggested-action) { background: transparent; }
+.mx4-shell headerbar button:not(.mx4-secondary):not(.suggested-action):hover { background: #302c2c; }
 .mx4-shell headerbar button { min-height: 22px; padding: 4px 12px; }
 .mx4-shell headerbar button.image-button { min-width: 22px; padding: 4px; }
 .mx4-shell .mx4-heading { font-size: 22px; font-weight: 700; letter-spacing: 0; }
@@ -94,7 +94,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-editor stackswitcher button:hover { background: #302c2c; }
 .mx4-shell.mx4-editor stackswitcher button:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
 .mx4-shell.mx4-editor .mx4-editor-page { padding: 0; }
-.mx4-shell.mx4-editor .mx4-editor-intro { margin-bottom: 8px; }
 .mx4-shell.mx4-editor .error { color: #ffb4a5; }
 .mx4-shell.mx4-editor .card { border-radius: 4px; border: 1px solid #fdfcfc1f; box-shadow: none; }
 .mx4-shell preferencesgroup .header .heading, .mx4-shell .mx4-editor-page label.heading { color: #b9b5b5; font-size: 12px; font-weight: 500; }
@@ -118,8 +117,8 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-editor checkbutton > check:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
 .mx4-shell.mx4-editor checkbutton:focus-visible > check { outline: 2px solid #77acdf; outline-offset: 2px; }
 .mx4-shell list.boxed-list > row.activatable:hover, .mx4-shell row.expander list.nested > row.activatable:hover { background: #2a2626; }
-.mx4-shell .mx4-editor-page button.mx4-delete { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; min-width: 34px; }
-.mx4-shell .mx4-editor-page button.mx4-delete:hover, .mx4-shell .mx4-editor-page button.mx4-delete:focus-visible { background: #302c2c; color: #ffb4a5; border-color: #ffb4a5; }
+.mx4-shell button.mx4-delete { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; min-width: 34px; }
+.mx4-shell button.mx4-delete:hover, .mx4-shell button.mx4-delete:focus-visible { background: #302c2c; color: #ffb4a5; border-color: #ffb4a5; }
 .mx4-shell list.boxed-list > row.activatable:active { background: #302c2c; }
 .mx4-shell list.boxed-list > row:focus-visible, .mx4-shell row.entry:focus-within { outline: 2px solid #77acdf; outline-offset: -2px; }
 .mx4-shell row label.subtitle { color: #b9b5b5; opacity: 1; font-size: 12px; }
@@ -153,11 +152,10 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell scale > trough { background: #fdfcfc26; }
 .mx4-shell scale > trough > highlight { background: #f1eeee; }
 .mx4-shell label > selection { background: #77acdf4d; color: #fdfcfc; }
-.mx4-shell .mx4-paths { border-left: 2px solid #646262; padding: 4px 0 4px 12px; }
 
 .mx4-shell.mx4-light { background: #fdfcfc; color: #201d1d; }
 .mx4-shell.mx4-light headerbar { background: #fdfcfc; color: #201d1d; border-color: #0f00001f; }
-.mx4-shell.mx4-light headerbar button:not(.mx4-secondary):hover { background: #f1eeee; }
+.mx4-shell.mx4-light headerbar button:not(.mx4-secondary):not(.suggested-action):hover { background: #f1eeee; }
 .mx4-shell.mx4-light .mx4-subtle, .mx4-shell.mx4-light .dim-label, .mx4-shell.mx4-light .dimmed { color: #646262; }
 .mx4-shell.mx4-light .mx4-eyebrow { color: #646262; }
 .mx4-shell.mx4-light .mx4-lede { color: #424245; }
@@ -213,7 +211,7 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-light row.expander list.nested > row { border-color: #0f00001f; }
 .mx4-shell.mx4-light list.boxed-list > row.activatable:hover, .mx4-shell.mx4-light row.expander list.nested > row.activatable:hover { background: #f8f7f7; }
 .mx4-shell.mx4-light list.boxed-list > row.activatable:active { background: #f1eeee; }
-.mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:hover, .mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:focus-visible { background: #f1eeee; color: #a32524; border-color: #a32524; }
+.mx4-shell.mx4-light button.mx4-delete:hover, .mx4-shell.mx4-light button.mx4-delete:focus-visible { background: #f1eeee; color: #a32524; border-color: #a32524; }
 .mx4-shell.mx4-light list.boxed-list > row:focus-visible, .mx4-shell.mx4-light row.entry:focus-within,
 .mx4-shell.mx4-light spinbutton:focus-within, .mx4-shell.mx4-light switch:focus-visible { outline-color: #0056b3; }
 .mx4-shell.mx4-light row label.subtitle { color: #646262; }
@@ -240,7 +238,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-light scale > trough { background: #0f00001f; }
 .mx4-shell.mx4-light scale > trough > highlight { background: #201d1d; }
 .mx4-shell.mx4-light label > selection { background: #0056b333; color: #201d1d; }
-.mx4-shell.mx4-light .mx4-paths { border-color: #0f000033; }
 
 .mx4-shell.reduced-motion *, .mx4-shell.reduced-motion { transition-duration: 0s; animation-duration: 0s; }
 .mx4-shell.reduced-motion button:not(.device-card):not(.surface-marker):not(.preview-ring-action) > *,
