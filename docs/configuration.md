@@ -4,7 +4,7 @@ MX4 Linux separates hardware profiles from desktop actions. Both use `$XDG_CONFI
 
 ## Desktop configuration
 
-`desktop.json` holds the ring, routines, button bindings and feedback preference. Edit it in the GUI: open **Actions Ring** or **Smart Actions**, then click **Edit actions**. Or export the complete document before changing it:
+`desktop.json` holds the ring, routines, button bindings and feedback preference. Edit it in the GUI: open **Actions Ring**, then click **Edit ring** or **Edit routines**. Or export the complete document before changing it:
 
 ```bash
 mx4-linux actions show > desktop.json
@@ -44,13 +44,13 @@ The ring trigger opens with a single press and stays open for pointer or keyboar
 
 Optional `assignment_profiles` maps profile IDs to objects with `label`, exact `app_id` (or `"*"` for General), eight-position `ring`, and `button_bindings`. `ring_groups` and `ring_button` are optional in each profile. `active_profiles` maps exact app IDs and/or `"*"` to an existing profile with the same app ID. Up to 64 profiles are allowed; all profiles, including inactive ones, are validated before saving.
 
-A profile without `ring_button` inherits the persisted root trigger. Explicit `null` disables its physical ring trigger, while an allowed integer overrides it. Each profile's ordinary bindings must exclude its effective trigger. With no physical trigger, all six supported controls may have ordinary bindings; **Open Actions Ring** and the CLI/desktop shortcut still work. An integration session with no trigger or bindings keeps its ownership/recovery checks and makes no new reporting changes.
+A profile without `ring_button` inherits the persisted root trigger. Explicit `null` disables its physical ring trigger, while an allowed integer overrides it. Each profile's ordinary bindings must exclude its effective trigger. With no physical trigger, all six supported controls may have ordinary bindings; `mx4-linux ring` and a desktop shortcut for it still open the ring. An integration session with no trigger or bindings keeps its ownership/recovery checks and makes no new reporting changes.
 
 With `adapt_to_app` enabled (the default), the active exact-app profile wins, then active General, then root assignments. Disabled adaptation uses General/root while retaining the actual focused app and window for action conditions and focus safety. Changing this preference preserves an already-open ring and running routine; future assignments become live after the listener acknowledges its safe control transition.
 
-The device page's context selector edits the selected exact-app/General scope even when adaptation is disabled. Every local button menu offers **Default**, **Show Actions Ring**, and existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The full-window editor labels its scope General; shared routine definitions remain shared.
+**Buttons for** on the **Buttons** page lists General and each application with an active profile, and is hidden without one. It edits the selected scope even when adaptation is disabled. The **Action** list of every button offers **Default**, **Show Actions Ring** and the existing actions. Choosing a different trigger releases the old trigger; replacing a trigger with an ordinary action or Default explicitly disables that scope's trigger. Conflicts in any inheriting profile reject the save. The pencil button beside **Buttons for** opens the editor for the ring and buttons of the selected application, and the editor names it. **Edit ring** on the **Actions Ring** page always edits the assignments of the document root, which an active General profile replaces; the editor says so. Routines are shared by all applications.
 
-Built-in mouse functions are global hardware settings. Replacing a local assignment with a built-in function first waits for confirmed reporting restoration, then saves the local clear before attempting the hardware write. If the hardware request fails, the local clear remains saved and the status reports both results.
+A **Mouse function** is a setting of the mouse and the same in every application. Choosing one for a button that has an **Action** first waits until the button is given back, then saves **Default** as its action before it writes to the mouse. If the mouse does not confirm the function, the action stays **Default** and the status reports both results.
 
 ### Adjusting an action
 
@@ -58,7 +58,7 @@ An action may have an `adjustment` object with nonempty `increase` and `decrease
 
 ### Action groups
 
-Expand **Action groups** in the Actions Ring editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
+Expand **Action groups** in the **Actions Ring** tab of the editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
 
 For example, this optional fragment puts three routines behind the right-hand position (position `"2"`):
 
@@ -160,9 +160,9 @@ mx4-linux profile list
 mx4-linux profile apply Work
 ```
 
-Add `--device "$DEVICE_ID"` when more than one mouse is online, using the quoted opaque identifier shown in the [README example](../README.md#examples). Names are trimmed and must contain 1–64 characters without control characters. Saving an existing name replaces that profile. Profiles contain readable current settings and exclude the command-only `haptic-play` setting. A profile saved while the wheel is in free spin also leaves out the SmartShift threshold, because the mouse does not report it in that mode. Preview profiles are marked `demo` and cannot be applied to physical devices.
+Add `--device "$DEVICE_ID"` when more than one mouse is online, using the quoted opaque identifier shown in the [README example](../README.md#examples). Names are trimmed and must contain 1–64 characters without control characters. Saving an existing name replaces that profile. Profiles contain readable current settings and exclude the command-only `haptic-play` setting. A profile saved while the wheel is in free spin also leaves out the SmartShift speed, because the mouse does not report it in that mode. Preview profiles are marked `demo` and cannot be applied to physical devices.
 
-Application validates the entire profile against the current device's available settings, ranges, choices and button IDs before any write. Hardware failures or cancellation can still leave part of the plan applied; the error reports the completed count. Refresh to inspect actual values. Profiles are manual and do not auto-apply on login, focus change or reconnect.
+Application validates the entire profile against the current device's available settings, ranges, choices and button IDs before any write. Hardware failures or cancellation can still leave part of the plan applied; the error reports the completed count. Refresh to inspect actual values. Profiles are manual and do not auto-apply on login, focus change or reconnect. The **Mouse profiles** page also saves and applies them, and is the place to delete one.
 
 ## Environment variables
 

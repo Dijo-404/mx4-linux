@@ -110,11 +110,11 @@ The dry run prints the rule and the commands, and does not invoke sudo or change
 
 The rule grants the active local desktop user access through `uaccess`. It matches Logitech Bolt USB `046d:c548` and MX Master 4 Bluetooth regular/business models `b042` / `b048`. It does not grant world access or `/dev/uinput` access. Bluetooth matching is implemented, but a live Bluetooth connection has not been validated.
 
-Wake the mouse and click **Check again** or **Refresh**. The GUI also monitors attachment and permission changes. Run the application as your regular user.
+Wake the mouse and click **Check again** or the refresh button in the header. The GUI also monitors attachment and permission changes. Run the application as your regular user.
 
 ## Optional virtual keyboard access
 
-Text and in-application shortcuts such as Ctrl+C go through wtype and need no extra privileged setup. Desktop-level shortcuts need `/dev/uinput` even with wtype: Super, media, volume, brightness and Print keys, Alt+Tab, Alt+Grave and Alt+F4. A Niri or **Run command** step avoids this; see [Create a Smart Action](desktop-features.md#create-a-smart-action). To allow these shortcuts, or to use shortcuts without wtype:
+Text and in-application shortcuts such as Ctrl+C go through wtype and need no extra privileged setup. Desktop-level shortcuts need `/dev/uinput` even with wtype: Super, media, volume, brightness and Print keys, Alt+Tab, Alt+Grave and Alt+F4. A Niri or **Run command** step avoids this; see [Create a Smart Action](desktop-features.md#create-a-smart-action). While access is missing, the **Actions Ring** page shows this command under **Allow system keys**, and the one for wtype under **Allow typing**. To allow these shortcuts, or to use shortcuts without wtype:
 
 ```bash
 mx4-linux setup keyboard-access --dry-run
@@ -138,13 +138,13 @@ mx4-linux setup desktop --remove-autostart
 
 ## Updating
 
-Choose **Quit MX4 Linux** from the application menu if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only installed again when it changed or a connected mouse is not accessible.
+Choose **Quit MX4 Linux** from the main menu (`F10`) if you started it yourself, then run the install command again, or `git pull --ff-only && ./install.sh` in a checkout. An update keeps profiles and desktop configuration, and the udev rule is only installed again when it changed or a connected mouse is not accessible.
 
 If you built 0.3 from `main` before `mx4-linux setup` existed, its install folder contains `scripts/`. Update it with the install command or from a checkout, not with the `install.sh` in that folder, which stops halfway.
 
 ## Uninstalling
 
-Choose **Quit MX4 Linux** from the application menu first, so that it can restore the mouse's previous reporting state. Then remove the login service, the program and the launcher:
+Choose **Quit MX4 Linux** from the main menu (`F10`) first, so that it can restore the mouse's previous reporting state. Then remove the login service, the program and the launcher:
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"

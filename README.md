@@ -24,7 +24,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/home-light.png" />
-    <img src="docs/assets/readme/home-dark.png" alt="MX4 Linux Home page with the interactive mouse model, the Mouse integration switch and links to the Actions Ring and Smart Actions" width="820" />
+    <img src="docs/assets/readme/home-dark.png" alt="MX4 Linux Home page with the mouse model, the Mouse integration card and links to the Actions Ring and Smart Actions" width="820" />
   </picture>
 </p>
 
@@ -41,19 +41,20 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 
 **Mouse settings.** All settings are read from the mouse and confirmed after every write.
 
-- **Pointer and scrolling:** DPI, scroll-wheel mode, SmartShift, ratchet force, wheel and thumb-wheel direction.
-- **Press sensitivity:** Light, Medium and Firm presets for the haptic panel, plus the raw threshold the mouse reports.
-- **Haptic feedback:** set the strength from 0 (off) to 100 and play any waveform the mouse supports.
-- **Buttons:** change the built-in function of the middle, back, forward, gesture and wheel-mode buttons, or give them a local shortcut.
-- **Easy-Switch:** move the mouse to another paired computer.
-- **Profiles:** save settings by name and apply them later. Optionally remember settings per mouse and restore them when it reconnects.
+- **Pointer and scrolling:** pointer speed (DPI), wheel mode, SmartShift speed, ratchet strength, smooth scrolling and the direction of both wheels.
+- **Press sensitivity:** Light, Medium and Firm presets for the haptic panel, or an exact value.
+- **Haptic feedback:** set the strength from 0 (off) to 100 and play any effect the mouse supports.
+- **Buttons:** give the middle, back, forward, gesture and wheel mode buttons an action, or change the function the mouse itself sends.
+- **Easy-Switch:** move the mouse to another paired computer. Mouse integration stays enabled and starts again when the mouse returns.
+- **Mouse profiles:** save settings by name, apply them later and delete them. Optionally remember settings per mouse and restore them when it reconnects.
 
 **Actions Ring.**
 
 - Eight positions around the pointer. Select with a click, the arrow keys or `1`–`8`.
 - Turn any position into a side menu of up to six routines.
-- Choose which ring events give a physical pulse: ring opens, hover, select or routine completes. Opening the ring with the haptic panel adds no pulse, because the panel clicks by itself. Battery saving mode stops pulses at 10% battery or lower.
+- Choose when the mouse vibrates: the ring opens, the pointer moves to an action, you choose an action or a Smart Action finishes. Opening the ring with the haptic panel adds no pulse, because the panel clicks by itself. **Save battery** stops these vibrations at 10% battery or less.
 - A live preview in the editor shows the ring as you change it.
+- An application with its own assignment profile has its own ring and buttons. Choose it under **Buttons for** on the **Buttons** page to edit them.
 
 **Smart Actions.**
 
@@ -68,12 +69,12 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/assets/readme/buttons.png" alt="Buttons page: labelled mouse controls with the Back button inspector open" /></td>
-    <td width="50%"><img src="docs/assets/readme/haptics.png" alt="Haptic Feedback page: strength slider with Apply, waveform preview and Actions Ring feedback switches" /></td>
+    <td width="50%"><img src="docs/assets/readme/buttons.png" alt="Buttons page: labelled mouse controls and the Back button panel with its Action and Mouse function" /></td>
+    <td width="50%"><img src="docs/assets/readme/haptics.png" alt="Haptic feedback page: haptic strength with Apply, a haptic effect to play and the Actions Ring feedback switches" /></td>
   </tr>
   <tr>
-    <td align="center"><sub><b>Buttons</b>: built-in function and local shortcut for each control</sub></td>
-    <td align="center"><sub><b>Haptic Feedback</b>: strength, waveform preview and ring pulses</sub></td>
+    <td align="center"><sub><b>Buttons</b>: an action and a mouse function for each button</sub></td>
+    <td align="center"><sub><b>Haptic feedback</b>: strength, effects and ring vibrations</sub></td>
   </tr>
   <tr>
     <td><img src="docs/assets/readme/ring-editor.png" alt="Actions Ring editor with a live preview of the eight positions" /></td>
@@ -147,7 +148,7 @@ This compiles the checkout with Cargo and installs the result to the same folder
 <details>
 <summary><b>Update</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu, then run the install command again. In a git checkout:
+Choose **Quit MX4 Linux** from the main menu (`F10`), then run the install command again. In a git checkout:
 
 ```bash
 git pull --ff-only
@@ -161,7 +162,7 @@ If the new version cannot be downloaded or started, the installed version stays 
 <details>
 <summary><b>Uninstall</b></summary>
 
-Choose **Quit MX4 Linux** from the app menu. Then run:
+Choose **Quit MX4 Linux** from the main menu (`F10`). Then run:
 
 ```bash
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -182,7 +183,7 @@ Saved settings stay in `${XDG_CONFIG_HOME:-$HOME/.config}/mx4-linux/`; the integ
 ```bash
 mx4-linux doctor          # check the session and device permissions
 mx4-linux devices --json  # list the mouse and the settings it supports
-mx4-linux                 # open the control panel (or use the app menu)
+mx4-linux                 # open the control panel (or use your app launcher)
 mx4-linux gui --demo      # or explore with a simulated mouse
 ```
 
@@ -191,9 +192,11 @@ mx4-linux gui --demo      # or explore with a simulated mouse
 3. Click an action, or press the panel again to close the ring.
 4. Use **Customize mouse** to change settings and buttons, and **Actions Ring** or **Smart Actions** to change what the ring does.
 
-Closing the window keeps integration running in the background. Reopen MX4 Linux from your launcher to get back to it. **Disable** stops integration. **Quit** (`Ctrl+Q`) exits and restores the buttons' previous reporting. You can turn off background running under **Application Settings**.
+Closing the window keeps integration running in the background. Reopen MX4 Linux from your launcher to get back to it. **Disable** stops integration. **Quit** (`Ctrl+Q`) exits and restores the buttons' previous reporting. To stop integration with the window instead, turn off **Keep mouse integration on when the window closes** in **App settings** (`Ctrl+,`).
 
-To add an app to the ring, open the Actions Ring editor and choose **Add application**. Pick the position under **Replace the action at**, select the app, then click **Save changes**. Saving does not launch the app.
+Everything else is in the main menu (`F10`): **Actions Ring and Smart Actions**, **Mouse profiles**, **App settings**, **Pause mouse animation**, **Feature guide**, **Config files**, **Help on GitHub** and **Quit MX4 Linux**.
+
+To add an app to the ring, open **Actions Ring**, click **Edit ring** and choose **Add application**. Pick the position under **Replace the action at**, select the app, then click **Save changes**. Saving does not launch the app.
 
 ## Usage
 
@@ -217,13 +220,16 @@ The installer puts `mx4-linux` in `~/.local/bin`. In a checkout, `cargo run --re
 | `mx4-linux actions validate FILE` / `actions import FILE` | Check or save a complete desktop configuration. |
 | `mx4-linux --help` / `--version` | Show help or the version. |
 
-Exit codes: `0` on success, `1` for runtime or configuration failures, `2` for command-line syntax errors.
+Exit codes: `0` on success, `1` for runtime or configuration failures, such as a ring that cannot open because `desktop.json` is damaged, `2` for command-line syntax errors.
 
 ### Keyboard
 
 | Where | Key | Action |
 | :--- | :--- | :--- |
-| Main window | `Escape` | Close the open inspector, then go back a page. Never closes the app from Home. |
+| Main window | `F10` | Open the main menu. |
+| Main window | `Ctrl+,` | Open **App settings**. |
+| Main window | `Alt+1`–`Alt+5` | Open **Buttons**, **Point, scroll, press**, **Haptic feedback**, **Easy-Switch** or **Settings** of a connected mouse. |
+| Main window | `Escape` | Close the open panel, then go back a page. Never closes the app from Home. |
 | Main window | `Ctrl+Q` | Quit, including background integration. |
 | Action editor | `Ctrl+S` / `Escape` | Save / close, asking first if there are unsaved changes. |
 | Actions Ring | `1`–`8` | Run that position, clockwise from the top. |
@@ -331,7 +337,7 @@ Configuration saves replace each JSON file atomically. Installer scripts replace
 - No telemetry and no network requests by the app. Only the installer downloads: the release, or the source and its crates when it builds. Commands you configure can make their own requests.
 - Mouse integration is opt-in. It takes over only the buttons you assign, never the left or right button, and restores their previous reporting when you disable it or quit.
 - Smart Actions run exactly the commands and input you configure. Commands run as argument lists without a shell. Review imported routines before running them. Native wtype text keeps your clipboard; the `wl-copy` fallback replaces it before pasting.
-- Hardware writes apply immediately and are read back to confirm. A profile is checked before it is written, but if the mouse fails midway, earlier changes stay applied. Refresh to see the result. Haptic playback is never saved or replayed.
+- Hardware writes apply immediately and are read back to confirm. A profile is checked before it is written, but if the mouse fails midway, earlier changes stay applied. Refresh with the button in the header to see the result. Haptic playback is never saved or replayed.
 
 ## How it works
 
@@ -352,7 +358,7 @@ If your shell does not find `mx4-linux`, use `~/.local/bin/mx4-linux`.
 <details>
 <summary><b>No mouse found, or permission denied</b></summary>
 
-Wake the mouse and run `mx4-linux doctor --json`. If access is denied, install the access rule, then click **Check again** or **Refresh**:
+Wake the mouse and run `mx4-linux doctor --json`. If access is denied, install the access rule, then click **Check again** or the refresh button in the header:
 
 ```bash
 mx4-linux setup mouse-access --dry-run
@@ -366,9 +372,9 @@ The installer also applies the rule to devices that are already connected; reloa
 <details>
 <summary><b>Actions Ring gives no haptic pulse</b></summary>
 
-- Check that **Haptic strength** is above 0 under **Haptic Feedback**, and click **Apply**. Moving the slider alone changes nothing on the mouse.
-- Check that **Actions Ring feedback** is on, along with the events you want. Only **Action hover** is on by default.
-- **Ring opens** gives no pulse when the haptic panel opens the ring, because the panel clicks by itself.
+- Check that **Haptic strength** is above 0 on the **Haptic feedback** page, and click **Apply**. Moving the slider alone changes nothing on the mouse.
+- Check that **Actions Ring feedback** is on, along with the events you want. Only **The pointer moves to an action** is on by default.
+- **The ring opens** gives no pulse when the haptic panel opens the ring, because the panel clicks by itself.
 
 </details>
 
@@ -395,6 +401,8 @@ The message names the library. Install the packages of your distribution from th
 <details>
 <summary><b>Shortcuts need wtype or uinput access</b></summary>
 
+While something is missing, the **Actions Ring** page shows **Allow typing** or **Allow system keys** with the command to copy.
+
 On Niri, install your distribution's `wtype` package. Only if there is none, build the pinned helper:
 
 ```bash
@@ -410,9 +418,9 @@ Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+
 - **Desktop:** integration targets Niri on Wayland. Other compositors are untested; the ring may fall back to a normal window, and Niri actions need Niri.
 - **Ring placement and focus:** the ring opens at the pointer and stays inside screen edges, with a centered fallback when the pointer position is unknown. Ring and button shortcuts refuse to type into an MX4 Linux window; `actions run` from the CLI uses the current focus without that guard.
 - **Settings after power loss:** the mouse may reset settings when it loses power or reconnects. Profiles apply only when you choose them. Remembered settings are written back when the app starts or the same mouse reconnects while the app is running, even if mouse integration is disabled. Turn off **Remember settings for this mouse** to stop this.
-- **Not implemented:** Flow, Options+ plugins, and creating per-application assignment profiles from the GUI (they can be imported).
-- **SmartShift:** the threshold can be changed only while the wheel is set to Ratcheted; in free spin the mouse does not report it.
-- **Still to check on hardware:** everything in version 0.3, which was developed with a simulated mouse. Bluetooth, reboot autostart, physical DPI, wheel and press-force changes were open in 0.2 too.
+- **Not implemented:** Flow, Options+ plugins, and creating per-application assignment profiles from the GUI (they can be imported, and then edited in the GUI).
+- **SmartShift speed** can be changed only while **Wheel mode** is **Ratcheted**; in free spin the mouse does not report it.
+- **Still to check on hardware:** Bluetooth, Easy-Switch, sleep, the login after a reboot, and running actions from the ring in a real Niri session. See the [validation record](docs/validation.md).
 
 ## Roadmap
 
