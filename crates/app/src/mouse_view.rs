@@ -1250,7 +1250,8 @@ impl MouseView {
         }
         // Slightly more than a full turn makes Cairo draw rounder small circles.
         let circle = |x, y, radius| cr.arc(x, y, radius, 0.0, 6.284);
-        let (foreground, accent) = if adw::StyleManager::default().is_dark() {
+        let dark = adw::StyleManager::default().is_dark();
+        let (foreground, accent) = if dark {
             ((0.74, 0.80, 0.84, 0.66), (0.47, 0.67, 0.87, 0.96))
         } else {
             ((0.23, 0.31, 0.36, 0.72), (0.0, 0.34, 0.70, 1.0))
@@ -1263,16 +1264,24 @@ impl MouseView {
                 continue;
             };
             let selected = imp.target.borrow().as_ref() == Some(&callout.key);
-            let (r, g, b, a) = if selected { accent } else { foreground };
-            cr.set_source_rgba(r, g, b, a);
-            cr.set_line_width(if selected { 1.6 } else { 1.0 });
+            let stroke = || {
+                if dark {
+                    cr.set_source_rgba(0.13, 0.11, 0.11, 0.7);
+                    cr.set_line_width(3.0);
+                    cr.stroke_preserve()?;
+                }
+                let (r, g, b, a) = if selected { accent } else { foreground };
+                cr.set_source_rgba(r, g, b, a);
+                cr.set_line_width(if selected { 1.6 } else { 1.0 });
+                cr.stroke()
+            };
             cr.move_to(ax, ay);
             let (bx, by) = center.get();
             let midpoint = (ax + bx) / 2.0;
             cr.curve_to(midpoint, ay, midpoint, by, bx, by);
-            cr.stroke()?;
+            stroke()?;
             circle(ax, ay, if selected { 7.0 } else { 6.0 });
-            cr.stroke()?;
+            stroke()?;
         }
         if imp.view.get() == View::Underside {
             let indicators = [
