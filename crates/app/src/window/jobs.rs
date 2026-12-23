@@ -89,16 +89,15 @@ impl Window {
         let message = match result {
             Err(error) => {
                 let detail: String = error.to_string().trim().chars().take(1200).collect();
-                format!("Previous device operation: {detail}")
+                format!("The cancelled operation reported: {detail}")
             }
             Ok(result) => {
-                let progress = (job.changes)(&result).map_or_else(String::new, |count| {
-                    format!(" with {count} confirmed changes")
-                });
-                format!("Previous device operation finished{progress} before cancellation.")
+                let progress = (job.changes)(&result)
+                    .map_or_else(String::new, |count| format!(" with {count} changes"));
+                format!("The operation finished{progress} before it was cancelled.")
             }
         };
-        self.set_status(&format!("{message} Refresh to read current settings."));
+        self.set_status(&format!("{message} Refresh to see the current settings."));
         if job.kind != Kind::Scan {
             self.reload_with(Some(message), READING, false);
         }
@@ -174,7 +173,7 @@ impl Window {
                     window.controller.schedule_reconnect(true);
                 }
                 window.set_status(
-                    "Button restoration was not confirmed. Recover this mouse before changing its mappings or computer.",
+                    "It was not confirmed that the mouse buttons work normally again, so nothing was changed. Use Recover in the mouse settings, then try again.",
                 );
                 return;
             }
@@ -240,7 +239,7 @@ impl Window {
         }
         self.wake_replaying.set(false);
         self.controller.reconnect_cancelled();
-        self.set_status("Cancelling device operation after the current request…");
+        self.set_status("Cancelling… The mouse finishes its current step first.");
     }
 }
 

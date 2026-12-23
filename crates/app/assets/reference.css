@@ -10,7 +10,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell popover modelbutton:hover, .mx4-shell popover modelbutton:selected, .mx4-shell dropdown popover listview row:selected { background: #302c2c; }
 .mx4-shell dropdown popover listview row { padding: 8px 10px; border-radius: 4px; }
 .mx4-shell dropdown popover searchentry { min-height: 32px; margin-bottom: 6px; }
-.mx4-shell dropdown button, .mx4-shell entry, .mx4-shell textview { border-radius: 4px; }
+.mx4-shell dropdown button, .mx4-shell entry, .mx4-shell spinbutton, .mx4-shell textview { border-radius: 4px; }
 .mx4-shell button, .mx4-shell dropdown {
     transition: background-color 160ms cubic-bezier(.2,.8,.2,1), border-color 160ms ease-out, color 160ms ease-out;
 }
@@ -86,6 +86,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell .mx4-inspector-header button { background: transparent; border-color: transparent; }
 .mx4-shell .mx4-inspector-header button:hover { background: #302c2c; }
 .mx4-shell .mx4-inspector preferencesgroup { margin-top: 8px; }
+.mx4-shell .mx4-inspector preferencesgroup:first-child > box > box:first-child > list.boxed-list { border-top: none; }
 .mx4-shell .mouse-callout { min-height: 30px; min-width: 0; padding: 4px 10px; border: 1px solid #777171; border-radius: 4px; background: #201d1df5; color: #fdfcfc; font-size: 12px; font-weight: 500; box-shadow: none; }
 .mx4-shell .mouse-callout:hover { background: #302c2c; border-color: #f1eeee; }
 .mx4-shell .mouse-callout.selected { background: #f1eeee; color: #201d1d; border-color: #77acdf; }
@@ -106,13 +107,12 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell preferencesgroup .header .dim-label, .mx4-shell preferencesgroup .header .dimmed { font-size: 12px; color: #9a9898; }
 .mx4-shell list.boxed-list { background: transparent; color: inherit; border: none; border-top: 1px solid #fdfcfc1f; border-radius: 0; box-shadow: none; }
 .mx4-shell list.boxed-list > row, .mx4-shell list.boxed-list row.expander row.header,
-.mx4-shell row.expander list.nested > row { background: transparent; border: none; border-bottom: 1px solid #fdfcfc1f; border-radius: 0; box-shadow: none; }
+.mx4-shell row.expander list.nested > row { background: transparent; border: none; border-bottom: 1px solid #fdfcfc1f; border-radius: 0; box-shadow: none; padding-left: 0; padding-right: 0; }
 .mx4-shell list.boxed-list > row.expander { border-bottom: none; }
 .mx4-shell row.expander list.nested { background: transparent; }
-.mx4-shell list.boxed-list row > box.header { margin-left: 4px; margin-right: 4px; }
-.mx4-shell row.expander list.nested > row > box.header { margin-left: 20px; }
-.mx4-shell row.expander list.nested > row.entry > box.header { margin-left: 14px; }
-.mx4-shell.mx4-editor row.expander list.nested > row > box:not(.header) { margin-left: 16px; }
+.mx4-shell list.boxed-list row > box.header { margin-left: 0; margin-right: 0; }
+.mx4-shell row.entry > box.header > .editable-area { padding: 0; }
+.mx4-shell row.expander list.nested > row > box { margin-left: 16px; }
 .mx4-shell row.expander list.nested > row.expander { border-bottom: none; }
 .mx4-shell row.expander image.expander-row-arrow, .mx4-shell row.expander:checked image.expander-row-arrow:not(:disabled) { color: #b9b5b5; opacity: 1; }
 /* Adwaita also turns the arrows of closed rows inside an open one. */
@@ -123,10 +123,12 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-editor checkbutton > check:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
 .mx4-shell.mx4-editor checkbutton:focus-visible > check { outline: 2px solid #77acdf; outline-offset: 2px; }
 .mx4-shell list.boxed-list > row.activatable:hover, .mx4-shell row.expander list.nested > row.activatable:hover { background: #2a2626; }
+.mx4-shell list.boxed-list > row.activatable:hover { box-shadow: -8px 0 #2a2626, 8px 0 #2a2626; }
 .mx4-shell .mx4-editor-page button.mx4-delete { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; min-width: 34px; }
 .mx4-shell .mx4-editor-page button.mx4-delete:hover, .mx4-shell .mx4-editor-page button.mx4-delete:focus-visible { background: #302c2c; color: #ffb4a5; border-color: #ffb4a5; }
-.mx4-shell list.boxed-list > row.activatable:active { background: #302c2c; }
-.mx4-shell list.boxed-list > row:focus-visible, .mx4-shell row.entry:focus-within { outline: 2px solid #77acdf; outline-offset: -2px; }
+.mx4-shell list.boxed-list > row.activatable:active { background: #302c2c; box-shadow: -8px 0 #302c2c, 8px 0 #302c2c; }
+.mx4-shell list.boxed-list > row:focus-visible, .mx4-shell row.expander row.header:focus-visible, .mx4-shell row.entry:focus-within { outline: 2px solid #77acdf; outline-offset: 4px; }
+.mx4-shell row.expander list.nested > row:focus-visible, .mx4-shell row.expander list.nested > row.entry:focus-within { outline-offset: -2px; }
 .mx4-shell row label.subtitle { color: #b9b5b5; opacity: 1; font-size: 12px; }
 .mx4-shell list.boxed-list .mx4-subtle, .mx4-shell list.boxed-list .dim-label, .mx4-shell list.boxed-list .dimmed { font-size: 12px; }
 .mx4-shell row.entry label.title { font-size: 14px; }
@@ -148,13 +150,14 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell list.boxed-list entry, .mx4-shell list.boxed-list spinbutton { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; }
 .mx4-shell list.boxed-list dropdown > button:hover, .mx4-shell .mx4-inspector dropdown > button:hover, .mx4-shell .mx4-editor-page dropdown > button:hover,
 .mx4-shell list.boxed-list dropdown > button:checked, .mx4-shell .mx4-inspector dropdown > button:checked, .mx4-shell .mx4-editor-page dropdown > button:checked { background: #2a2626; }
-.mx4-shell list.boxed-list spinbutton > button { background: transparent; border-color: transparent; box-shadow: none; }
+.mx4-shell list.boxed-list spinbutton > button { min-height: 24px; background: transparent; border-color: transparent; box-shadow: none; }
 .mx4-shell list.boxed-list spinbutton > button:hover { background: #302c2c; }
 .mx4-shell spinbutton:focus-within { outline: 2px solid #77acdf; outline-offset: 3px; }
 .mx4-shell row.combo box.suffixes { border: 1px solid #777171; border-radius: 4px; padding: 0 10px; margin-top: 8px; margin-bottom: 8px; }
 .mx4-shell switch:checked { background: #f1eeee; }
 .mx4-shell switch:checked > slider { background: #201d1d; }
 .mx4-shell switch:focus-visible { outline: 2px solid #77acdf; outline-offset: 2px; }
+.mx4-shell scale { padding-left: 0; padding-right: 0; }
 .mx4-shell scale > trough { background: #fdfcfc26; }
 .mx4-shell scale > trough > highlight { background: #f1eeee; }
 .mx4-shell label > selection { background: #77acdf4d; color: #fdfcfc; }
@@ -218,9 +221,10 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-light list.boxed-list, .mx4-shell.mx4-light list.boxed-list > row, .mx4-shell.mx4-light list.boxed-list row.expander row.header,
 .mx4-shell.mx4-light row.expander list.nested > row { border-color: #0f00001f; }
 .mx4-shell.mx4-light list.boxed-list > row.activatable:hover, .mx4-shell.mx4-light row.expander list.nested > row.activatable:hover { background: #f8f7f7; }
-.mx4-shell.mx4-light list.boxed-list > row.activatable:active { background: #f1eeee; }
+.mx4-shell.mx4-light list.boxed-list > row.activatable:hover { box-shadow: -8px 0 #f8f7f7, 8px 0 #f8f7f7; }
+.mx4-shell.mx4-light list.boxed-list > row.activatable:active { background: #f1eeee; box-shadow: -8px 0 #f1eeee, 8px 0 #f1eeee; }
 .mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:hover, .mx4-shell.mx4-light .mx4-editor-page button.mx4-delete:focus-visible { background: #f1eeee; color: #a32524; border-color: #a32524; }
-.mx4-shell.mx4-light list.boxed-list > row:focus-visible, .mx4-shell.mx4-light row.entry:focus-within,
+.mx4-shell.mx4-light list.boxed-list > row:focus-visible, .mx4-shell.mx4-light row.expander row.header:focus-visible, .mx4-shell.mx4-light row.entry:focus-within,
 .mx4-shell.mx4-light spinbutton:focus-within, .mx4-shell.mx4-light switch:focus-visible { outline-color: #0056b3; }
 .mx4-shell.mx4-light row label.subtitle { color: #646262; }
 .mx4-shell.mx4-light row.expander image.expander-row-arrow, .mx4-shell.mx4-light row.expander:checked image.expander-row-arrow:not(:disabled) { color: #646262; }

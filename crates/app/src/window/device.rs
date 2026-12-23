@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use anyhow::ensure;
+use gtk::accessible::Property;
 use gtk::glib;
 use mx4_core::config::{AssignmentTarget, ButtonAssignment, set_button_assignment};
 
@@ -19,6 +20,7 @@ use crate::timer;
 
 use super::{Job, Window};
 
+const UNVERIFIED: &str = "This mouse has not reported its ID. Wake it, then refresh.";
 pub(super) const READING: &str = "Reading connected devices… Wake the mouse if it is asleep.";
 
 struct Recovery {
@@ -136,7 +138,7 @@ impl Window {
             self.selected_id.replace(Some(device.unit.id.clone()));
             if device.unit.online {
                 self.render_workspace();
-                self.set_status(&self.readback_summary(&device, &diagnostics));
+                self.set_status(&self.readback_summary(&diagnostics));
             } else {
                 self.selected_target.set(None);
                 self.shell.build_connect_page(Disconnected::Offline, "");
@@ -170,14 +172,11 @@ impl Window {
         self.update_desktop_status();
     }
 
-    fn readback_summary(&self, device: &Device, diagnostics: &[Diagnostic]) -> String {
+    fn readback_summary(&self, diagnostics: &[Diagnostic]) -> String {
         if self.demo {
             return "Preview · all changes are simulated".to_owned();
         }
-        let mut text = format!(
-            "{} settings reported. Changes apply after confirmed readback.",
-            device.unit.settings.len()
-        );
+        let mut text = "Mouse connected.".to_owned();
         if !diagnostics.is_empty() {
             let messages: Vec<_> = diagnostics.iter().map(|item| &*item.message).collect();
             text.push(' ');
@@ -302,7 +301,7 @@ impl Window {
         }
         let (store, app_id) = (self.controller.store.clone(), app_id.map(str::to_owned));
         self.job(
-            Job::files("Saving local assignment…"),
+            Job::files("Saving action…"),
             move || {
                 store.update(|document| {
                     let target = AssignmentTarget::App(app_id.as_deref());
@@ -313,9 +312,9 @@ impl Window {
                 Ok(_) => {
                     let active = window.controller.integration_active();
                     window.local_config_finished(if active {
-                        "Local assignment saved."
+                        "Action saved."
                     } else {
-                        "Local assignment saved. Enable mouse integration to use it."
+                        "Action saved. Enable mouse integration to use it."
                     });
                 }
                 Err(error) => {
@@ -334,6 +333,9 @@ impl Window {
         let group = adw::PreferencesGroup::builder()
             .title("Remember and reconnect")
             .build();
+        if !verified {
+            group.set_description(Some(UNVERIFIED));
+        }
         settings.append(&group);
         let store = &self.backend.remembered;
         let remembered = match store.get(device.unit.stable_id.as_deref()) {
@@ -348,7 +350,7 @@ impl Window {
         };
         let remember = adw::SwitchRow::builder()
             .title("Remember settings for this mouse")
-            .subtitle("Reapply confirmed hardware settings when the same mouse reconnects.")
+            .subtitle("Applies them again when this mouse reconnects.")
             .active(remembered)
             .sensitive(verified)
             .build();
@@ -360,11 +362,11 @@ impl Window {
         group.add(&remember);
         group.add(&text_row(
             "Automatic reconnect",
-            "Enabled mouse integration recovers when this mouse reconnects. Disable integration to stop.",
+            "While mouse integration is on, it starts again when this mouse reconnects.",
         ));
         let row = text_row(
-            "Restore previous button reporting",
-            "Recover this app's temporary reporting after a disconnect or unexpected exit.",
+            "Recover mouse buttons",
+            "Gives the buttons their own functions back if they stop working after a crash or a lost connection.",
         );
         let recover = gtk::Button::builder()
             .label("Recover")
@@ -379,15 +381,15 @@ impl Window {
         row.add_suffix(&recover);
         group.add(&row);
 
-        let group = adw::PreferencesGroup::builder()
-            .title("Easy-Switch")
-            .description("Switch to a computer already paired with this mouse.")
-            .build();
+        let group = adw::PreferencesGroup::new();
+        if !verified {
+            group.set_description(Some(UNVERIFIED));
+        }
         computers.append(&group);
         if !device.easy_switch.supported {
             group.add(&text_row(
-                "Computer channels unavailable",
-                "Wake and refresh the mouse to read supported channels.",
+                "Computers unavailable",
+                "The mouse did not report its computers. Wake it, then refresh.",
             ));
         }
         for host in &device.easy_switch.hosts {
@@ -398,18 +400,22 @@ impl Window {
 
     fn computer_row(&self, host: &Computer, current: bool, verified: bool) -> adw::ActionRow {
         let state = match host.paired {
-            _ if current => "Current computer",
-            Some(true) => "Paired computer",
+            _ if current => "In use now",
+            Some(true) => "Paired",
             Some(false) => "Not paired",
-            None => "Pairing unavailable",
+            None => "The mouse did not report if it is paired",
         };
         let index = host.index;
         let row = text_row(&format!("{} · {}", u16::from(index) + 1, host.name), state);
+        if current || host.paired != Some(true) {
+            return row;
+        }
         let switch = gtk::Button::builder()
-            .label(if current { "Current" } else { "Switch" })
+            .label("Switch")
             .valign(gtk::Align::Center)
-            .sensitive(verified && !current && host.paired == Some(true))
+            .sensitive(verified)
             .build();
+        switch.update_property(&[Property::Label(&format!("Switch to {}", host.name))]);
         switch.connect_clicked(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -424,14 +430,14 @@ impl Window {
         if controller.starting() || controller.session.running() {
             if !automatic {
                 self.set_status(
-                    "Mouse integration is running. Disable it before recovering button reporting.",
+                    "Mouse integration is on. Disable it before you recover the mouse buttons.",
                 );
             }
             return;
         }
         if automatic && controller.reacquire_blocked() {
             self.set_status(
-                "Another application changed button reporting. Use Recover or enable integration explicitly to continue.",
+                "Another application took over the mouse buttons. Use Recover in the mouse settings, or enable mouse integration again.",
             );
             return;
         }
@@ -440,7 +446,7 @@ impl Window {
             && controller.restoration_confirmed() != Some(true)
         {
             self.set_status(
-                "Previous reporting restoration was not confirmed. Use Recover for this mouse before resuming integration.",
+                "It was not confirmed that the mouse buttons work normally again. Use Recover in the mouse settings, then enable mouse integration.",
             );
             return;
         }
@@ -449,12 +455,12 @@ impl Window {
         }
         let Some(device) = self.current() else { return };
         if !device.unit.online || device.identity().is_none() {
-            self.set_status("Wake and refresh this mouse before recovery.");
+            self.set_status("Wake the mouse and refresh before you recover its buttons.");
             return;
         }
         let (backend, operation) = (self.backend(), self.operation.flag());
         self.job(
-            Job::device("Recovering this mouse's previous button reporting…")
+            Job::device("Recovering the mouse buttons…")
                 .counting(|recovery: &Recovery| (recovery.changes > 0).then_some(recovery.changes)),
             move || {
                 ensure!(!operation.is_set(), "Recovery cancelled");
@@ -488,7 +494,7 @@ impl Window {
             self.controller
                 .notify(error.unwrap_or_else(|| "Previous button behavior restored.".to_owned()));
         }
-        let mut text = "Previous button reporting restored.".to_owned();
+        let mut text = "Previous button behavior restored.".to_owned();
         if recovery.changes > 0 {
             text += &format!(
                 " Remembered settings applied · {} changes.",
@@ -521,7 +527,7 @@ impl Window {
                 Ok(()) => window.set_status(if enabled {
                     "Settings will be remembered for this mouse."
                 } else {
-                    "Remembered settings disabled."
+                    "Settings are no longer remembered for this mouse."
                 }),
                 Err(error) => window.reload_with(Some(error.to_string()), READING, true),
             },
@@ -533,7 +539,7 @@ impl Window {
         let (backend, operation) = (self.backend(), self.operation.flag());
         let identity = device.unit.stable_id.clone();
         self.hardware_job(
-            Job::device("Requesting computer switch…"),
+            Job::device("Switching computer…"),
             move || {
                 ensure!(!operation.is_set(), "Computer switch cancelled");
                 backend.switch_host(&device.unit, index)

@@ -348,8 +348,7 @@ impl Shell {
         };
         let value = |name| {
             let value = device.setting(name).map(|setting| &setting.value);
-            let known = value.filter(|value| !value.is_null());
-            known.map_or("—".to_owned(), ToString::to_string)
+            value.and_then(serde_json::Value::as_i64)
         };
         let callouts = match window.route() {
             Route::Buttons => {
@@ -367,7 +366,7 @@ impl Shell {
                     })
                     .collect();
                 let scroll = "Horizontal scroll".to_owned();
-                callouts.push(callout(Target::Thumb, scroll, "thumb_wheel", (60.0, 45.0)));
+                callouts.push(callout(Target::Thumb, scroll, "thumb_wheel", (120.0, 45.0)));
                 callouts
             }
             Route::Point => vec![
@@ -375,32 +374,38 @@ impl Shell {
                     Target::Wheel,
                     "Scroll wheel".to_owned(),
                     "main_wheel",
-                    (22.0, -20.0),
+                    (45.0, -20.0),
                 ),
                 callout(
                     Target::Thumb,
                     "Thumb wheel".to_owned(),
                     "thumb_wheel",
-                    (-160.0, 0.0),
+                    (-125.0, -20.0),
                 ),
                 callout(
                     Target::Pressure,
                     "Press sensitivity".to_owned(),
                     "haptic_panel",
-                    (-170.0, 50.0),
+                    (-65.0, 45.0),
                 ),
                 callout(
                     Target::Pointer,
-                    format!("Pointer speed · {} DPI", value("dpi")),
+                    value("dpi").map_or("Pointer speed".to_owned(), |dpi| {
+                        format!("Pointer speed · {dpi} DPI")
+                    }),
                     "wheel_mode",
                     (45.0, 75.0),
                 ),
             ],
             Route::Haptics => vec![callout(
                 Target::Haptics,
-                format!("Haptic feedback · {}", value("haptic-level")),
+                match value("haptic-level") {
+                    None => "Haptic strength".to_owned(),
+                    Some(0) => "Haptic strength · off".to_owned(),
+                    Some(level) => format!("Haptic strength · {level}%"),
+                },
                 "haptic_panel",
-                (-165.0, 30.0),
+                (-65.0, 70.0),
             )],
             Route::EasySwitch => vec![callout(
                 Target::Hosts,
@@ -470,5 +475,5 @@ fn native_label(device: &Device, cid: u16) -> &str {
                 .find(|button| i64::from(button.cid) == mapped);
             known.map(|button| button.title)
         })
-        .unwrap_or("Reported mouse function")
+        .unwrap_or("Other function")
 }

@@ -14,13 +14,14 @@ use serde_json::Value;
 use crate::backend::Written;
 use crate::controller::Message;
 use crate::mouse_view::BUTTONS;
-use crate::widgets::{bounded_dropdown, choice_row, label, select, selected};
+use crate::widgets::{bounded_dropdown, choice_row, label, select, selected, set_css_class};
 
 use super::device::text_row;
 use super::{Job, Window};
 
 const MAPPINGS: &str = "reprogrammable-keys";
 const PLAYBACK: &str = "haptic-play";
+const UNREAD: &str = "The mouse did not report this value. Wake it, then refresh.";
 
 pub(super) type Key = (String, Option<u16>);
 
@@ -44,12 +45,17 @@ impl Window {
             }
             Domain::Choice { choices } => {
                 let control = self.choice(setting, choices, None, &setting.label);
-                group.add(&choice_row(&setting.label, &setting.description, &control).row);
+                let row = choice_row(&setting.label, &setting.description, &control);
+                row.copy.append(&unread_note(&control));
+                group.add(&row.row);
             }
             Domain::MapChoice { keys } => {
                 for key in keys {
-                    let control = self.choice(setting, &key.choices, Some(key.value), &key.label);
-                    let row = choice_row(&key.label, "Built-in mouse function", &control);
+                    let name = format!("{} for {}", setting.label, key.label);
+                    let control = self.choice(setting, &key.choices, Some(key.value), &name);
+                    let help = "What the mouse itself sends. Choosing one sets Action to Default.";
+                    let row = choice_row(&setting.label, help, &control);
+                    row.copy.append(&unread_note(&control));
                     group.add(&row.row);
                 }
             }
@@ -63,7 +69,7 @@ impl Window {
     }
 
     fn toggle_row(&self, setting: &Setting) -> adw::ActionRow {
-        let row = text_row(&setting.label, &setting.description);
+        let row = text_row(&setting.label, "");
         row.set_subtitle_lines(3);
         let switch = gtk::Switch::builder()
             .active(setting.value == true)
@@ -78,6 +84,14 @@ impl Window {
             setting,
             move |switch| window.change(&setting, switch.is_active().into(), None)
         ));
+        let description = setting.description.clone();
+        switch
+            .bind_property("sensitive", &row, "subtitle")
+            .transform_to(move |_, known: bool| {
+                Some(if known { &*description } else { UNREAD }.to_owned())
+            })
+            .sync_create()
+            .build();
         row.set_activatable_widget(Some(&switch));
         row.add_suffix(&switch);
         let show = {
@@ -103,12 +117,17 @@ impl Window {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
-            .margin_start(4)
-            .margin_end(4)
             .margin_top(12)
             .margin_bottom(12)
             .build();
-        content.append(&label(&setting.label, Some("heading")));
+        let title = label(&setting.label, Some("heading"));
+        title.set_hexpand(true);
+        let current = label("", Some("dim-label"));
+        current.set_wrap(false);
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        head.append(&title);
+        head.append(&current);
+        content.append(&head);
         if !setting.description.is_empty() {
             content.append(&label(&setting.description, Some("dim-label")));
         }
@@ -123,7 +142,6 @@ impl Window {
         let scale = gtk::Scale::builder()
             .adjustment(&adjustment)
             .round_digits(0)
-            .sensitive(known)
             .build();
         scale.update_property(&[Property::Label(&format!("{} draft value", setting.label))]);
         content.append(&scale);
@@ -133,19 +151,17 @@ impl Window {
             .hexpand(true)
             .build();
         spin.update_property(&[Property::Label(&setting.label)]);
-        let current = label("", Some("dim-label"));
-        current.set_hexpand(true);
-        current.set_text(&match confirmed.get() {
-            Some(value) => format!("Current: {value}"),
-            None => "Current value unavailable".to_owned(),
-        });
-        content.append(&current);
+        content.append(&unread_note(&spin));
         let apply = gtk::Button::builder()
             .label("Apply")
             .tooltip_text(format!("Apply {}", setting.label.to_lowercase()))
-            .sensitive(known)
             .valign(gtk::Align::Center)
             .build();
+        for part in [scale.upcast_ref::<gtk::Widget>(), apply.upcast_ref()] {
+            spin.bind_property("sensitive", part, "sensitive")
+                .sync_create()
+                .build();
+        }
         let editor = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         editor.append(&spin);
         editor.append(&apply);
@@ -154,16 +170,19 @@ impl Window {
         let mark_draft = glib::clone!(
             #[weak]
             apply,
+            #[weak]
+            current,
             #[strong]
             confirmed,
             move |spin: &gtk::SpinButton| {
-                if Some(i64::from(spin.value_as_int())) == confirmed.get() {
-                    apply.remove_css_class("suggested-action");
-                } else {
-                    apply.add_css_class("suggested-action");
-                }
+                let value = confirmed.get().unwrap_or(minimum);
+                let draft = value != i64::from(spin.value_as_int());
+                set_css_class(&apply, "suggested-action", draft);
+                current.set_text(&format!("Current: {value}"));
+                current.set_visible(draft);
             }
         );
+        mark_draft(&spin);
         spin.connect_value_changed(mark_draft.clone());
         let write = glib::clone!(
             #[weak(rename_to = window)]
@@ -196,7 +215,6 @@ impl Window {
                 if let Some(value) = value.as_i64() {
                     confirmed.set(Some(value));
                     spin.set_value(value as f64);
-                    current.set_text(&format!("Current: {value}"));
                     mark_draft(&spin);
                 }
             })
@@ -312,7 +330,7 @@ impl Window {
         let Some(device) = device.filter(|item| self.demo || item.identity().is_some()) else {
             revert(self);
             self.set_status(
-                "Wake and refresh this mouse to verify its identity before changing settings.",
+                "This mouse has not reported its ID, so nothing was changed. Wake it, then refresh.",
             );
             return;
         };
@@ -356,21 +374,23 @@ impl Window {
                 });
                 mailbox.push(Message::AssignmentCleared);
                 saved.map_err(|error| {
-                    anyhow!("Local assignment save was not confirmed; mouse mapping was not changed: {error}")
+                    anyhow!("The action could not be saved, so the mouse function was not changed: {error}")
                 })?;
                 ensure!(
                     !operation.is_set(),
                     if cleared {
-                        "Local assignment cleared; mouse mapping cancelled."
+                        "Action set to Default. The mouse function was not changed."
                     } else {
-                        "Mouse mapping cancelled."
+                        "The mouse function was not changed."
                     }
                 );
             }
             let written = backend.write(&device.unit, &name, &value, key);
             written.map_err(|error| {
                 if cleared {
-                    anyhow!("Local assignment cleared; mouse mapping was not confirmed: {error}")
+                    anyhow!(
+                        "Action set to Default, but the mouse did not confirm its function: {error}"
+                    )
                 } else {
                     error
                 }
@@ -438,6 +458,7 @@ impl Window {
         let (Some(control), Some(value)) = (control, value.filter(|value| !value.is_null())) else {
             return;
         };
+        control.widget.set_sensitive(true);
         if let Some(handler) = &control.handler {
             control.widget.block_signal(handler);
         }
@@ -458,6 +479,16 @@ impl Window {
                 .is_some_and(|(spin, value)| spin.text() != value.to_string())
         })
     }
+}
+
+fn unread_note(control: &impl IsA<gtk::Widget>) -> gtk::Label {
+    let note = label(UNREAD, Some("mx4-subtle"));
+    control
+        .bind_property("sensitive", &note, "visible")
+        .invert_boolean()
+        .sync_create()
+        .build();
+    note
 }
 
 fn choice_dropdown(setting: &Setting, choices: &[Choice], name: &str) -> gtk::DropDown {
