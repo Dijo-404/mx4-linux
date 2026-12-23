@@ -40,18 +40,10 @@ pub fn copy_button(name: &str, text: &str) -> gtk::Button {
         copy.clipboard().set_text(&text);
         let toasts = copy.ancestor(adw::ToastOverlay::static_type());
         if let Some(toasts) = toasts.and_downcast::<adw::ToastOverlay>() {
-            toasts.add_toast(toast("Copied"));
+            toasts.add_toast(adw::Toast::builder().title("Copied").timeout(2).build());
         }
     });
     copy
-}
-
-pub fn toast(text: &str) -> adw::Toast {
-    adw::Toast::builder()
-        .use_markup(false)
-        .title(text)
-        .timeout(2)
-        .build()
 }
 
 pub fn page_box(spacing: i32, margin: i32) -> gtk::Box {

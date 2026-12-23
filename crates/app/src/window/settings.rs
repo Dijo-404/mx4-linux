@@ -435,7 +435,6 @@ impl Window {
         }
         self.shell.update_readback();
         self.set_status(&notice);
-        self.toast(text);
     }
 
     fn confirmed_value(&self, name: &str, key: Option<u16>) -> Option<Value> {

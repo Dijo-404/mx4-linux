@@ -565,7 +565,7 @@ mod navigation {
             assert_eq!(window.selected_target(), None);
             window.show(Scan::default());
             assert!(window.current().is_none());
-            assert_eq!(test.status(), "No accessible MX Master 4 found.");
+            assert_eq!(test.status(), "No MX Master 4 found.");
         });
     }
 }
@@ -2253,7 +2253,7 @@ mod files {
             assert_eq!(config.background, Some(false));
             assert_eq!(config.appearance, Some(Appearance::Light));
             assert!(window.widget.has_css_class("mx4-light"));
-            assert_eq!(test.status(), "Local preference saved.");
+            assert_eq!(test.status(), "Setting saved.");
         });
     }
 
@@ -2298,7 +2298,7 @@ mod files {
             test.window.save_local_preference(background);
             assert!(test.document().background.unwrap_or(true));
             drop(gate);
-            pump(|| test.status() == "Local preference saved.");
+            pump(|| test.status() == "Setting saved.");
             assert_eq!(test.document().background, Some(false));
         });
     }

@@ -103,7 +103,6 @@ impl Window {
             Ok(()) => {
                 self.set_status(message);
                 self.add_profiles();
-                self.toast(message);
             }
             Err(error) => self.set_status(&error.to_string()),
         }

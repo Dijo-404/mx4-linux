@@ -66,6 +66,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell .mx4-arrow { transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
 .mx4-shell .mx4-quick-link:hover .mx4-arrow { transform: translateX(4px); }
 
+.mx4-shell toast { border-radius: 4px; }
 .mx4-shell .mx4-step { padding: 12px 4px; border-top: 1px solid #fdfcfc1f; }
 .mx4-shell .mx4-waiting .mouse-model { opacity: .82; }
 .mx4-shell .mx4-diagnostics { color: #b9b5b5; font-size: 12px; padding-top: 8px; }

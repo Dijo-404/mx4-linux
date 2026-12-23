@@ -33,7 +33,7 @@ use crate::setup_cli::setup_command;
 use crate::shell::{Shell, ShellParts};
 use crate::timer::{self, Timer};
 use crate::utility_windows::UtilityWindows;
-use crate::widgets::{button, copy_button, toast};
+use crate::widgets::{button, copy_button};
 
 use device::text_row;
 pub use jobs::Job;
@@ -472,10 +472,6 @@ impl Window {
         }
     }
 
-    pub(super) fn toast(&self, text: &str) {
-        self.toasts.add_toast(toast(text));
-    }
-
     fn add_desktop_controls(&self) {
         let group = adw::PreferencesGroup::new();
         self.shell.actions_box.append(&group);
@@ -612,7 +608,7 @@ impl Window {
             })
         };
         let done = |window: &Self, result: Result<Config>| match result {
-            Ok(_) => window.local_config_finished("Local preference saved."),
+            Ok(_) => window.local_config_finished("Setting saved."),
             Err(error) => window.local_config_finished(&error.to_string()),
         };
         self.save("Saving…", work, done);
@@ -623,7 +619,7 @@ impl Window {
         self.set_status(
             error
                 .as_deref()
-                .unwrap_or("Local action configuration is unavailable."),
+                .unwrap_or("MX4 Linux could not read its configuration file."),
         );
     }
 

@@ -170,7 +170,7 @@ impl Window {
             };
             self.shell.build_connect_page(reason, &details);
             self.set_status(if details.is_empty() {
-                "No accessible MX Master 4 found."
+                "No MX Master 4 found."
             } else {
                 &details
             });
