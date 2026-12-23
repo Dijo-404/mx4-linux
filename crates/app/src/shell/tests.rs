@@ -263,10 +263,10 @@ fn unknown_and_remapped_values_are_named_on_the_mouse() {
             callout_texts(shell),
             [
                 "Middle button",
-                "Forward",
+                "Forward button",
                 "Do nothing",
                 "Other function",
-                "Shift wheel mode",
+                "Wheel mode button",
                 "Show Actions Ring",
                 "Horizontal scroll"
             ]
@@ -402,7 +402,7 @@ fn only_applications_with_an_active_profile_are_a_context() {
         }
         let tooltip = || shell.context.dropdowns[1].tooltip_text().unwrap();
         assert_eq!(tooltip(), "Buttons for: General");
-        assert_eq!(callout_texts(shell)[1], "Back");
+        assert_eq!(callout_texts(shell)[1], "Back button");
         assert_eq!(binding(shell, 83).selected(), 0);
 
         shell.context.dropdowns[0].set_selected(1);
@@ -901,7 +901,7 @@ fn links_navigate_by_their_whole_row() {
         let links = all::<gtk::Button>(&guide).into_iter();
         let mut links = links.filter(|link| link.has_css_class("mx4-quick-link"));
         let first = links.next().unwrap();
-        assert!(texts(&first).contains(&"Make each button yours".to_owned()));
+        assert!(texts(&first).contains(&"Buttons".to_owned()));
         first.emit_clicked();
         assert_eq!(window.route(), Route::Buttons);
         let ring = links.last().unwrap();

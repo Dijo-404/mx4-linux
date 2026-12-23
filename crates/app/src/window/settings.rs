@@ -6,14 +6,14 @@ use anyhow::{Result, anyhow, ensure};
 use gtk::accessible::Property;
 use gtk::glib;
 use mx4_core::config::{
-    AssignmentTarget, ButtonAssignment, Config, assignment_scope, set_button_assignment,
+    AssignmentTarget, ButtonAssignment, Config, assignment_scope, button_name,
+    set_button_assignment,
 };
 use mx4_core::profiles::{Choice, Domain, Setting};
 use serde_json::Value;
 
 use crate::backend::Written;
 use crate::controller::Message;
-use crate::mouse_view::BUTTONS;
 use crate::widgets::{bounded_dropdown, choice_row, label, select, selected, set_css_class};
 
 use super::device::text_row;
@@ -511,13 +511,11 @@ fn unread_note(control: &impl IsA<gtk::Widget>) -> gtk::Label {
 
 fn choice_dropdown(setting: &Setting, choices: &[Choice], name: &str) -> gtk::DropDown {
     let named = |choice: &Choice| {
-        let button = BUTTONS
-            .iter()
-            .find(|item| choice.value == i64::from(item.cid));
         let unnamed = setting.name == MAPPINGS && choice.label == choice.value.to_string();
+        let button = u16::try_from(choice.value).ok().and_then(button_name);
         button
             .filter(|_| unnamed)
-            .map_or_else(|| choice.label.clone(), |button| button.title.to_owned())
+            .map_or_else(|| choice.label.clone(), str::to_owned)
     };
     let labels: Vec<_> = choices.iter().map(named).collect();
     let labels: Vec<_> = labels.iter().map(String::as_str).collect();

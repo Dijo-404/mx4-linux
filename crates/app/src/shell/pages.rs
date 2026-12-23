@@ -145,7 +145,7 @@ pub(super) fn application(
 
 pub(super) fn configuration_link(window: &Weak<Window>) -> adw::ActionRow {
     link_row(
-        "Configuration files",
+        "Config files",
         "Where your actions, settings and mouse profiles are saved.",
         link_to(window, Route::Configuration),
     )
@@ -172,7 +172,7 @@ pub(super) fn configuration(
     ));
     let files = adw::PreferencesGroup::new();
     for (name, path) in [
-        ("Actions and application settings", desktop),
+        ("Actions and app settings", desktop),
         ("Mouse profiles", profiles),
         ("Remembered mouse settings", remembered),
     ] {
@@ -193,45 +193,40 @@ pub(super) fn configuration(
 pub(super) fn guide(window: &Weak<Window>) -> gtk::ScrolledWindow {
     let body = widgets::page_box(24, 24);
     body.append(&label(
-        "Choose what you want to change. You can open this guide again from Application settings.",
+        "Choose what you want to change. You can open this guide again from the menu.",
         Some("mx4-subtle"),
     ));
     let links = gtk::Box::new(gtk::Orientation::Vertical, 0);
     links.add_css_class("mx4-quick-links");
-    for (marker, title, detail, route) in [
+    for (marker, detail, route) in [
         (
             "[1]",
-            "Make each button yours",
             "Select a button on the picture and choose what it does.",
             Route::Buttons,
         ),
         (
             "[2]",
-            "Point, scroll and press",
             "Set the pointer speed, both wheels and how hard you press the haptic panel.",
             Route::Point,
         ),
         (
             "[3]",
-            "Feel your actions",
-            "Set how strong the pulses are and when the Actions Ring uses them.",
+            "Set how strong the vibrations are and when the Actions Ring uses them.",
             Route::Haptics,
         ),
         (
             "[4]",
-            "Your paired computers",
             "See the three Easy-Switch channels and move the mouse to another computer.",
             Route::EasySwitch,
         ),
         (
             "[+]",
-            "Actions Ring and Smart Actions",
             "Put your actions on the ring and build routines of several steps.",
             Route::Ring,
         ),
     ] {
         links.append(&widgets::quick_link(
-            title,
+            route.title(),
             detail,
             marker,
             link_to(window, route),

@@ -1,3 +1,5 @@
+use mx4_core::config::button_name;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Home,
@@ -35,9 +37,9 @@ impl Route {
             Self::EasySwitch => "Easy-Switch",
             Self::Settings => "Settings",
             Self::Ring => "Actions Ring",
-            Self::Configuration => "Configuration files",
+            Self::Configuration => "Config files",
             Self::Profiles => "Mouse profiles",
-            Self::Application => "Application settings",
+            Self::Application => "App settings",
             Self::Guide => "Feature guide",
         }
     }
@@ -95,10 +97,7 @@ impl Target {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Button(cid) => crate::mouse_view::BUTTONS
-                .iter()
-                .find(|button| button.cid == cid)
-                .map_or("Settings", |button| button.title),
+            Self::Button(cid) => button_name(cid).unwrap_or("Settings"),
             Self::Wheel => "Scroll wheel",
             Self::Thumb => "Thumb wheel",
             Self::Pointer => "Pointer speed",
@@ -127,6 +126,6 @@ mod tests {
             assert_eq!(Target::from_key(&target.key()), Some(target));
         }
         assert_eq!(Target::from_key("button:x"), None);
-        assert_eq!(Target::Button(83).title(), "Back");
+        assert_eq!(Target::Button(83).title(), "Back button");
     }
 }

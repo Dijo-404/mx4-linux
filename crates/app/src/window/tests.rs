@@ -765,7 +765,10 @@ mod changes {
             assert_eq!(test.mouse.count("write"), 1);
 
             let mapping = test.dropdown(MAPPINGS, Some(83));
-            assert_eq!(dropdown_strings(&mapping)[..2], ["Middle button", "Back"]);
+            assert_eq!(
+                dropdown_strings(&mapping)[..2],
+                ["Middle button", "Back button"]
+            );
             mapping.set_selected(2);
             test.settle();
             assert_eq!(test.setting(MAPPINGS).value["83"], 86);

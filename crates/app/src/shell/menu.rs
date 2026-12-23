@@ -14,12 +14,12 @@ const SECTIONS: [&[(&str, &str)]; 4] = [
         ("Mouse profiles", "win.profiles"),
     ],
     &[
-        ("Application settings", "win.application"),
+        ("App settings", "win.application"),
         ("Pause mouse animation", "win.pause-animation"),
     ],
     &[
         ("Feature guide", "win.guide"),
-        ("Configuration files", "win.configuration"),
+        ("Config files", "win.configuration"),
         ("Help on GitHub", "win.help"),
     ],
     &[("Quit MX4 Linux", "app.quit")],

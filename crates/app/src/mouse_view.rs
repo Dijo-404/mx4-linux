@@ -23,27 +23,25 @@ use crate::{
 
 pub struct Button {
     pub cid: u16,
-    pub title: &'static str,
     pub anchor: &'static str,
     pub offset: (f64, f64),
 }
 
-const fn button(cid: u16, title: &'static str, anchor: &'static str, x: f64, y: f64) -> Button {
+const fn button(cid: u16, anchor: &'static str, x: f64, y: f64) -> Button {
     Button {
         cid,
-        title,
         anchor,
         offset: (x, y),
     }
 }
 
 pub const BUTTONS: [Button; 6] = [
-    button(82, "Middle button", "main_wheel", 45.0, -20.0),
-    button(83, "Back", "back_button", 10.0, 60.0),
-    button(86, "Forward", "forward_button", -110.0, -8.0),
-    button(195, "Gesture button", "extra_thumb_button", -25.0, -42.0),
-    button(196, "Shift wheel mode", "wheel_mode", 55.0, 10.0),
-    button(416, "Haptic panel", "haptic_panel", -65.0, 45.0),
+    button(82, "main_wheel", 45.0, -20.0),
+    button(83, "back_button", 10.0, 60.0),
+    button(86, "forward_button", -110.0, -8.0),
+    button(195, "extra_thumb_button", -25.0, -42.0),
+    button(196, "wheel_mode", 55.0, 10.0),
+    button(416, "haptic_panel", -65.0, 45.0),
 ];
 
 const TEXTURE_BUDGET: i32 = 16 * 1024 * 1024;
@@ -1441,6 +1439,7 @@ impl MouseView {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use mx4_core::config::button_name;
 
     pub(crate) fn gui(test: impl FnOnce() + Send + std::panic::UnwindSafe + 'static) {
         gtk::test_synced(move || {
@@ -1781,8 +1780,8 @@ pub(crate) mod tests {
             let window = window(&view, 400, 560);
             pump(|| settled(view.picture()) && view.imp().art_bounds.get().is_some());
             let buttons = BUTTONS.iter().map(|button| Callout {
-                key: button.title.to_owned(),
-                label: button.title.to_owned(),
+                key: button_name(button.cid).unwrap().to_owned(),
+                label: button_name(button.cid).unwrap().to_owned(),
                 anchor: button.anchor,
                 offset: button.offset,
             });
@@ -1832,7 +1831,7 @@ pub(crate) mod tests {
             pump(|| settled(view.picture()) && view.imp().art_bounds.get().is_some());
             let all = BUTTONS.iter().map(|button| Callout {
                 key: format!("button:{}", button.cid),
-                label: button.title.to_owned(),
+                label: button_name(button.cid).unwrap().to_owned(),
                 anchor: button.anchor,
                 offset: button.offset,
             });
@@ -1841,9 +1840,9 @@ pub(crate) mod tests {
                 let callouts = view.imp().callouts.borrow();
                 let text = |widget: &gtk::ToggleButton| widget.tooltip_text().unwrap();
                 let (other, back) = (&callouts[0], &callouts[1]);
-                assert_eq!(back.button.label().unwrap(), "✓ Back");
-                assert_eq!(text(&back.button), "Selected: Back");
-                assert_eq!(text(&back.marker), "Configure Back");
+                assert_eq!(back.button.label().unwrap(), "✓ Back button");
+                assert_eq!(text(&back.button), "Selected: Back button");
+                assert_eq!(text(&back.marker), "Configure Back button");
                 assert!(back.button.is_active() && back.marker.is_active());
                 assert_eq!(text(&other.button), "Configure Middle button");
                 assert!(!other.button.is_active() && !other.button.has_css_class("selected"));

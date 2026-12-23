@@ -77,7 +77,7 @@ impl Lists {
     fn update(&self, routines: &[&str]) {
         set_strings(&self.routines, routines);
         set_strings(&self.grouped, &[&["No action"], routines].concat());
-        let special = ["Normal button function", "Show Actions Ring"];
+        let special = ["Default", "Show Actions Ring"];
         set_strings(&self.buttons, &[&special, routines].concat());
     }
 }

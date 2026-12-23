@@ -128,7 +128,7 @@ impl RingPage {
         let feedback = adw::ActionRow::builder()
             .use_markup(false)
             .title("Actions Ring feedback")
-            .subtitle("Pulses while you use the ring. Choose when on the Haptic feedback page.")
+            .subtitle("Vibrates while you use the ring. Choose when on the Haptic feedback page.")
             .subtitle_lines(0)
             .activatable_widget(&haptics)
             .build();

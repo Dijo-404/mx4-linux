@@ -3,7 +3,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::accessible::{Property, State};
 use gtk::glib;
-use mx4_core::config::Config;
+use mx4_core::config::{Config, button_name};
 use mx4_core::gltf::View;
 
 use crate::backend::Device;
@@ -469,11 +469,6 @@ fn native_label(device: &Device, cid: u16) -> &str {
         .and_then(|key| key.choices.iter().find(|choice| choice.value == mapped))
         .map(|choice| choice.label.as_str())
         .filter(|label| !label.is_empty() && *label != mapped.to_string())
-        .or_else(|| {
-            let known = BUTTONS
-                .iter()
-                .find(|button| i64::from(button.cid) == mapped);
-            known.map(|button| button.title)
-        })
+        .or_else(|| button_name(u16::try_from(mapped).ok()?))
         .unwrap_or("Other function")
 }

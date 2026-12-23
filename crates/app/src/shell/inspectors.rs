@@ -264,7 +264,7 @@ impl Shell {
             let group = adw::PreferencesGroup::new();
             body.append(&group);
             if let Some(config) = &config {
-                let binding = self.binding(cid, button.title, config);
+                let binding = self.binding(cid, config);
                 let help = "What MX4 Linux does when you press this button. Default keeps the mouse's own function.";
                 group.add(&widgets::choice_row("Action", help, &binding.dropdown).row);
                 inspectors.bindings.push(binding);
@@ -292,7 +292,7 @@ impl Shell {
         }
     }
 
-    fn binding(&self, cid: u16, title: &str, config: &Config) -> Binding {
+    fn binding(&self, cid: u16, config: &Config) -> Binding {
         let actions = config.actions.iter();
         let (choices, names): (Vec<_>, Vec<_>) = [
             (ButtonAssignment::Default, "Default"),
@@ -304,7 +304,7 @@ impl Shell {
             (id, action.label.as_str())
         }))
         .unzip();
-        let name = format!("Action for {title}");
+        let name = format!("Action for {}", Target::Button(cid).title());
         let dropdown = widgets::bounded_dropdown(&names, &name, 16);
         let offered = choices.clone();
         let handler = dropdown.connect_selected_notify(glib::clone!(
