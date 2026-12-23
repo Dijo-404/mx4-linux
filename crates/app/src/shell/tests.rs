@@ -124,6 +124,10 @@ fn with_profiles(apps: &[&str], active: &[&str]) -> Config {
     config
 }
 
+fn pause(shell: &Shell, paused: bool) {
+    shell.pause.set_state(&paused.to_variant());
+}
+
 fn load(window: &Window, config: &Config) {
     window.controller.store.save(config).unwrap();
     window.controller.reload_config();
@@ -282,6 +286,7 @@ fn a_missing_mouse_leaves_home_and_help_usable() {
 #[ignore = "needs a display"]
 fn disconnected_pages_explain_the_next_steps() {
     preview(|window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
         window.navigate(Route::Buttons);
         assert!(shell.context.header.reveals_child());
         for (reason, heading, step, diagnostics) in [
@@ -320,7 +325,7 @@ fn disconnected_pages_explain_the_next_steps() {
         }
         let page = shell.connect_page().unwrap();
         assert!(page.picture.motion_enabled());
-        shell.pause.set_active(true);
+        pause(shell, true);
         assert!(!page.picture.motion_enabled());
         shell.set_narrow(true);
         assert_eq!(page.body.orientation(), gtk::Orientation::Vertical);
@@ -342,6 +347,7 @@ fn disconnected_pages_explain_the_next_steps() {
 fn a_sleeping_mouse_hides_the_assignment_context() {
     let edit = |scan: &mut Value| scan["devices"][0]["online"] = json!(false);
     scanned(edit, |window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
         window.navigate(Route::Buttons);
         for narrow in [true, false] {
             shell.set_narrow(narrow);
@@ -350,7 +356,7 @@ fn a_sleeping_mouse_hides_the_assignment_context() {
         assert!(texts(&shell.controls).contains(&"○ asleep".to_owned()));
         let page = shell.connect_page().unwrap();
         assert!(page.picture.motion_enabled());
-        shell.pause.set_active(true);
+        pause(shell, true);
         assert!(!page.picture.motion_enabled());
     });
 }
@@ -360,16 +366,21 @@ fn a_sleeping_mouse_hides_the_assignment_context() {
 fn only_applications_with_an_active_profile_are_a_context() {
     preview(|window, shell| {
         window.navigate(Route::Buttons);
+        let shown = || shell.context.header.reveals_child();
+        assert!(!shown());
         let unused = "org.example.Unused";
         load(window, &with_profiles(&[EDITOR, unused, "*"], &[EDITOR]));
+        assert!(shown());
+        for route in [Route::Point, Route::Haptics] {
+            window.navigate(route);
+            assert!(!shown());
+        }
+        window.navigate(Route::Buttons);
         for dropdown in &shell.context.dropdowns {
             assert_eq!(widgets::dropdown_strings(dropdown), ["General", EDITOR]);
         }
         let tooltip = || shell.context.dropdowns[1].tooltip_text().unwrap();
-        assert_eq!(
-            tooltip(),
-            "Assignment context · General\nDefault General Profile"
-        );
+        assert_eq!(tooltip(), "Buttons for: General");
         assert_eq!(callout_texts(shell)[1], "Back");
         assert_eq!(binding(shell, 83).selected(), 0);
 
@@ -378,7 +389,7 @@ fn only_applications_with_an_active_profile_are_a_context() {
         assert_eq!(shell.context.dropdowns[1].selected(), 1);
         assert_eq!(
             tooltip(),
-            format!("Assignment context · {EDITOR}\nProfile of {EDITOR}")
+            format!("Buttons for: {EDITOR}\nProfile of {EDITOR}")
         );
         assert_eq!(callout_texts(shell)[1], "Copy");
         assert_ne!(binding(shell, 83).selected(), 0);
@@ -393,7 +404,9 @@ fn only_applications_with_an_active_profile_are_a_context() {
 
         load(window, &with_profiles(&["*"], &["*"]));
         assert_eq!(shell.context.dropdowns[1].selected(), 0);
-        assert_eq!(tooltip(), "Assignment context · General\nProfile of *");
+        assert_eq!(shell.context_app(), None);
+        assert_eq!(tooltip(), "Buttons for: General\nProfile of *");
+        assert!(!shown());
     });
 }
 
@@ -689,12 +702,12 @@ fn identifiers_and_locations_can_be_copied() {
 #[ignore = "needs a display"]
 fn the_narrow_window_reaches_every_page() {
     preview(|window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
         window.navigate(Route::Buttons);
         shell.set_narrow(true);
         let workspace = shell.workspace().unwrap();
         assert!(workspace.compact_nav.get_visible() && !workspace.sidebar.reveals_child());
         assert!(shell.context.bar.reveals_child() && !shell.context.header.reveals_child());
-        assert!(shell.utility_buttons.iter().all(|b| !b.get_visible()));
         assert!(window.widget.has_css_class("mx4-compact"));
         for (index, route) in Route::DEVICE.into_iter().enumerate() {
             workspace.compact_nav.set_selected(index as u32);
@@ -705,18 +718,84 @@ fn the_narrow_window_reaches_every_page() {
         shell.set_narrow(false);
         assert!(!workspace.compact_nav.get_visible() && workspace.sidebar.reveals_child());
         assert!(!shell.context.bar.reveals_child() && shell.context.header.reveals_child());
-        assert!(shell.utility_buttons.iter().all(gtk::Button::get_visible));
+    });
+}
 
-        let menu = shell.menu.popover().unwrap();
-        for (text, route) in [
-            ("Application Settings", Route::Application),
-            ("Smart Actions", Route::SmartActions),
-        ] {
-            click(&menu, text);
-            assert_eq!(window.route(), route);
+#[test]
+#[ignore = "needs a display"]
+fn a_new_window_can_start_at_400_pixels() {
+    preview(|window, shell| {
+        window.widget.set_default_size(400, 740);
+        window.widget.present();
+        pump(|| shell.narrow.get());
+        assert_eq!(window.widget.width(), 400);
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn an_empty_status_line_takes_no_room() {
+    preview(|window, _| {
+        let bar = window.status.parent().unwrap();
+        assert!(bar.get_visible());
+        window.set_status("");
+        assert!(!bar.get_visible());
+        window.set_status("Profile saved.");
+        assert!(bar.get_visible());
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn an_open_inspector_hides_the_sidebar_unless_the_window_is_wide() {
+    preview(|window, shell| {
+        window.navigate(Route::Buttons);
+        window.select_target(Target::Button(83));
+        let sidebar = shell.workspace().unwrap().sidebar.clone();
+        assert!(!sidebar.reveals_child());
+        shell.set_wide(true);
+        assert!(sidebar.reveals_child());
+        window.select_target(Target::Button(86));
+        assert!(sidebar.reveals_child());
+        shell.set_wide(false);
+        assert!(!sidebar.reveals_child());
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn the_menu_reaches_every_page_and_works_without_a_mouse() {
+    let edit = |scan: &mut Value| scan["devices"] = json!([]);
+    scanned(edit, |window, shell| {
+        assert!(shell.menu.is_primary());
+        let menu = shell.menu.menu_model().unwrap();
+        let actions: Vec<String> = (0..menu.n_items())
+            .filter_map(|index| menu.item_link(index, gio::MENU_LINK_SECTION))
+            .flat_map(|section| {
+                let action = |index| section.item_attribute_value(index, "action", None);
+                let actions = (0..section.n_items()).filter_map(action);
+                actions
+                    .map(|action| action.get().unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for action in &actions {
+            let own = action.strip_prefix("win.");
+            assert!(own.map_or(action == "app.quit", |own| window.widget.has_action(own)));
         }
-        click(&menu, "Quit MX4 Linux");
-        assert!(window.is_closed());
+        for route in [
+            Route::Ring,
+            Route::Profiles,
+            Route::Application,
+            Route::Guide,
+            Route::Configuration,
+        ] {
+            assert!(actions.contains(&format!("win.{}", route.page())));
+            ActionGroupExt::activate_action(&window.widget, route.page(), None);
+            assert_eq!(window.route(), route);
+            assert_eq!(shell.stack.visible_child_name().unwrap(), route.page());
+            assert_eq!(shell.heading.text(), route.title());
+        }
     });
 }
 
@@ -732,23 +811,19 @@ fn paused_and_reduced_motion_reach_every_drawing() {
             assert_eq!(moving[0], moving[1]);
             (moving[0], workspace.preview.get_sensitive())
         };
-        let tooltip = || shell.pause.tooltip_text().unwrap();
         assert_eq!(shown(), (true, true));
-        assert_eq!(tooltip(), "Pause mouse animation");
-        shell.pause.set_active(true);
+        shell.pause.activate(None);
         assert_eq!(shown(), (false, false));
-        assert_eq!(tooltip(), "Resume mouse animation");
         window.render_workspace();
         assert_eq!(shown(), (false, false));
-        shell.pause.set_active(false);
+        pause(shell, false);
         assert_eq!(shown(), (true, true));
         set_animations(false);
         assert_eq!(shown(), (true, false));
         assert!(window.widget.has_css_class("reduced-motion"));
-        assert!(!shell.pause.get_sensitive());
-        assert_eq!(tooltip(), "Animations disabled by system preference");
+        assert!(!shell.pause.is_enabled());
         set_animations(true);
-        assert!(!window.widget.has_css_class("reduced-motion") && shell.pause.get_sensitive());
+        assert!(!window.widget.has_css_class("reduced-motion") && shell.pause.is_enabled());
     });
 }
 
@@ -827,30 +902,19 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
 
 #[test]
 #[ignore = "needs a display"]
-fn shortcuts_open_their_page_of_the_editor() {
+fn links_to_the_ring_open_its_page_and_not_the_editor() {
     preview(|window, shell| {
-        let editor = || {
+        let editors = || {
             let windows = gtk::Window::list_toplevels().into_iter();
-            let mut windows = windows.filter_map(|w| w.downcast::<gtk::Window>().ok());
-            windows.find(|other| {
-                other.is_visible() && other != window.widget.upcast_ref::<gtk::Window>()
-            })
+            let windows = windows.filter_map(|w| w.downcast::<gtk::Window>().ok());
+            let own = window.widget.upcast_ref::<gtk::Window>();
+            windows.filter(|w| w.is_visible() && w != own).count()
         };
-        let page = || {
-            let stack = all::<gtk::Stack>(&editor().unwrap()).remove(0);
-            stack.visible_child_name().unwrap()
-        };
-        for (shortcut, route, expected) in [
-            ("Actions Ring", Route::Ring, "ring"),
-            ("Smart Actions", Route::SmartActions, "actions"),
-        ] {
-            click(&shell.header, shortcut);
-            assert_eq!((window.route(), &*page()), (route, expected));
-        }
-        editor().unwrap().close();
         window.navigate(Route::Haptics);
         let body = shell.workspace().unwrap().inspectors.targets[&Target::Haptics].clone();
         click(&body, "Open Actions Ring");
-        assert_eq!((window.route(), &*page()), (Route::Ring, "ring"));
+        assert_eq!((window.route(), editors()), (Route::Ring, 0));
+        click(&shell.actions_box, "Edit actions");
+        assert_eq!(editors(), 1);
     });
 }

@@ -1,5 +1,4 @@
 use adw::prelude::*;
-use gtk::accessible::Property;
 use gtk::glib;
 
 use mx4_core::config::{Appearance, Config};
@@ -59,25 +58,13 @@ impl Shell {
     }
 
     pub(super) fn motion_enabled(&self) -> bool {
-        !self.pause.is_active()
+        self.pause.state().and_then(|paused| paused.get()) != Some(true)
     }
 
     pub(super) fn sync_motion(&self) {
         let (allowed, enabled) = (animations_enabled(), self.motion_enabled());
         set_css_class(&self.widget, "reduced-motion", !allowed);
-        self.pause.set_sensitive(allowed);
-        let text = match (allowed, enabled) {
-            (false, _) => "Animations disabled by system preference",
-            (true, true) => "Pause mouse animation",
-            (true, false) => "Resume mouse animation",
-        };
-        self.pause.set_tooltip_text(Some(text));
-        self.pause.update_property(&[Property::Label(text)]);
-        self.pause.set_icon_name(if enabled {
-            "media-playback-pause-symbolic"
-        } else {
-            "media-playback-start-symbolic"
-        });
+        self.pause.set_enabled(allowed);
         self.home.picture.set_motion_enabled(enabled);
         if let Some(workspace) = self.workspace() {
             workspace.art.set_motion_enabled(enabled);
@@ -91,12 +78,7 @@ impl Shell {
     pub(super) fn set_narrow(&self, narrow: bool) {
         self.narrow.set(narrow);
         set_css_class(&self.widget, "mx4-compact", narrow);
-        self.heading
-            .set_max_width_chars(if narrow { 12 } else { 30 });
         self.home.set_narrow(narrow);
-        for button in &self.utility_buttons {
-            button.set_visible(!narrow);
-        }
         if let Some(workspace) = self.workspace() {
             workspace.compact_nav.set_visible(narrow);
         }
@@ -105,5 +87,10 @@ impl Shell {
         if let Some(page) = self.connect_page() {
             page.body.set_orientation(super::orientation(narrow));
         }
+    }
+
+    pub(super) fn set_wide(&self, wide: bool) {
+        self.wide.set(wide);
+        self.sync_sidebar();
     }
 }

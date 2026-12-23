@@ -1,10 +1,13 @@
-window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwaita Mono", monospace; }
+window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwaita Mono", monospace; }
 .mx4-shell { background: #201d1d; color: #fdfcfc; font-size: 14px; }
 
 .mx4-shell button { min-height: 26px; padding: 4px 14px; border: 1px solid transparent; border-radius: 4px; font-weight: 500; }
 .mx4-shell button.image-button { min-width: 26px; padding: 4px; }
 .mx4-shell dropdown > button { min-height: 26px; padding: 4px 10px; }
-.mx4-shell dropdown popover contents { padding: 6px; }
+.mx4-shell popover { font-size: 14px; }
+.mx4-shell popover > contents { padding: 6px; background: #201d1d; color: #fdfcfc; border: 1px solid #646262; border-radius: 4px; box-shadow: none; }
+.mx4-shell popover modelbutton { min-height: 26px; padding: 4px 10px; border-radius: 4px; }
+.mx4-shell popover modelbutton:hover, .mx4-shell popover modelbutton:selected, .mx4-shell dropdown popover listview row:selected { background: #302c2c; }
 .mx4-shell dropdown popover listview row { padding: 8px 10px; border-radius: 4px; }
 .mx4-shell dropdown popover searchentry { min-height: 32px; margin-bottom: 6px; }
 .mx4-shell dropdown button, .mx4-shell entry, .mx4-shell textview { border-radius: 4px; }
@@ -28,11 +31,13 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-secondary:active { background: #3a3535; }
 
 .mx4-shell headerbar { background: #201d1d; border: none; border-bottom: 1px solid #fdfcfc1f; box-shadow: none; padding: 4px 8px; }
+.mx4-shell .top-bar .collapse-spacing { padding-bottom: 0; }
 .mx4-shell headerbar button:not(.mx4-secondary) { background: transparent; }
-.mx4-shell headerbar button:not(.mx4-secondary):hover { background: #302c2c; }
+.mx4-shell headerbar button:not(.mx4-secondary):hover, .mx4-shell headerbar button:checked { background: #302c2c; }
 .mx4-shell headerbar button { min-height: 22px; padding: 4px 12px; }
 .mx4-shell headerbar button.image-button { min-width: 22px; padding: 4px; }
 .mx4-shell .mx4-heading { font-size: 22px; font-weight: 700; letter-spacing: 0; }
+.mx4-shell.mx4-compact headerbar .mx4-heading { font-size: 16px; }
 .mx4-shell .mx4-inspector-heading { font-size: 16px; font-weight: 700; }
 .mx4-shell .mx4-subtle, .mx4-shell .dim-label, .mx4-shell .dimmed { color: #b9b5b5; opacity: 1; }
 .mx4-shell .mx4-context { border-bottom: 1px solid #fdfcfc1f; padding: 10px 18px; background: #201d1d; }
@@ -81,14 +86,14 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-inspector-header button { background: transparent; border-color: transparent; }
 .mx4-shell .mx4-inspector-header button:hover { background: #302c2c; }
 .mx4-shell .mx4-inspector preferencesgroup { margin-top: 8px; }
-.mx4-shell .battery-chip { background: transparent; color: #d4cece; border: 1px solid #646262; border-radius: 4px; min-height: 24px; padding: 5px 10px; font-size: 12px; font-weight: 400; }
 .mx4-shell .mouse-callout { min-height: 30px; min-width: 0; padding: 4px 10px; border: 1px solid #777171; border-radius: 4px; background: #201d1df5; color: #fdfcfc; font-size: 12px; font-weight: 500; box-shadow: none; }
 .mx4-shell .mouse-callout:hover { background: #302c2c; border-color: #f1eeee; }
 .mx4-shell .mouse-callout.selected { background: #f1eeee; color: #201d1d; border-color: #77acdf; }
 .mx4-shell .surface-marker { min-height: 0; min-width: 0; padding: 0; border: none; border-radius: 999px; background: transparent; box-shadow: none; }
 .mx4-shell .surface-marker:hover { background: #77acdf33; }
 .mx4-shell .surface-marker:checked { background: #77acdf33; }
-.mx4-shell .mx4-status { border-top: 1px solid #fdfcfc1f; font-size: 12px; padding-top: 4px; }
+.mx4-shell .mx4-status { min-height: 26px; padding: 4px 18px; border-top: 1px solid #fdfcfc1f; font-size: 12px; }
+.mx4-shell .mx4-status button { min-height: 20px; padding: 2px 10px; }
 
 .mx4-shell.mx4-editor stackswitcher button { border-radius: 4px; min-height: 26px; background: transparent; border-color: #fdfcfc1f; box-shadow: none; }
 .mx4-shell.mx4-editor stackswitcher button:hover { background: #302c2c; }
@@ -156,8 +161,10 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell .mx4-paths { border-left: 2px solid #646262; padding: 4px 0 4px 12px; }
 
 .mx4-shell.mx4-light { background: #fdfcfc; color: #201d1d; }
+.mx4-shell.mx4-light popover > contents { background: #fdfcfc; color: #201d1d; border-color: #9a9898; }
+.mx4-shell.mx4-light popover modelbutton:hover, .mx4-shell.mx4-light popover modelbutton:selected, .mx4-shell.mx4-light dropdown popover listview row:selected { background: #f1eeee; }
 .mx4-shell.mx4-light headerbar { background: #fdfcfc; color: #201d1d; border-color: #0f00001f; }
-.mx4-shell.mx4-light headerbar button:not(.mx4-secondary):hover { background: #f1eeee; }
+.mx4-shell.mx4-light headerbar button:not(.mx4-secondary):hover, .mx4-shell.mx4-light headerbar button:checked { background: #f1eeee; }
 .mx4-shell.mx4-light .mx4-subtle, .mx4-shell.mx4-light .dim-label, .mx4-shell.mx4-light .dimmed { color: #646262; }
 .mx4-shell.mx4-light .mx4-eyebrow { color: #646262; }
 .mx4-shell.mx4-light .mx4-lede { color: #424245; }
@@ -175,7 +182,6 @@ window { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono", "Adwai
 .mx4-shell.mx4-light .mx4-inspector-header { border-color: #0f00001f; }
 .mx4-shell.mx4-light .mx4-inspector-header button:hover { background: #f1eeee; }
 .mx4-shell.mx4-light .device-card { background: #201d1d; border-color: #201d1d; }
-.mx4-shell.mx4-light .battery-chip { color: #424245; border-color: #0f000033; }
 .mx4-shell.mx4-light .mx4-quick-links, .mx4-shell.mx4-light .mx4-quick-link { border-color: #0f00001f; }
 .mx4-shell.mx4-light .mx4-quick-link:hover { background: #f8f7f7; }
 .mx4-shell.mx4-light .mx4-step { border-color: #0f00001f; }

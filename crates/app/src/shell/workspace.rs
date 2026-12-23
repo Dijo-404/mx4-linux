@@ -47,7 +47,9 @@ fn nav_button(title: &str, marker: &str, clicked: impl Fn() + 'static) -> gtk::B
     let marker = label(marker, Some("mx4-nav-marker"));
     marker.update_state(&[State::Hidden(true)]);
     content.append(&marker);
-    content.append(&label(title, None));
+    let title = label(title, None);
+    title.set_wrap(false);
+    content.append(&title);
     item.set_child(Some(&content));
     item
 }
@@ -66,7 +68,7 @@ impl Shell {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         head.add_css_class("mx4-inspector-header");
         head.append(&button(
-            "Close inspector",
+            "Close",
             Some("go-previous-symbolic"),
             with_window(&self.window, Window::close_inspector),
         ));
@@ -104,7 +106,7 @@ impl Shell {
         ));
         stage.append(&compact_nav);
         let notice = label(
-            "This mouse did not report controls for this page. Wake it and refresh.",
+            "This mouse has not reported any settings for this page. Wake it and refresh.",
             Some("mx4-subtle"),
         );
         notice.set_halign(gtk::Align::Center);
@@ -126,10 +128,11 @@ impl Shell {
             .margin_end(18)
             .margin_bottom(14)
             .build();
-        let battery = label("", Some("battery-chip"));
-        battery.set_halign(gtk::Align::Start);
+        let battery = label("", Some("mx4-subtle"));
+        battery.add_css_class("caption");
+        battery.set_tooltip_text(Some("Battery level"));
+        battery.set_hexpand(true);
         foot.append(&battery);
-        foot.append(&gtk::Box::builder().hexpand(true).build());
         let preview = button(
             "Preview wheel",
             None,
@@ -140,7 +143,9 @@ impl Shell {
             ),
         );
         preview.add_css_class("mx4-secondary");
-        preview.set_tooltip_text(Some("Animate the illustration without changing the mouse"));
+        preview.set_tooltip_text(Some(
+            "Plays in the picture only. The mouse does not change.",
+        ));
         foot.append(&preview);
         stage.append(&foot);
         content.append(&stage);
@@ -201,20 +206,29 @@ impl Shell {
             .build();
         let mut nav = Vec::new();
         for (index, route) in Route::DEVICE.into_iter().enumerate() {
-            let marker = format!("[{}]", index + 1);
+            let number = index + 1;
+            let marker = format!("[{number}]");
             let item = nav_button(route.title(), &marker, link_to(&self.window, route));
+            item.set_tooltip_text(Some(&format!("{} · Alt+{number}", route.title())));
+            item.update_property(&[Property::KeyShortcuts(&format!("Alt+{number}"))]);
             list.append(&item);
             nav.push((route, item));
         }
         list.append(&gtk::Box::builder().vexpand(true).build());
-        let guide = nav_button("Feature guide", "[?]", link_to(&self.window, Route::Guide));
-        guide.add_css_class("mx4-nav-secondary");
-        list.append(&guide);
+        for (route, marker) in [
+            (Route::Ring, "[+]"),
+            (Route::Profiles, "[=]"),
+            (Route::Guide, "[?]"),
+        ] {
+            let item = nav_button(route.title(), marker, link_to(&self.window, route));
+            item.add_css_class("mx4-nav-secondary");
+            list.append(&item);
+        }
         let sidebar = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideRight)
             .transition_duration(250)
             .reveal_child(true)
-            .child(&list)
+            .child(&widgets::scroll(&list))
             .build();
         (sidebar, nav)
     }
@@ -300,8 +314,10 @@ impl Shell {
 
     pub(super) fn sync_sidebar(&self) {
         if let (Some(workspace), Some(window)) = (self.workspace(), self.window()) {
-            let room = !self.narrow.get() && window.selected_target().is_none();
-            workspace.sidebar.set_reveal_child(room);
+            let free = self.wide.get() || window.selected_target().is_none();
+            workspace
+                .sidebar
+                .set_reveal_child(free && !self.narrow.get());
         }
     }
 

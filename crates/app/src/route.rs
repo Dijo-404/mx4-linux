@@ -7,7 +7,6 @@ pub enum Route {
     EasySwitch,
     Settings,
     Ring,
-    SmartActions,
     Configuration,
     Profiles,
     Application,
@@ -31,23 +30,22 @@ impl Route {
         match self {
             Self::Home => "MX4 Linux",
             Self::Buttons => "Buttons",
-            Self::Point => "Point, Scroll, Press",
-            Self::Haptics => "Haptic Feedback",
+            Self::Point => "Point, scroll, press",
+            Self::Haptics => "Haptic feedback",
             Self::EasySwitch => "Easy-Switch",
             Self::Settings => "Settings",
             Self::Ring => "Actions Ring",
-            Self::SmartActions => "Smart Actions",
-            Self::Configuration => "Local Configuration",
+            Self::Configuration => "Configuration files",
             Self::Profiles => "Mouse profiles",
-            Self::Application => "Application Settings",
-            Self::Guide => "Meet your MX Master 4",
+            Self::Application => "Application settings",
+            Self::Guide => "Feature guide",
         }
     }
 
     pub fn page(self) -> &'static str {
         match self {
             Self::Home => "home",
-            Self::Ring | Self::SmartActions => "actions",
+            Self::Ring => "actions",
             Self::Configuration => "configuration",
             Self::Profiles => "profiles",
             Self::Application => "application",

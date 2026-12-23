@@ -284,7 +284,7 @@ impl Fixture {
 
     fn edited(&self) -> Rc<Editor> {
         self.window.widget.present();
-        self.window.navigate(Route::Ring);
+        self.window.controller.configure(None, EditorPage::Ring);
         let editor = self.window.visible_editor().unwrap();
         let mut fields = Vec::<adw::EntryRow>::new();
         collect(editor.widget.upcast_ref(), &mut fields);
@@ -426,6 +426,49 @@ mod navigation {
             pump(|| !entry.is_mapped());
             assert_eq!(window.route(), Route::Profiles);
             assert!(test.escape());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn alt_and_a_number_open_the_pages_of_an_awake_mouse() {
+        preview(|test| {
+            let window = &test.window;
+            window.widget.present();
+            let press = |key| window.key_pressed(key, gdk::ModifierType::ALT_MASK);
+            for (key, route) in [
+                (gdk::Key::_1, Route::Buttons),
+                (gdk::Key::KP_2, Route::Point),
+                (gdk::Key::_5, Route::Settings),
+            ] {
+                assert_eq!(press(key), glib::Propagation::Stop);
+                assert_eq!(window.route(), route);
+            }
+            for key in [gdk::Key::_0, gdk::Key::_6, gdk::Key::Escape] {
+                assert_eq!(press(key), glib::Propagation::Proceed);
+            }
+            let plain = window.key_pressed(gdk::Key::_1, gdk::ModifierType::empty());
+            assert_eq!(plain, glib::Propagation::Proceed);
+
+            let menu = window.shell.menu.popover().unwrap();
+            menu.popup();
+            pump(|| menu.is_mapped());
+            assert_eq!(press(gdk::Key::_1), glib::Propagation::Proceed);
+            menu.popdown();
+            pump(|| !menu.is_mapped());
+
+            let dialog = adw::Dialog::builder().child(&gtk::Label::new(None)).build();
+            dialog.present(Some(&window.widget));
+            pump_dialog(&dialog);
+            assert_eq!(press(gdk::Key::_1), glib::Propagation::Proceed);
+            dialog.force_close();
+            pump(|| window.widget.visible_dialog().is_none());
+
+            let mut scan = test.mouse.scan();
+            scan.devices[0].unit.online = false;
+            window.show(scan);
+            assert_eq!(press(gdk::Key::_1), glib::Propagation::Proceed);
+            assert_eq!(window.route(), Route::Settings);
         });
     }
 

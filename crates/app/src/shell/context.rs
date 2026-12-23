@@ -1,11 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Weak;
 
+use gtk::accessible::Property;
 use gtk::prelude::*;
 
 use crate::controller::EditorPage;
 use crate::route::Route;
-use crate::widgets::{self, button};
+use crate::widgets::{self, button, label};
 use crate::window::Window;
 
 use super::{Shell, with_window};
@@ -21,21 +22,25 @@ pub(super) struct ContextBar {
 impl ContextBar {
     pub fn new(window: &Weak<Window>) -> Self {
         let dropdowns =
-            [(); 2].map(|()| widgets::bounded_dropdown(&["General"], "Assignment context", 18));
-        let edit = |icon| {
-            let edit = |window: &Window| window.controller.configure(None, EditorPage::Ring);
-            button("Edit actions", icon, with_window(window, edit))
-        };
-        let group = |dropdown, edit, spacing| {
-            let group = gtk::Box::new(gtk::Orientation::Horizontal, spacing);
-            group.append(&gtk::Image::from_icon_name("view-grid-symbolic"));
+            [(); 2].map(|()| widgets::bounded_dropdown(&["General"], "Buttons for: General", 18));
+        let group = |dropdown| {
+            let group = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let caption = label("Buttons for", Some("mx4-subtle"));
+            caption.set_wrap(false);
+            group.append(&caption);
             group.append(dropdown);
-            group.append(&edit);
+            let edit = |window: &Window| window.controller.configure(None, EditorPage::Ring);
+            let edit = with_window(window, edit);
+            group.append(&button(
+                "Edit actions",
+                Some("document-edit-symbolic"),
+                edit,
+            ));
             group
         };
-        let bar = group(&dropdowns[0], edit(None), 10);
+        let bar = group(&dropdowns[0]);
         bar.add_css_class("mx4-context");
-        let header = group(&dropdowns[1], edit(Some("list-add-symbolic")), 8);
+        let header = group(&dropdowns[1]);
         let revealer = |child: &gtk::Box, transition| {
             gtk::Revealer::builder()
                 .child(child)
@@ -73,22 +78,28 @@ impl Shell {
             .chain(applications.iter().map(String::as_str))
             .collect();
         let index = index.map_or(0, |index| index + 1);
+        if index == 0 {
+            self.context_app.take();
+        }
         let profile = active
             .zip(config.as_ref().and_then(|c| c.assignment_profiles.as_ref()))
             .and_then(|(active, profiles)| {
                 let id = active.get(names[index]).or_else(|| active.get("*"))?;
                 profiles.get(id)
             })
-            .map_or("Default General Profile", |profile| &profile.label);
-        let tooltip = format!("Assignment context · {}\n{profile}", names[index]);
+            .map(|profile| format!("\n{}", profile.label));
+        let name = format!("Buttons for: {}", names[index]);
+        let tooltip = format!("{name}{}", profile.unwrap_or_default());
         self.context.updating.set(true);
         for dropdown in &self.context.dropdowns {
             widgets::set_dropdown_strings(dropdown, &names);
             widgets::select(dropdown, Some(index));
             dropdown.set_tooltip_text(Some(&tooltip));
+            dropdown.update_property(&[Property::Label(&name)]);
         }
         self.context.updating.set(false);
         self.context.applications.replace(applications);
+        self.sync_context_reveal();
     }
 
     pub(super) fn context_changed(&self, dropdown: &gtk::DropDown) {
@@ -116,9 +127,9 @@ impl Shell {
 
     pub(super) fn sync_context_reveal(&self) {
         let shown = self.window().is_some_and(|window| {
-            let route = window.route();
-            matches!(route, Route::Buttons | Route::Point | Route::Haptics)
+            window.route() == Route::Buttons
                 && window.awake().is_some()
+                && !self.context.applications.borrow().is_empty()
         });
         let narrow = self.narrow.get();
         self.context.bar.set_reveal_child(narrow && shown);

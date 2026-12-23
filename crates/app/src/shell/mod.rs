@@ -3,6 +3,7 @@ mod connect;
 mod context;
 mod home;
 mod inspectors;
+mod menu;
 mod pages;
 #[cfg(test)]
 mod tests;
@@ -13,8 +14,7 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
-use gtk::accessible::Property;
-use gtk::{glib, pango};
+use gtk::{gio, glib, pango};
 use mx4_core::config::{Config, resolve_config};
 use mx4_core::gltf::View;
 
@@ -50,9 +50,8 @@ pub struct Shell {
 
     back: gtk::Button,
     heading: gtk::Label,
-    pause: gtk::ToggleButton,
-    utility_buttons: [gtk::Button; 3],
-    menu: gtk::MenuButton,
+    pause: gio::SimpleAction,
+    pub menu: gtk::MenuButton,
     home: home::Home,
     context: context::ContextBar,
     workspace: RefCell<Option<Rc<workspace::Workspace>>>,
@@ -62,6 +61,7 @@ pub struct Shell {
 
     context_app: RefCell<Option<String>>,
     narrow: Cell<bool>,
+    wide: Cell<bool>,
     provider: gtk::CssProvider,
     global_handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
 }
@@ -98,19 +98,18 @@ fn orientation(narrow: bool) -> gtk::Orientation {
     }
 }
 
-fn narrow_breakpoint() -> adw::Breakpoint {
-    let (kind, unit) = (
-        adw::BreakpointConditionLengthType::MaxWidth,
-        adw::LengthUnit::Px,
-    );
-    adw::Breakpoint::new(adw::BreakpointCondition::new_length(kind, 759.0, unit))
+fn breakpoint(kind: adw::BreakpointConditionLengthType, width: f64) -> adw::Breakpoint {
+    let unit = adw::LengthUnit::Px;
+    adw::Breakpoint::new(adw::BreakpointCondition::new_length(kind, width, unit))
 }
 
-const UTILITIES: [(Route, &str); 3] = [
-    (Route::SmartActions, "view-list-ordered-symbolic"),
-    (Route::Ring, "view-grid-symbolic"),
-    (Route::Application, "emblem-system-symbolic"),
-];
+fn narrow_breakpoint() -> adw::Breakpoint {
+    breakpoint(adw::BreakpointConditionLengthType::MaxWidth, 759.0)
+}
+
+fn wide_breakpoint() -> adw::Breakpoint {
+    breakpoint(adw::BreakpointConditionLengthType::MinWidth, 1160.0)
+}
 
 impl Shell {
     pub fn new(parts: ShellParts) -> Rc<Self> {
@@ -151,13 +150,8 @@ impl Shell {
                 with_window(window, Window::go_back),
             ),
             heading: label("MX4 Linux", Some("mx4-heading")),
-            pause: gtk::ToggleButton::new(),
-            utility_buttons: UTILITIES
-                .map(|(route, icon)| button(route.title(), Some(icon), link_to(window, route))),
-            menu: gtk::MenuButton::builder()
-                .icon_name("open-menu-symbolic")
-                .tooltip_text("Application menu")
-                .build(),
+            pause: gio::SimpleAction::new_stateful("pause-animation", None, &false.to_variant()),
+            menu: menu::button(),
             home,
             context: context::ContextBar::new(window),
             workspace: RefCell::default(),
@@ -166,6 +160,7 @@ impl Shell {
             preferences,
             context_app: RefCell::default(),
             narrow: Cell::default(),
+            wide: Cell::default(),
             provider: gtk::CssProvider::new(),
             global_handlers: RefCell::default(),
             window: parts.window,
@@ -186,50 +181,11 @@ impl Shell {
         self.heading.set_wrap(false);
         self.heading.set_single_line_mode(true);
         self.heading.set_ellipsize(pango::EllipsizeMode::End);
-        self.heading.set_max_width_chars(30);
         self.header.pack_start(&self.heading);
         self.header.set_title_widget(Some(&self.context.header));
 
-        let utilities = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        self.pause.connect_toggled(glib::clone!(
-            #[weak(rename_to = shell)]
-            self,
-            move |_| shell.sync_motion()
-        ));
-        utilities.append(&self.pause);
-        let menu = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .margin_start(8)
-            .margin_end(8)
-            .margin_top(8)
-            .margin_bottom(8)
-            .build();
-        for ((route, _), shortcut) in UTILITIES.into_iter().zip(&self.utility_buttons) {
-            utilities.append(shortcut);
-            let open = glib::clone!(
-                #[weak(rename_to = shell)]
-                self,
-                move || {
-                    shell.menu.popdown();
-                    if let Some(window) = shell.window() {
-                        window.navigate(route);
-                    }
-                }
-            );
-            menu.append(&button(route.title(), None, open));
-        }
-        menu.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let quit = |window: &Window| window.request_quit(false);
-        let quit = button("Quit MX4 Linux", None, with_window(&self.window, quit));
-        quit.set_tooltip_text(Some("Stop mouse integration and quit · Ctrl+Q"));
-        menu.append(&quit);
-        self.menu
-            .update_property(&[Property::Label("Application menu")]);
-        self.menu
-            .set_popover(Some(&gtk::Popover::builder().child(&menu).build()));
-        utilities.append(&self.menu);
-        self.header.pack_end(&utilities);
+        self.add_menu_actions();
+        self.header.pack_end(&self.menu);
         self.header.pack_end(&self.home.add_device);
         self.toolbar.add_top_bar(&self.header);
     }
@@ -239,12 +195,10 @@ impl Shell {
         device.append(&self.context.bar);
         device.append(&self.controls);
         self.stack.add_named(&device, Some(Route::Buttons.page()));
+        self.actions_box
+            .append(&label("Your shortcuts", Some("mx4-heading")));
         self.actions_box.append(&label(
-            "Your shortcuts, one gesture away",
-            Some("mx4-heading"),
-        ));
-        self.actions_box.append(&label(
-            "Customize the ring and build local routines. Selecting or editing an action never runs it.",
+            "Choose what the ring and the mouse buttons do. Editing an action never runs it.",
             Some("mx4-subtle"),
         ));
         self.stack.add_named(
@@ -252,9 +206,12 @@ impl Shell {
             Some(Route::Ring.page()),
         );
         let profiles = widgets::page_box(18, 24);
-        profiles.append(&label("A setup for every task", Some("mx4-heading")));
         profiles.append(&label(
-            "Save confirmed hardware settings for this mouse. Button shortcuts and ring positions are configured separately.",
+            "Save and switch mouse settings",
+            Some("mx4-heading"),
+        ));
+        profiles.append(&label(
+            "A profile keeps the settings stored in the mouse. Button shortcuts and the ring are not part of it.",
             Some("mx4-subtle"),
         ));
         profiles.append(&self.profile_controls);
@@ -263,11 +220,6 @@ impl Shell {
             Some(Route::Profiles.page()),
         );
 
-        let responsive = adw::BreakpointBin::builder()
-            .child(&self.stack)
-            .width_request(280)
-            .height_request(280)
-            .build();
         let narrow = narrow_breakpoint();
         narrow.connect_apply(glib::clone!(
             #[weak(rename_to = shell)]
@@ -279,8 +231,20 @@ impl Shell {
             self,
             move |_| shell.set_narrow(false)
         ));
-        responsive.add_breakpoint(narrow);
-        self.toolbar.set_content(Some(&responsive));
+        self.widget.add_breakpoint(narrow);
+        let wide = wide_breakpoint();
+        wide.connect_apply(glib::clone!(
+            #[weak(rename_to = shell)]
+            self,
+            move |_| shell.set_wide(true)
+        ));
+        wide.connect_unapply(glib::clone!(
+            #[weak(rename_to = shell)]
+            self,
+            move |_| shell.set_wide(false)
+        ));
+        self.widget.add_breakpoint(wide);
+        self.toolbar.set_content(Some(&self.stack));
 
         self.home.selector.connect_selected_notify(glib::clone!(
             #[weak(rename_to = shell)]

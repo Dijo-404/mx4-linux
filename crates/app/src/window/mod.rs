@@ -111,6 +111,7 @@ impl Window {
             .title("MX4 Linux")
             .default_width(1100)
             .default_height(800)
+            .width_request(400)
             .build();
         let (worker, action_worker) = (Worker::new()?, Worker::new()?);
         let window = Rc::new_cyclic(|this: &Weak<Self>| {
@@ -171,7 +172,7 @@ impl Window {
                 profile_name: RefCell::default(),
                 refresh: gtk::Button::builder()
                     .icon_name("view-refresh-symbolic")
-                    .tooltip_text("Read device settings")
+                    .tooltip_text("Read the mouse settings again")
                     .build(),
                 cancel_action: gtk::Button::builder()
                     .label("Stop routine")
@@ -229,11 +230,12 @@ impl Window {
         self.shell.toolbar.add_top_bar(&self.integration_warning);
         let status_bar = gtk::Box::builder()
             .spacing(12)
-            .margin_start(18)
-            .margin_end(18)
-            .margin_top(8)
-            .margin_bottom(8)
             .css_classes(["mx4-status"])
+            .build();
+        self.status
+            .bind_property("label", &status_bar, "visible")
+            .transform_to(|_, text: &str| Some(!text.is_empty()))
+            .sync_create()
             .build();
         status_bar.append(&self.spinner);
         status_bar.append(&self.status);
@@ -362,11 +364,6 @@ impl Window {
             self.history.borrow_mut().push((present, target));
         }
         self.shell.update_route();
-        match route {
-            Route::Ring => self.controller.configure(None, EditorPage::Ring),
-            Route::SmartActions => self.controller.configure(None, EditorPage::Actions),
-            _ => {}
-        }
     }
 
     pub fn select_target(&self, target: Target) {
@@ -406,8 +403,11 @@ impl Window {
     }
 
     fn key_pressed(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
-        let modified = state.intersects(gtk::accelerator_get_default_mod_mask());
-        if key != gdk::Key::Escape || modified {
+        let modifiers = state & gtk::accelerator_get_default_mod_mask();
+        let escape = key == gdk::Key::Escape && modifiers.is_empty();
+        let page = device_page(key)
+            .filter(|_| modifiers == gdk::ModifierType::ALT_MASK && self.awake().is_some());
+        if !escape && page.is_none() {
             return glib::Propagation::Proceed;
         }
         let own: &gtk::Window = self.widget.upcast_ref();
@@ -425,11 +425,16 @@ impl Window {
             let popover = focus.ancestor(gtk::Popover::static_type());
             popover.is_some_and(|popover| popover.is_mapped())
         });
-        let home = self.route.get() == Route::Home && self.selected_target.get().is_none();
-        if dialog || popover || home {
+        if dialog || popover {
             return glib::Propagation::Proceed;
         }
-        self.go_back();
+        if let Some(page) = page {
+            self.navigate(page);
+        } else if self.route.get() == Route::Home && self.selected_target.get().is_none() {
+            return glib::Propagation::Proceed;
+        } else {
+            self.go_back();
+        }
         glib::Propagation::Stop
     }
 
@@ -489,17 +494,9 @@ impl Window {
             .build();
         edit.add_css_class("suggested-action");
         edit.connect_clicked(glib::clone!(
-            #[weak(rename_to = window)]
-            self,
-            move |_| {
-                let actions = window.route.get() == Route::SmartActions;
-                let page = if actions {
-                    EditorPage::Actions
-                } else {
-                    EditorPage::Ring
-                };
-                window.controller.configure(None, page);
-            }
+            #[weak(rename_to = controller)]
+            self.controller,
+            move |_| controller.configure(None, EditorPage::Ring)
         ));
         row.add_suffix(&edit);
         group.add(&row);
@@ -842,6 +839,11 @@ impl Host for Window {
         editor.show(page, cid, context_app.as_deref());
         Ok(())
     }
+}
+
+fn device_page(key: gdk::Key) -> Option<Route> {
+    let number = key.to_unicode()?.to_digit(10)?.checked_sub(1)?;
+    Route::DEVICE.get(number as usize).copied()
 }
 
 fn virtual_keyboard_allowed() -> bool {

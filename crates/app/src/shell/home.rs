@@ -223,7 +223,7 @@ impl Home {
             (
                 "Smart Actions",
                 "Make a routine out of repeat tasks",
-                Route::SmartActions,
+                Route::Ring,
             ),
         ] {
             shortcuts.append(&widgets::quick_link(
