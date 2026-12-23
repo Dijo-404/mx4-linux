@@ -7,7 +7,7 @@ use gtk::{glib, pango};
 use mx4_core::config::{MAX_ACTIONS, Step};
 use serde_json::json;
 
-use crate::widgets::{Question, bounded_dropdown, label, selected};
+use crate::widgets::{Question, bounded_dropdown, label, selected, set_css_class};
 
 use super::draft::{self, Field, StepKind, Steps};
 use super::{Editor, Lists, alert, dropdown, page, show_alert};
@@ -218,6 +218,16 @@ fn entry(title: &str, max_length: i32) -> adw::EntryRow {
     entry
 }
 
+fn mark_invalid(row: &impl IsA<gtk::Widget>, invalid: bool) {
+    let row = row.upcast_ref::<gtk::Widget>();
+    set_css_class(row, "error", invalid);
+    if invalid {
+        row.update_state(&[State::Invalid(gtk::AccessibleInvalidState::True)]);
+    } else {
+        row.reset_state(gtk::AccessibleState::Invalid);
+    }
+}
+
 pub(super) fn hint(text: &str) -> adw::ActionRow {
     adw::ActionRow::builder()
         .use_markup(false)
@@ -402,11 +412,6 @@ impl Editor {
 
     pub(super) fn validate_selected(&self) -> bool {
         let page = &self.actions_page;
-        for entry in [&page.name, &page.id] {
-            entry.remove_css_class("error");
-            let entry: &gtk::Widget = entry.upcast_ref();
-            entry.reset_state(gtk::AccessibleState::Invalid);
-        }
         let result = {
             let drafts = self.drafts.borrow();
             drafts.check(&self.config.borrow(), &self.selected.borrow())
@@ -415,26 +420,24 @@ impl Editor {
             Ok(()) => (None, String::new()),
             Err((field, message)) => (Some(field), message),
         };
-        for (field, alert) in [
-            (Field::Name, &page.details_error),
-            (Field::Id, &page.id_error),
-            (Field::Steps, &page.step_error),
+        let name = failed == Some(Field::Name);
+        let id = failed == Some(Field::Id);
+        let steps = matches!(failed, Some(Field::Steps | Field::Step(_)));
+        for (shown, alert) in [
+            (name, &page.details_error),
+            (id, &page.id_error),
+            (steps, &page.step_error),
         ] {
-            let shown = failed == Some(field);
             show_alert(alert, if shown { &message } else { "" });
         }
-        let entry = match failed {
-            Some(Field::Name) => Some(&page.name),
-            Some(Field::Id) => Some(&page.id),
-            Some(Field::Steps) | None => None,
-        };
-        if let Some(entry) = entry {
-            entry.add_css_class("error");
-            let widget: &gtk::Widget = entry.upcast_ref();
-            widget.update_state(&[State::Invalid(gtk::AccessibleInvalidState::True)]);
-            if *entry == page.id {
-                page.advanced.set_expanded(true);
-            }
+        mark_invalid(&page.name, name);
+        mark_invalid(&page.id, id);
+        let rows = page.step_rows.borrow().clone();
+        for (number, row) in (1..).zip(&rows) {
+            mark_invalid(row, failed == Some(Field::Step(number)));
+        }
+        if id {
+            page.advanced.set_expanded(true);
         }
         failed.is_none()
     }

@@ -176,10 +176,10 @@ fn activate(list: &gtk::ListBox, index: i32) {
     list.emit_by_name::<()>("row-activated", &[&row]);
 }
 
-fn is_marked_invalid(entry: &adw::EntryRow) -> bool {
-    entry.has_css_class("error")
+fn is_marked_invalid(row: &impl IsA<gtk::Widget>) -> bool {
+    row.has_css_class("error")
         && gtk::test_accessible_has_state(
-            entry.upcast_ref::<gtk::Widget>(),
+            row.upcast_ref::<gtk::Widget>(),
             gtk::AccessibleState::Invalid,
         )
 }
@@ -198,8 +198,16 @@ fn incomplete_input_survives_another_routine_and_is_not_saved() {
                 .unwrap()
                 .contains("Check the text and the quotes")
         );
+        let marked = || {
+            let rows = editor.actions_page.step_rows.borrow().clone();
+            rows.iter().map(is_marked_invalid).collect::<Vec<_>>()
+        };
+        assert_eq!(marked(), [true]);
+        editor.click("Add step");
+        assert_eq!(marked(), [true, false]);
         editor.select("copy");
         assert_eq!(editor.step_error(), None);
+        assert_eq!(marked(), [false]);
         editor.save();
         assert_eq!(editor.selected(), "terminal");
         let error = editor.shown_error().unwrap();

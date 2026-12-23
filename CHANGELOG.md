@@ -19,6 +19,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 - For developers, `cargo xtask` with `package`, `check-package`, `check-clean`, `test-gui` and `layer-shell` replaces the remaining scripts, and `cargo test` covers the installer. The folder `scripts/` is gone; only `install.sh` is still a shell script.
 - Pointer steps work without building the `mx4-pointer` helper.
 - Opening the Actions Ring with the haptic panel no longer adds a "Ring opens" pulse to the click of the panel itself. Every other way to open the ring keeps the pulse.
+- **Application settings** and **Configuration files** are now called **App settings** and **Config files**. Mistakes in a Smart Action name the step and mark its row.
 
 ### Removed
 

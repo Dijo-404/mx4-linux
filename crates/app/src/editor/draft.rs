@@ -149,6 +149,7 @@ pub(super) enum Field {
     Name,
     Id,
     Steps,
+    Step(usize),
 }
 
 impl Drafts {
@@ -202,9 +203,7 @@ impl Drafts {
         self.check_details(key, draft)?;
         let action =
             steps_value(config, key, draft).and_then(|steps| finish(config, key, draft, steps));
-        action
-            .map(drop)
-            .map_err(|error| (Field::Steps, reason(&error)))
+        action.map(drop).map_err(|error| step_error(draft, &error))
     }
 
     fn check_details(&self, key: &str, draft: &Draft) -> Result<(), (Field, String)> {
@@ -244,8 +243,8 @@ impl Drafts {
                 };
                 failed(format!("Cannot read steps for {label}: {error}"))
             })?;
-            let action =
-                finish(config, key, draft, steps).map_err(|error| failed(reason(&error)))?;
+            let action = finish(config, key, draft, steps)
+                .map_err(|error| failed(step_error(draft, &error).1))?;
             candidate.actions.insert(draft.id.clone(), action);
         }
         each_assignment(&mut candidate, |ring, bindings, groups| {
@@ -266,6 +265,28 @@ pub(super) fn reason(error: &anyhow::Error) -> String {
         Some(reason) => reason.to_owned(),
         None => text,
     }
+}
+
+fn step_error(draft: &Draft, error: &anyhow::Error) -> (Field, String) {
+    let text = reason(error);
+    if matches!(draft.steps, Steps::Json(_)) {
+        return (Field::Steps, text);
+    }
+    let place = text.split_once(&format!(" of {}", draft.id));
+    let place = place.and_then(|(step, rest)| Some((step.rsplit_once(" step ")?.1, rest)));
+    let text = match place {
+        Some((number, rest)) => format!("Step {number}{rest}")
+            .replace(r#"["CTRL", "C"]"#, "CTRL + C")
+            .replace(
+                "argv must be a nonempty array of at most 64 arguments",
+                "needs a command with at most 64 parts",
+            ),
+        None => text,
+    };
+    let number = text
+        .strip_prefix("Step ")
+        .and_then(|rest| rest.split([' ', ':']).next()?.parse().ok());
+    (number.map_or(Field::Steps, Field::Step), text)
 }
 
 fn steps_value(config: &Config, key: &str, draft: &Draft) -> Result<Value> {
@@ -656,9 +677,9 @@ mod tests {
     #[test]
     fn mistakes_are_reported_for_their_field_without_the_introduction() {
         let config = default_config();
-        let unknown = "shortcut step 1 of copy: Unknown shortcut key 'NOPE'; use Linux KEY_* names or CTRL, ALT, SHIFT, SUPER.";
+        let unknown = "Step 1: Unknown shortcut key 'NOPE'; use Linux KEY_* names or CTRL, ALT, SHIFT, SUPER.";
         type Mistake = fn(&mut Draft);
-        let cases: [(Mistake, Field, &str, Option<&str>); 6] = [
+        let cases: [(Mistake, Field, &str, Option<&str>); 10] = [
             (
                 |draft| draft.label.clear(),
                 Field::Name,
@@ -682,8 +703,49 @@ mod tests {
                     draft.steps =
                         Steps::Form(vec![StepForm::new(StepKind::Shortcut, "nope".to_owned())]);
                 },
-                Field::Steps,
+                Field::Step(1),
                 unknown,
+                None,
+            ),
+            (
+                |draft| {
+                    let form = |kind, value: &str| StepForm::new(kind, value.to_owned());
+                    draft.steps = Steps::Form(vec![
+                        form(StepKind::Text, "x"),
+                        form(StepKind::Shortcut, " + "),
+                    ]);
+                },
+                Field::Step(2),
+                "Step 2: A shortcut needs 1–8 key names, such as CTRL + C.",
+                None,
+            ),
+            (
+                |draft| {
+                    let command = StepForm::new(StepKind::Command, String::new());
+                    draft.steps = Steps::Form(vec![command]);
+                },
+                Field::Step(1),
+                "Step 1 needs a command with at most 64 parts.",
+                None,
+            ),
+            (
+                |draft| {
+                    let wait = StepForm::new(StepKind::Delay, "soon".to_owned());
+                    draft.steps = Steps::Form(vec![wait]);
+                },
+                Field::Step(1),
+                "Step 1: 'soon' is not a whole number. Check the text and the quotes.",
+                Some(
+                    "Cannot read steps for Copy: Step 1: 'soon' is not a whole number. Check the text and the quotes.",
+                ),
+            ),
+            (
+                |draft| {
+                    let steps = r#"[{"type": "shortcut", "keys": []}]"#;
+                    draft.steps = Steps::Json(steps.to_owned());
+                },
+                Field::Steps,
+                r#"shortcut step 1 of copy: A shortcut needs 1–8 key names, such as ["CTRL", "C"]."#,
                 None,
             ),
             (
