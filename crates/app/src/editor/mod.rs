@@ -143,6 +143,7 @@ fn page() -> (gtk::Box, gtk::ScrolledWindow) {
         .css_classes(["mx4-editor-page"])
         .build();
     let clamp = adw::Clamp::builder()
+        .unit(adw::LengthUnit::Px)
         .child(&page)
         .maximum_size(760)
         .tightening_threshold(560)

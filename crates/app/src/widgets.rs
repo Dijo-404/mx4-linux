@@ -73,6 +73,7 @@ pub fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 pub fn clamped(child: &impl IsA<gtk::Widget>, maximum: i32) -> gtk::ScrolledWindow {
     scroll(
         &adw::Clamp::builder()
+            .unit(adw::LengthUnit::Px)
             .child(child)
             .maximum_size(maximum)
             .build(),
@@ -279,6 +280,28 @@ mod tests {
 
     use super::*;
     use crate::testing::{gui, pump, pump_dialog};
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_page_uses_the_width_of_its_window_whatever_the_text_scale() {
+        gui(|| {
+            if let Some(settings) = gtk::Settings::default() {
+                settings.set_gtk_xft_dpi(1024);
+            }
+            let page = gtk::Box::default();
+            let window = adw::Window::builder()
+                .default_width(500)
+                .content(&clamped(&page, 760))
+                .build();
+            window.present();
+            pump(|| page.width() > 0);
+            assert!(page.width() > 400, "{}", page.width());
+            window.destroy();
+            if let Some(settings) = gtk::Settings::default() {
+                settings.reset_property("gtk-xft-dpi");
+            }
+        });
+    }
 
     #[test]
     #[ignore = "needs a display"]

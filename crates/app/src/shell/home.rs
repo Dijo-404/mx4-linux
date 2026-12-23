@@ -96,6 +96,7 @@ impl Home {
         let body = widgets::page_box(18, 24);
         body.add_css_class("mx4-home");
         let clamp = adw::Clamp::builder()
+            .unit(adw::LengthUnit::Px)
             .child(&body)
             .maximum_size(1000)
             .tightening_threshold(1000)

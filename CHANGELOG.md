@@ -41,6 +41,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 
 ### Fixed
 
+- Pages keep their full width with Libadwaita 1.5 when the desktop reports no text scale.
 - The app launcher works when the install path contains quotes, backslashes or dollar signs.
 - A button that another program has remapped no longer keeps the other buttons and the thumb wheel from being given back, and neither does a state folder that cannot be written.
 - The editor opened from the **Buttons** page changes the ring and buttons of the application chosen there instead of those of every application.
