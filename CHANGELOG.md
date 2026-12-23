@@ -4,10 +4,16 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+## [0.3.3] — 2026-12-24
+
+MX4 Linux gives back the memory of its window when you close it. Measured on Intel graphics with a simulated mouse.
+
 ### Fixed
 
 - Closing the window gives back the memory it used. Before, MX4 Linux kept 350 to 450 MB of main and graphics memory in the background once the window had been opened; now it keeps about 130 MB on the same computer.
 - The 3D view no longer keeps graphics memory each time it is created again.
+- The pointer over the 3D mouse is a grab hand from the start, not only after the first drag.
+- The message about a mouse button that sends input while the Actions Ring is open gives the right reason.
 
 ## [0.3.2] — 2026-12-23
 
@@ -159,7 +165,8 @@ First public release, in early development. Tested on Arch Linux with Niri / Way
 - Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
 - Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.2...main
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.3...main
+[0.3.3]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...v0.3.0
