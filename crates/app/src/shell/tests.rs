@@ -647,7 +647,10 @@ fn the_integration_switch_is_on_home_and_off_in_the_preview() {
         assert_eq!(toggle.label().unwrap(), "Enable");
         assert!(!toggle.get_sensitive());
         assert_eq!(shell.home.integration.text(), "○ integration off");
-        assert_eq!(shell.connection_summary(), "Preview · simulated connection");
+        assert_eq!(
+            shell.connection_summary(),
+            ("Preview", Some("Simulated connection".to_owned()))
+        );
     });
 }
 

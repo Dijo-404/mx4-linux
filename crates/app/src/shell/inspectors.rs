@@ -429,7 +429,8 @@ impl Shell {
             row.set_subtitle_selectable(true);
             row.add_suffix(&widgets::copy_button(title, value));
         }
-        row("Connection", &self.connection_summary());
+        let (state, path) = self.connection_summary();
+        row("Connection", state).set_tooltip_text(path.as_deref());
         group
     }
 }

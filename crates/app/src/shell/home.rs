@@ -21,6 +21,7 @@ pub(super) struct Home {
     frame: gtk::AspectFrame,
     grid: gtk::Box,
     pub card: gtk::Box,
+    heading: gtk::Box,
     pub name: gtk::Label,
     pub battery: gtk::Label,
     connection: gtk::Label,
@@ -108,7 +109,12 @@ impl Home {
                 .vexpand(true)
                 .valign(gtk::Align::Center)
                 .build(),
-            card: gtk::Box::new(gtk::Orientation::Vertical, 12),
+            card: gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(12)
+                .valign(gtk::Align::Center)
+                .build(),
+            heading: gtk::Box::default(),
             name: line("MX Master 4", "mx4-card-title"),
             battery: label("Reading battery…", Some("mx4-card-meta")),
             connection: line("", "mx4-prompt-text"),
@@ -138,12 +144,11 @@ impl Home {
         card.add_css_class("device-card");
         card.set_hexpand(true);
         card.update_property(&[Property::Label("MX Master 4")]);
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         self.name.set_hexpand(true);
-        top.append(&self.name);
+        self.heading.append(&self.name);
         self.battery.set_wrap(false);
-        top.append(&self.battery);
-        card.append(&top);
+        self.heading.append(&self.battery);
+        card.append(&self.heading);
         card.append(&self.frame);
         let status = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         status.add_css_class("mx4-prompt");
@@ -253,6 +258,8 @@ impl Home {
         }
         self.add_device
             .set_tooltip_text(narrow.then_some("Add device"));
+        self.heading.set_orientation(super::orientation(narrow));
+        self.heading.set_spacing(if narrow { 4 } else { 12 });
         self.grid.set_orientation(super::orientation(narrow));
         self.grid.set_spacing(if narrow { 32 } else { 48 });
         let (width, height) = if narrow { (280, 260) } else { (260, 330) };
@@ -291,17 +298,14 @@ impl Shell {
         self.home.chooser.set_visible(names.len() > 1);
     }
 
-    pub(super) fn connection_summary(&self) -> String {
+    pub(super) fn connection_summary(&self) -> (&'static str, Option<String>) {
         if self.demo {
-            return "Preview · simulated connection".to_owned();
+            return ("Preview", Some("Simulated connection".to_owned()));
         }
         let device = self.window().and_then(|window| window.current());
         let online = device.as_ref().is_some_and(|device| device.unit.online);
         let state = if online { "Connected" } else { "Offline" };
-        match device.as_ref().and_then(|device| device.path.as_deref()) {
-            Some(path) => format!("{state} · {path}"),
-            None => format!("{state} · transport not reported"),
-        }
+        (state, device.and_then(|device| device.path.clone()))
     }
 
     pub fn update_home(&self) {
@@ -359,9 +363,9 @@ impl Shell {
         let text = battery.filter(|text| !text.is_empty());
         let text = text.as_deref().unwrap_or("Battery unavailable");
         self.home.battery.set_text(text);
-        let connection = self.connection_summary();
-        self.home.connection.set_text(&connection);
-        self.home.connection.set_tooltip_text(Some(&connection));
+        let (state, path) = self.connection_summary();
+        self.home.connection.set_text(state);
+        self.home.connection.set_tooltip_text(path.as_deref());
         if let Some(workspace) = self.workspace() {
             workspace.battery.set_text(text);
         }
