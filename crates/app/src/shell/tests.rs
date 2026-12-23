@@ -1,9 +1,11 @@
 use indexmap::IndexMap;
-use mx4_core::config::{Appearance, Profile, default_config};
+use mx4_core::config::{Appearance, HapticSource, Profile, default_config};
+use mx4_core::profiles::Domain;
 use serde_json::{Value, json};
 
 use super::connect::Disconnected;
 use super::*;
+use crate::backend::Device;
 use crate::controller::{Host, Message};
 use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
@@ -1038,5 +1040,50 @@ fn preferences_follow_a_change_from_elsewhere() {
             window.controller.store.read().unwrap().adapt_to_app,
             Some(true)
         );
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn a_feedback_switch_is_saved() {
+    preview(|window, shell| {
+        window.widget.present();
+        window.navigate(Route::Haptics);
+        window.select_target(Target::Haptics);
+        let workspace = shell.workspace().unwrap();
+        let rows = &workspace.inspectors.preferences;
+        pump(|| rows[1].widget.is_mapped());
+        let read = || window.controller.store.read().unwrap();
+        for (row, source) in [(1, HapticSource::Open), (3, HapticSource::Select)] {
+            let before = read().haptic_event(source);
+            let row = rows[row].widget.downcast_ref::<adw::SwitchRow>().unwrap();
+            adw::prelude::ActionRowExt::activate(row);
+            pump(|| read().haptic_event(source) != before && !window.busy());
+        }
+        let master = rows[0].widget.downcast_ref::<adw::SwitchRow>().unwrap();
+        adw::prelude::ActionRowExt::activate(master);
+        pump(|| !read().haptic_feedback && !window.busy());
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn pressure_presets_send_the_reported_values() {
+    preview(|window, shell| {
+        let value = |device: &Device| device.setting("force-sensing").unwrap().clone();
+        let Domain::Range {
+            minimum,
+            maximum,
+            default: Some(default),
+        } = value(&window.current().unwrap()).domain
+        else {
+            panic!("a range with a default");
+        };
+        for (name, expected) in [("Firm", maximum), ("Medium", default), ("Light", minimum)] {
+            let body = shell.workspace().unwrap().inspectors.targets[&Target::Pressure].clone();
+            click(&body, name);
+            pump(|| !window.busy());
+            assert_eq!(value(&window.current().unwrap()).value, expected, "{name}");
+        }
     });
 }

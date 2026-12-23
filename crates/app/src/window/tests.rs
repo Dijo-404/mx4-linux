@@ -877,6 +877,41 @@ mod changes {
 
     #[test]
     #[ignore = "needs a display"]
+    fn a_saved_profile_is_applied_and_deleted_from_its_row() {
+        preview(|test| {
+            let window = &test.window;
+            let click = |name: &str| {
+                let mut buttons = Vec::<gtk::Button>::new();
+                collect(window.shell.profile_controls.upcast_ref(), &mut buttons);
+                let named = |button: &gtk::Button| {
+                    button.label().is_some_and(|label| label == name)
+                        || button.tooltip_text().is_some_and(|text| text == name)
+                };
+                let button = buttons.into_iter().find(named);
+                button.unwrap_or_else(|| panic!("{name}")).emit_clicked();
+                test.settle();
+            };
+            let entry = window.profile_name.borrow().clone().unwrap();
+            entry.set_text("Work");
+            click("Save");
+            test.dropdown("dpi", None).set_selected(3);
+            test.settle();
+            assert_eq!(test.mouse.value("dpi"), 1600);
+            click("Apply");
+            assert_eq!(test.mouse.value("dpi"), 1000);
+            assert!(test.status().starts_with("Profile applied"));
+            click("Delete Work");
+            let question = window.widget.visible_dialog().unwrap();
+            let question = question.downcast::<adw::AlertDialog>().unwrap();
+            assert_eq!(question.heading().unwrap(), "Delete Work?");
+            question.emit_by_name::<()>("response", &[&"confirm"]);
+            test.settle();
+            assert!(window.profiles.read().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn the_preview_remembers_and_saves_only_in_its_own_files() {
         preview(|test| {
             let window = &test.window;
