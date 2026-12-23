@@ -8,7 +8,6 @@ mod wake;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ops::ControlFlow;
 use std::os::fd::AsRawFd;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -276,19 +275,17 @@ impl Window {
             self.controller.restore_intent();
             self.monitor_devices();
         }
-        self.battery_timer.repeat(
-            Duration::from_secs(30),
-            glib::clone!(
-                #[weak(rename_to = window)]
-                self,
-                #[upgrade_or]
-                ControlFlow::Break(()),
-                move || {
+        self.widget.connect_visible_notify(glib::clone!(
+            #[weak(rename_to = window)]
+            self,
+            move |widget| {
+                if widget.is_visible() {
+                    window.resync_settings();
                     window.refresh_battery();
-                    ControlFlow::Continue(())
                 }
-            ),
-        );
+                window.watch_battery();
+            }
+        ));
         self.widget.connect_is_active_notify(glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -560,6 +557,7 @@ impl Window {
     fn update_desktop_status(&self) {
         self.shell.update_home();
         self.shell.update_integration();
+        self.watch_battery();
         let (controller, session) = (&self.controller, &self.controller.session);
         let unconfirmed = session.used()
             && !session.running()

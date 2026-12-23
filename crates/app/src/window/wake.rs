@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use gtk::glib;
 use gtk::prelude::*;
-use mx4_core::config::Config;
 use mx4_core::profiles::lost_settings;
 use serde_json::Value;
 
@@ -120,15 +119,50 @@ impl Window {
             && (self.range_draft() || profile_name.is_some_and(|entry| !entry.text().is_empty()))
     }
 
+    pub(super) fn watch_battery(&self) {
+        if !self.battery_needed() {
+            self.battery_timer.cancel();
+        } else if !self.battery_timer.is_set() {
+            self.battery_timer.repeat(
+                Duration::from_secs(30),
+                glib::clone!(
+                    #[weak(rename_to = window)]
+                    self,
+                    #[upgrade_or]
+                    ControlFlow::Break(()),
+                    move || {
+                        if !window.battery_needed() {
+                            return ControlFlow::Break(());
+                        }
+                        window.refresh_battery();
+                        ControlFlow::Continue(())
+                    }
+                ),
+            );
+        }
+    }
+
+    fn battery_needed(&self) -> bool {
+        let device = self.awake().filter(|_| !self.closed.get());
+        let Some((identity, id)) = device.and_then(|device| connection(&device)) else {
+            return false;
+        };
+        if self.widget.is_visible() {
+            return true;
+        }
+        let controller = &self.controller;
+        if controller.session.ready() {
+            let config = controller.config();
+            return config.is_some_and(|config| config.haptic_power_save == Some(true));
+        }
+        let remembered = self.backend.remembered.get(Some(&identity));
+        controller.requested()
+            || matches!(remembered, Ok(Some(_)))
+            || !self.observed_online.borrow().contains(&(identity, id))
+    }
+
     pub(super) fn refresh_battery(&self) {
         if self.occupied() || self.polling.get() || self.quitting.get() || self.closed.get() {
-            return;
-        }
-        let power_save = |config: Arc<Config>| config.haptic_power_save == Some(true);
-        if !self.widget.is_visible()
-            && self.controller.session.ready()
-            && !self.controller.config().is_some_and(power_save)
-        {
             return;
         }
         let Some(device) = self.awake() else { return };

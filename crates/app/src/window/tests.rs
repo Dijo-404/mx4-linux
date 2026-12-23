@@ -1579,6 +1579,8 @@ mod quiet_reads {
     fn a_battery_poll_keeps_the_controls_and_the_notice() {
         real(|test| {
             let window = &test.window;
+            test.present_without_resync();
+            test.mouse.forget();
             window.set_status("Profile saved.");
             let gate = test.mouse.block("battery");
             window.refresh_battery();
@@ -1614,26 +1616,79 @@ mod quiet_reads {
 
     #[test]
     #[ignore = "needs a display"]
-    fn a_hidden_window_that_listens_reads_the_battery_only_to_save_power() {
+    fn a_hidden_window_reads_the_battery_only_if_someone_needs_it() {
         real(|test| {
-            let polls = |expected| {
-                test.time.advance(30 * SECOND);
-                test.settle();
-                assert_eq!(test.mouse.count("battery"), expected);
+            let window = &test.window;
+            let polls = |expected: usize| {
+                for _ in 0..2 {
+                    test.time.advance(30 * SECOND);
+                    test.settle();
+                }
+                assert_eq!(test.mouse.count("battery"), 2 * expected);
+                assert_eq!(window.battery_timer.is_set(), expected > 0);
                 test.mouse.forget();
             };
+            polls(0);
+            test.remember("dpi", 1000);
+            window.update_desktop_status();
             polls(1);
+            let forget = |test: &Fixture| {
+                let device = window.current().unwrap();
+                let store = &test.window.backend.remembered;
+                store.set_enabled(&device.unit, false).unwrap();
+            };
+            forget(test);
+            polls(0);
+            let observed = window.observed_online.take();
+            window.update_desktop_status();
+            assert!(window.battery_timer.is_set());
+            window.observed_online.replace(observed);
+            polls(0);
+
             test.listen();
             polls(0);
             test.save(|document| document.haptic_power_save = Some(true));
+            window.update_desktop_status();
             polls(1);
             test.save(|document| document.haptic_power_save = None);
-            test.window
-                .update_current(|device| device.battery = Default::default());
-            test.window.resync_settings();
+            polls(0);
+            test.event(Event::Error {
+                message: "Unexpected reply".to_owned(),
+                reason: None,
+            });
+            pump(|| !window.controller.session.ready());
+            assert!(window.controller.requested() && window.battery_timer.is_set());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn showing_the_window_reads_the_mouse_once_and_starts_the_polls() {
+        real(|test| {
+            let window = &test.window;
+            window.update_current(|device| device.battery = Default::default());
+            assert!(!window.battery_timer.is_set());
+            window.widget.present();
+            assert!(window.polling.get() && window.battery_timer.is_set());
             test.settle();
-            let battery = &test.window.current().unwrap().battery;
-            assert_eq!(battery.battery_percent, Some(80.0));
+            assert_eq!(
+                (test.mouse.count("scan"), test.mouse.count("battery")),
+                (1, 0)
+            );
+            let battery = || window.current().unwrap().battery.battery_percent;
+            assert_eq!(battery(), Some(80.0));
+
+            test.range("haptic-level").delegate().unwrap().set_text("7");
+            window.widget.set_visible(false);
+            assert!(!window.battery_timer.is_set());
+            window.update_current(|device| device.battery = Default::default());
+            window.widget.present();
+            test.settle();
+            assert_eq!(
+                (test.mouse.count("scan"), test.mouse.count("battery")),
+                (1, 1)
+            );
+            assert_eq!(battery(), Some(80.0));
         });
     }
 
