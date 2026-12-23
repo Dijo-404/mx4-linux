@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::connect::Disconnected;
 use super::*;
-use crate::controller::Host;
+use crate::controller::{Host, Message};
 use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
 use crate::setup_cli::setup_command;
@@ -1004,5 +1004,39 @@ fn edit_actions_changes_the_application_that_is_chosen() {
         let opened = editor().unwrap();
         assert!(texts(&opened).contains(&"Ring positions".to_owned()));
         opened.close();
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn preferences_follow_a_change_from_elsewhere() {
+    preview(|window, shell| {
+        let shown = || {
+            let rows = shell.preferences.iter();
+            let rows = rows.filter_map(|row| row.widget.downcast_ref::<adw::SwitchRow>());
+            rows.map(adw::SwitchRow::is_active).collect::<Vec<_>>()
+        };
+        let change = |adapt: bool, appearance: Appearance| {
+            let change = move |document: &mut Config| {
+                document.adapt_to_app = Some(adapt);
+                document.background = Some(adapt);
+                document.appearance = Some(appearance);
+                Ok(())
+            };
+            window.controller.store.update(change).unwrap();
+        };
+        change(false, Appearance::Light);
+        window.controller.mailbox().push(Message::ConfigSaved);
+        pump(|| shown() == [false, false]);
+        assert!(window.widget.has_css_class("mx4-light"));
+
+        change(true, Appearance::Dark);
+        window.controller.open_ring(true, false);
+        assert_eq!(shown(), [true, true]);
+        assert!(!window.widget.has_css_class("mx4-light"));
+        assert_eq!(
+            window.controller.store.read().unwrap().adapt_to_app,
+            Some(true)
+        );
     });
 }

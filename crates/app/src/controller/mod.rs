@@ -67,7 +67,6 @@ pub trait Host {
     fn allow_replay(&self);
     fn replay_after_wake(&self);
     fn update_desktop_status(&self);
-    fn config_loaded(&self);
     fn desktop_config_changed(&self);
     fn local_assignment_cleared(&self);
     fn create_ring(&self, callbacks: RingCallbacks) -> Rc<dyn RingView>;
@@ -276,7 +275,6 @@ impl Controller {
 
     fn config_became_readable(&self) {
         if let Some(host) = self.host() {
-            host.config_loaded();
             host.desktop_config_changed();
         }
     }

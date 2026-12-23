@@ -806,11 +806,8 @@ impl Host for Window {
         self.update_desktop_status();
     }
 
-    fn config_loaded(&self) {
-        self.show_config();
-    }
-
     fn desktop_config_changed(&self) {
+        self.show_config();
         self.shell.update_context();
         if self.awake().is_some() {
             self.render_workspace();

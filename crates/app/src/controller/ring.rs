@@ -109,10 +109,17 @@ impl Controller {
         if self.ring.opening.get() {
             return;
         }
+        let before = self.config();
         self.reconcile_config();
         if let Some(error) = self.error() {
             self.notify(error);
             return;
+        }
+        if before.is_some()
+            && before != self.config()
+            && let Some(host) = self.host()
+        {
+            host.desktop_config_changed();
         }
         if from_button && self.session.ready() && !self.assignments_current() {
             self.notify(

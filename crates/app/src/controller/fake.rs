@@ -183,10 +183,6 @@ impl Host for FakeHost {
         }
     }
 
-    fn config_loaded(&self) {
-        self.call("config_loaded");
-    }
-
     fn desktop_config_changed(&self) {
         self.call("desktop_config_changed");
     }
