@@ -652,7 +652,7 @@ fn applications_are_found_by_name_id_and_description() {
         assert_eq!(groups, json!({"5": ["paste"]}));
         assert_eq!(
             ring.application_notice.text(),
-            "Editor assigned to right. Save changes to use it."
+            "Editor assigned to right. Save changes to use it. Its name and logo are in Smart Actions."
         );
         assert!(row.get_visible() && !ring.application_box.get_visible());
         assert_eq!(
@@ -1005,4 +1005,79 @@ fn integration_can_be_retried_and_disabled_when_that_is_possible() {
         let (shown, _, enabled) = integration_button(active, starting, stopping, can_enable);
         assert_eq!((shown, enabled), (label, sensitive));
     }
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn a_program_file_and_its_logo_are_saved_for_the_ring() {
+    gui(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let editor = open(json!({}));
+        let page = &editor.actions_page;
+        let directory = tempfile::tempdir().unwrap();
+        let program = directory.path().join("My App.AppImage");
+        fs::write(&program, "").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o600)).unwrap();
+        let program_path = program.to_str().unwrap();
+        let launcher = directory.path().join("Browser.desktop");
+        fs::write(&launcher, "").unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+        editor.ring_page.add_application.emit_clicked();
+        let picker = &editor.ring_page.application_box;
+        editor.add_program(launcher.to_str().unwrap(), Some(3));
+        assert!(editor.error.text().contains("from the list") && !editor.dirty());
+        for refused in [program_path, directory.path().to_str().unwrap()] {
+            editor.add_program(refused, Some(3));
+            assert!(editor.error.text().contains("not a program"), "{refused}");
+            assert!(!editor.dirty() && picker.get_visible());
+        }
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        editor.add_program(program_path, Some(3));
+        assert!(!picker.get_visible());
+        assert_eq!(editor.config.borrow().ring[3], "application-1");
+        assert_eq!(page.name.text(), "My App");
+        assert!(!page.reset_logo.get_visible());
+        assert_eq!(page.logo.subtitle().unwrap(), "A symbol for the first step");
+
+        let logo = directory.path().join("logo.svg");
+        fs::write(&logo, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let logo = logo.to_str().unwrap();
+        editor.set_logo(Some(logo.to_owned()));
+        assert!(page.reset_logo.get_visible());
+        assert_eq!(page.logo.subtitle().unwrap(), "Chosen for this routine");
+        editor.set_logo(Some("/nowhere/logo.svg".to_owned()));
+        assert_eq!(page.logo.subtitle().unwrap(), "The picture cannot be found");
+        editor.set_logo(Some(logo.to_owned()));
+        editor.save();
+        pump(|| !editor.saving());
+        let saved = editor.saved();
+        let action = &saved.actions["application-1"];
+        assert_eq!(action.icon.as_deref(), Some(logo));
+        let argv = vec![program_path.to_owned()];
+        assert_eq!(action.steps, [Step::Command { argv }]);
+
+        editor.show(EditorPage::Actions, None, None);
+        editor.select("application-1");
+        page.reset_logo.emit_clicked();
+        assert!(editor.dirty() && !page.reset_logo.get_visible());
+        assert_eq!(editor.result().actions["application-1"].icon, None);
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn only_a_new_application_can_be_a_program_file() {
+    gui(|| {
+        let editor = open(json!({}));
+        let offered = |container: &gtk::Box| {
+            let choose =
+                |button: &gtk::Button| button.label().as_deref() == Some("Choose a program file");
+            find(container.upcast_ref(), &choose).is_some()
+        };
+        editor.ring_page.add_application.emit_clicked();
+        assert!(offered(&editor.ring_page.application_box));
+        select(&editor.actions_page.template, Some(1));
+        editor.actions_page.create.emit_clicked();
+        assert!(offered(&editor.actions_page.application_box));
+    });
 }

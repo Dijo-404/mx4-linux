@@ -1,5 +1,5 @@
 use super::*;
-use crate::mouse_view::tests::set_animations;
+use crate::mouse_view::tests::{pump, set_animations};
 use fixture::*;
 use mx4_core::config::{Adjustment, Step, default_config};
 
@@ -1048,4 +1048,55 @@ fn the_keyboard_returns_to_the_face_that_had_it() {
     ring.canvas.grab_focus();
     ring.resume_keyboard();
     assert!(!ring.keyboard_yielded.get() && ring.focused(Face::Root(3)));
+}
+
+#[gtk::test]
+#[ignore = "needs a display"]
+fn an_application_shows_its_logo_as_soon_as_it_is_installed() {
+    let id = "org.example.Mx4Logo.desktop";
+    let mut config = default_config();
+    for (action, position) in [("app", 0), ("child", 1)] {
+        let step = serde_json::json!({
+            "label": "App",
+            "steps": [{"type": "application", "desktop_id": id}],
+        });
+        let step = serde_json::from_value(step).unwrap();
+        config.actions.insert(action.to_owned(), step);
+        config.ring[position] = action.to_owned();
+    }
+    config.ring_groups = Some([(1, vec!["child".to_owned()])].into_iter().collect());
+    let ring = Fixture::new();
+    ring.show(config.clone());
+    let icon = &ring.roots[0].icon;
+    assert_eq!(
+        icon.icon_name().unwrap(),
+        "application-x-executable-symbolic"
+    );
+    let geometry = ring.geometry.get();
+    assert_eq!(icon.pixel_size(), geometry.size(ICON_SIZE));
+
+    let data = glib::user_data_dir();
+    assert_eq!(data.parent(), Some(glib::user_runtime_dir().as_path()));
+    let applications = data.join("applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    let logo = applications.join("logo.svg");
+    std::fs::write(&logo, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=Logo\nExec=true\nIcon={}\n",
+        logo.display()
+    );
+    std::fs::write(applications.join(id), entry).unwrap();
+    pump(|| crate::applications::icon(id).is_some());
+    ring.show(config.clone());
+    assert!(shows_logo(icon));
+    assert_eq!(icon.pixel_size(), geometry.size(LOGO_SIZE));
+    assert_eq!(
+        ring.roots[1].icon.icon_name().unwrap(),
+        "view-app-grid-symbolic"
+    );
+    ring.open_group(1, false);
+    assert!(shows_logo(&ring.children[0].icon));
+    ring.show(default_config());
+    assert!(!shows_logo(icon));
+    std::fs::remove_file(applications.join(id)).unwrap();
 }

@@ -485,6 +485,10 @@ pub fn valid_desktop_id(id: &str) -> bool {
         && !id.contains(['/', '\\'])
 }
 
+pub fn valid_icon(icon: &str) -> bool {
+    valid_theme_icon(icon) || icon.starts_with('/') && plain_string(icon, 4096)
+}
+
 fn valid_theme_icon(name: &str) -> bool {
     (1..=128).contains(&name.len())
         && name
@@ -911,10 +915,10 @@ fn validate_action(document: &Map<String, Value>, action_id: &str, action: &Valu
     check(
         action
             .get("icon")
-            .is_none_or(|icon| icon.as_str().is_some_and(valid_theme_icon)),
+            .is_none_or(|icon| icon.as_str().is_some_and(valid_icon)),
         || {
             format!(
-                "action {action_id} needs a theme icon name of 1–128 letters, digits, dots, hyphens or underscores."
+                "action {action_id} needs a theme icon name of 1–128 letters, digits, dots, hyphens or underscores, or the full path of a picture."
             )
         },
     )?;

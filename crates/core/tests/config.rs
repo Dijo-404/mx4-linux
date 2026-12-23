@@ -411,3 +411,25 @@ fn private_files_are_bounded_regular_and_locked_once() {
     file_lock(&lock, true).unwrap();
     assert!(file_lock(&state.join("linked.json"), true).is_err());
 }
+
+#[test]
+fn an_icon_is_a_theme_name_or_the_full_path_of_a_picture() {
+    let with_icon = |icon: &str| {
+        let mut document = serde_json::to_value(default_config()).unwrap();
+        document["actions"]["copy"]["icon"] = icon.into();
+        Config::from_value(document)
+    };
+    for icon in ["edit-copy-symbolic", "/home/me/My logos/app.png"] {
+        let config = with_icon(icon).unwrap();
+        assert_eq!(config.actions["copy"].icon.as_deref(), Some(icon));
+    }
+    for icon in [
+        "",
+        "logos/app.png",
+        "../app.png",
+        "/home/me/a\nb.png",
+        "my logo",
+    ] {
+        assert!(with_icon(icon).is_err(), "{icon:?}");
+    }
+}

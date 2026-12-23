@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -40,6 +41,27 @@ pub fn installed() -> Vec<Application> {
         )
     });
     applications
+}
+
+pub fn icon(desktop_id: &str) -> Option<gio::Icon> {
+    thread_local! {
+        static ICONS: RefCell<Option<HashMap<String, gio::Icon>>> = const { RefCell::new(None) };
+        static MONITOR: gio::AppInfoMonitor = {
+            let monitor = gio::AppInfoMonitor::get();
+            monitor.connect_changed(|_| drop(ICONS.take()));
+            monitor
+        };
+    }
+    MONITOR.with(|_| ());
+    ICONS.with_borrow_mut(|icons| {
+        let icons = icons.get_or_insert_with(|| {
+            let entries = gio::AppInfo::all().into_iter();
+            entries
+                .filter_map(|entry| Some((entry.id()?.into(), entry.icon()?)))
+                .collect()
+        });
+        icons.get(desktop_id).cloned()
+    })
 }
 
 pub fn launch(desktop_id: &str) -> Result<()> {

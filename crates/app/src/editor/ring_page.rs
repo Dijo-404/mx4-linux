@@ -1,8 +1,10 @@
+use std::path::Path;
 use std::rc::Weak;
 
 use adw::prelude::*;
+use anyhow::{Context, Result, ensure};
 use gtk::accessible::Property;
-use gtk::glib;
+use gtk::{gio, glib};
 use mx4_core::config::{
     AssignmentTarget, BUTTON_IDS, ButtonAssignment, Config, MAX_ACTIONS, MAX_GROUP_ACTIONS,
     RingGroups, Step, assignment_scope, button_name, set_button_assignment,
@@ -420,9 +422,16 @@ impl Editor {
         for (key, draft) in &self.drafts.borrow().0 {
             if let Some(action) = config.actions.get_mut(key) {
                 action.label.clone_from(&draft.label);
+                let steps = draft.steps.value().ok();
+                if let Some(steps) = steps.and_then(|steps| serde_json::from_value(steps).ok()) {
+                    action.steps = steps;
+                }
             }
         }
         self.ring_page.preview.update_config(&config);
+        if let Some(action) = config.actions.get(&self.selected()) {
+            self.show_logo(action);
+        }
     }
 
     fn edit_ring(&self, change: impl FnOnce(&mut Vec<String>, &mut Option<RingGroups>)) {
@@ -525,17 +534,40 @@ impl Editor {
         let target = gtk::Box::new(gtk::Orientation::Vertical, 8);
         target.append(&label("Replace the action at", None));
         target.append(&position);
-        self.show_application_picker(&page.application_box, move |editor, application| {
-            editor.add_application(application, selected(&position));
-        });
+        self.show_application_picker(
+            &page.application_box,
+            glib::clone!(
+                #[weak]
+                position,
+                move |editor, application| {
+                    editor.add_application(application, selected(&position));
+                }
+            ),
+        );
+        self.offer_program(&page.application_box, move || selected(&position));
         page.application_box.prepend(&target);
     }
 
     pub(super) fn add_application(&self, application: &Application, ring_index: Option<usize>) {
-        let steps = vec![Step::Application {
+        let step = Step::Application {
             desktop_id: application.desktop_id.clone(),
-        }];
-        if !self.add_draft("application", &application.name, steps) {
+        };
+        self.add_opener(&application.name, step, ring_index);
+    }
+
+    pub(super) fn add_program(&self, path: &str, ring_index: Option<usize>) {
+        match program(Path::new(path)) {
+            Ok(name) => {
+                self.close_picker();
+                let argv = vec![path.to_owned()];
+                self.add_opener(&name, Step::Command { argv }, ring_index);
+            }
+            Err(error) => show_alert(&self.error, &error.to_string()),
+        }
+    }
+
+    fn add_opener(&self, name: &str, step: Step, ring_index: Option<usize>) {
+        if !self.add_draft("application", name, vec![step]) {
             return;
         }
         if let Some(index) = ring_index {
@@ -548,8 +580,7 @@ impl Editor {
             let page = &self.ring_page;
             page.preview.select(index);
             page.application_notice.set_text(&format!(
-                "{} assigned to {}. Save changes to use it.",
-                application.name,
+                "{name} assigned to {}. Save changes to use it. Its name and logo are in Smart Actions.",
                 POSITIONS[index].to_lowercase()
             ));
             page.application_notice.set_visible(true);
@@ -570,6 +601,25 @@ impl Editor {
             .add_application
             .set_sensitive(routines < MAX_ACTIONS);
     }
+}
+
+fn program(path: &Path) -> Result<String> {
+    ensure!(
+        path.extension().is_none_or(|kind| kind != "desktop"),
+        "This file only starts an application. Choose that application from the list."
+    );
+    let info = gio::File::for_path(path).query_info(
+        "standard::type,access::can-execute",
+        gio::FileQueryInfoFlags::NONE,
+        gio::Cancellable::NONE,
+    )?;
+    ensure!(
+        info.file_type() == gio::FileType::Regular && info.boolean("access::can-execute"),
+        "This file is not a program that you can run. For an AppImage, first allow running it in \
+         the properties of the file."
+    );
+    let name = path.file_stem().and_then(|name| name.to_str());
+    Ok(name.context("This file has no name.")?.to_owned())
 }
 
 fn group(config: &Config, index: usize) -> &[String] {

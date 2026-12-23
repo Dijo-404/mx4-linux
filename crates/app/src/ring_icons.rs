@@ -1,12 +1,48 @@
 use std::path::Path;
 
+use gtk::gio;
+use gtk::prelude::*;
 use mx4_core::config::{Action, Step};
 
-pub fn action_icon(action: &Action, grouped: bool) -> &str {
+use crate::applications;
+
+pub fn show_icon(image: &gtk::Image, action: &Action, grouped: bool) {
+    let theme = gtk::IconTheme::for_display(&image.display());
+    let found = if grouped { None } else { logo_of(action) };
+    if let Some(icon) = found.filter(|icon| theme.has_gicon(icon)) {
+        // GTK reads a picture again each time it is set, even if it is the same one.
+        if !image.gicon().is_some_and(|shown| shown.equal(Some(&icon))) {
+            image.set_from_gicon(&icon);
+        }
+    } else {
+        image.set_icon_name(Some(action_icon(action, grouped)));
+    }
+}
+
+pub fn shows_logo(image: &gtk::Image) -> bool {
+    image.storage_type() == gtk::ImageType::Gicon
+}
+
+fn logo_of(action: &Action) -> Option<gio::Icon> {
+    match action.icon.as_deref() {
+        Some(path) if Path::new(path).is_file() && path.starts_with('/') => {
+            return Some(gio::FileIcon::new(&gio::File::for_path(path)).upcast());
+        }
+        Some(name) if !name.is_empty() && !name.starts_with('/') => return None,
+        _ => {}
+    }
+    match action.steps.first() {
+        Some(Step::Application { desktop_id }) => applications::icon(desktop_id),
+        _ => None,
+    }
+}
+
+fn action_icon(action: &Action, grouped: bool) -> &str {
     if grouped {
         return "view-app-grid-symbolic";
     }
-    if let Some(icon) = action.icon.as_deref().filter(|icon| !icon.is_empty()) {
+    let named = |icon: &&str| !icon.is_empty() && !icon.starts_with('/');
+    if let Some(icon) = action.icon.as_deref().filter(named) {
         return icon;
     }
     match action.steps.first() {
@@ -182,5 +218,36 @@ mod tests {
         let named = action(json!({"label": "", "icon": "audio-volume-high-symbolic", "steps": []}));
         assert_eq!(action_icon(&named, false), "audio-volume-high-symbolic");
         assert_eq!(action_icon(&named, true), "view-app-grid-symbolic");
+    }
+
+    #[gtk::test]
+    #[ignore = "needs a display"]
+    fn a_chosen_picture_is_the_logo_until_it_is_gone_or_a_group_opens() {
+        let directory = tempfile::tempdir().unwrap();
+        let picture = directory.path().join("my logo.svg");
+        std::fs::write(&picture, "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+        let action = action(json!({
+            "label": "Mine",
+            "icon": picture,
+            "steps": [{"type": "command", "argv": ["/opt/mine"]}],
+        }));
+        let image = gtk::Image::new();
+        show_icon(&image, &action, false);
+        assert!(shows_logo(&image));
+        let shown = image.gicon();
+        show_icon(&image, &action, false);
+        assert_eq!(
+            image.gicon().map(|icon| icon.as_ptr()),
+            shown.map(|icon| icon.as_ptr())
+        );
+        show_icon(&image, &action, true);
+        assert!(!shows_logo(&image));
+        assert_eq!(image.icon_name().unwrap(), "view-app-grid-symbolic");
+        std::fs::remove_file(&picture).unwrap();
+        show_icon(&image, &action, false);
+        assert_eq!(
+            image.icon_name().unwrap(),
+            "application-x-executable-symbolic"
+        );
     }
 }

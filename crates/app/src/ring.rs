@@ -21,13 +21,14 @@ use mx4_core::ring_model::{
 use crate::mouse_view::{
     Connection, animations_enabled, connect_animations, disconnect, monotonic,
 };
-use crate::ring_icons::action_icon;
+use crate::ring_icons::{show_icon, shows_logo};
 use crate::ring_position::{Pointer, PointerLocator, ring_origin};
 use crate::widgets::set_css_class;
 
 const DOT_RADIUS: f64 = 11.0;
 const DOT_ICON_SIZE: f64 = 16.0;
 const ICON_SIZE: f64 = 20.0;
+const LOGO_SIZE: f64 = 28.0;
 const LABEL_CHARACTERS: usize = 26;
 
 const OPEN_DURATION: f64 = 0.11;
@@ -162,11 +163,16 @@ impl ActionButton {
     fn set_size(&self, geometry: RingGeometry, radius: f64) {
         let diameter = geometry.size(radius * 2.0);
         self.button.set_size_request(diameter, diameter);
-        self.icon.set_pixel_size(geometry.size(ICON_SIZE));
     }
 
-    fn describe(&self, icon: &str, text: &str) {
-        self.icon.set_icon_name(Some(icon));
+    fn describe(&self, action: &Action, grouped: bool, geometry: RingGeometry, text: &str) {
+        show_icon(&self.icon, action, grouped);
+        let size = if shows_logo(&self.icon) {
+            LOGO_SIZE
+        } else {
+            ICON_SIZE
+        };
+        self.icon.set_pixel_size(geometry.size(size));
         self.button.set_tooltip_text(Some(text));
         self.button.set_has_tooltip(false);
         self.button.update_property(&[Property::Label(text)]);
@@ -689,7 +695,7 @@ impl ActionsRing {
                 adjustment_hint(action)
             };
             let text = format!("{}. {}{hint}", index + 1, action.label);
-            root.describe(action_icon(action, grouped), &text);
+            root.describe(action, grouped, geometry, &text);
             if grouped {
                 root.set_expanded(false);
             } else {
@@ -950,7 +956,7 @@ impl ActionsRing {
                 if let Some(action) = config.actions.get(id) {
                     let hint = adjustment_hint(action);
                     let text = format!("{}. {}{hint}", number + 1, action.label);
-                    child.describe(action_icon(action, false), &text);
+                    child.describe(action, false, self.geometry.get(), &text);
                 }
             }
             self.child_positions.replace(positions);

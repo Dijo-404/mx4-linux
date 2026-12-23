@@ -4,6 +4,12 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+### Added
+
+- Applications on the Actions Ring show their own logo in the ring and in the editor instead of a general symbol.
+- **Choose a program file** under **Add application** puts a program on the ring that is not in the list of installed applications, such as an AppImage.
+- **Logo in the ring** in Smart Actions uses a picture of yours for a routine. In `desktop.json`, `icon` can be the full path of a picture. Versions before this one do not accept such a path.
+
 ## [0.3.0] — 2026-12-23
 
 MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. It passed its first checks on a real mouse over Bolt before its window was reworked for the release. The final version, Bluetooth, sleep and a reboot are not checked on a mouse yet.

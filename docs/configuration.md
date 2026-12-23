@@ -56,9 +56,13 @@ A **Mouse function** is a setting of the mouse and the same in every application
 
 An action may have an `adjustment` object with nonempty `increase` and `decrease` step arrays, validated with the same limits as its normal `steps`. Scroll over its fully revealed circle to adjust it, or press the primary mouse button on the circle and drag horizontally. Drag capture pins that initial action, including child actions; crossing a gap or another circle does not retarget it. The first detent requires 10 logical pixels of predominantly horizontal motion, followed by 12-pixel detents at every ring size. Small motion preserves a normal click. A recognized drag suppresses the ordinary action on release, including after reversal or a rejected adjustment. One motion callback emits at most 4 steps, and the controller bounds/coalesces pending work. Preview never runs adjustment steps.
 
+### Logos
+
+An action can have an optional `icon`: the name of an icon of the desktop's icon theme, or the full path of a picture. Without it, an action whose first step is `application` shows the logo of that application, and every other action shows a symbol for its first step.
+
 ### Action groups
 
-Expand **Action groups** in the **Actions Ring** tab of the editor to make a position open a submenu. Its assigned routine provides the group's label and icon; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
+Expand **Action groups** in the **Actions Ring** tab of the editor to make a position open a submenu. Its assigned routine provides the group's label, and the ring shows a grid symbol for it; choosing a child runs that child's existing routine. A group belongs to a ring position, so assigning the same routine elsewhere does not create another group. Calling the parent routine directly, including through a mouse button shortcut, still runs its normal steps.
 
 For example, this optional fragment puts three routines behind the right-hand position (position `"2"`):
 

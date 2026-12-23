@@ -10,6 +10,8 @@ use crate::mouse_view::{animations_enabled, monotonic};
 const ORBIT_RADIUS: f64 = 116.0;
 const BUTTON_RADIUS: f64 = 26.0;
 const CENTER_RADIUS: f64 = 16.0;
+const ICON_SIZE: f64 = 24.0;
+const LOGO_SIZE: f64 = 34.0;
 const LABEL_GAP: f64 = 12.0;
 const CAPTION_LIFT: f64 = 6.0;
 const NATURAL_WIDTH: i32 = 620;
@@ -32,6 +34,7 @@ mod imp {
         Connection, animations_enabled, connect_animations, disconnect, monotonic,
     };
     use crate::ring::{digit_index, load_style, step_index};
+    use crate::ring_icons::shows_logo;
     use crate::widgets::set_css_class;
 
     pub struct Slot {
@@ -223,7 +226,9 @@ mod imp {
             for (index, slot) in self.slots.iter().enumerate() {
                 let (x, y) = button_center(index);
                 let (x, y) = (cx + x * scale, cy + y * scale);
-                slot.icon.set_pixel_size(whole(24.0 * scale));
+                let logo = shows_logo(&slot.icon);
+                let size = if logo { LOGO_SIZE } else { ICON_SIZE };
+                slot.icon.set_pixel_size(whole(size * scale));
                 allocate_circle(&slot.button, x, y, whole(radius * 2.0));
                 let (minimum, natural, ..) = slot.label.measure(gtk::Orientation::Horizontal, -1);
                 let room = match index {
@@ -411,8 +416,7 @@ impl RingPreview {
             };
             let groups = config.ring_groups.as_ref();
             let grouped = groups.is_some_and(|groups| groups.contains_key(&(index as u8)));
-            slot.icon
-                .set_icon_name(Some(crate::ring_icons::action_icon(action, grouped)));
+            crate::ring_icons::show_icon(&slot.icon, action, grouped);
             slot.label.set_text(&action.label);
             let suffix = if grouped { ". Action group" } else { "" };
             let text = format!("{}. {}{suffix}", index + 1, action.label);
@@ -466,7 +470,6 @@ mod tests {
 
     use super::*;
     use crate::mouse_view::tests::set_animations;
-    use crate::ring_icons::action_icon;
 
     fn preview() -> (RingPreview, Rc<RefCell<Vec<usize>>>) {
         let selected: Rc<RefCell<Vec<usize>>> = Rc::default();
@@ -500,7 +503,12 @@ mod tests {
         for (index, slot) in preview.imp().slots.iter().enumerate() {
             let action = &config.actions[&config.ring[index]];
             assert_eq!(slot.label.text(), action.label);
-            assert_eq!(slot.icon.icon_name().unwrap(), action_icon(action, false));
+            let expected = gtk::Image::new();
+            crate::ring_icons::show_icon(&expected, action, false);
+            assert_eq!(
+                slot.icon.icon_name().unwrap(),
+                expected.icon_name().unwrap()
+            );
             let [left, top, right, bottom] = bounds(&preview, &slot.button);
             let (dx, dy) = button_center(index);
             assert!(close((left + right) / 2.0, 320.0 + dx));

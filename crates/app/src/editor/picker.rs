@@ -2,15 +2,14 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::accessible::Property;
-use gtk::glib;
+use gtk::{gio, glib};
 
 use crate::applications::Application;
 use crate::widgets::{button, clear, label};
 
-use super::Editor;
+use super::{Editor, show_alert};
 
-const NO_APPLICATIONS: &str =
-    "No installed applications found. You can add a Run command step instead.";
+const NO_APPLICATIONS: &str = "No installed applications found.";
 
 struct ApplicationPicker {
     widget: gtk::Box,
@@ -168,6 +167,56 @@ impl Editor {
         self.picker
             .replace(Some((container.clone(), previous_focus)));
         picker.search.grab_focus();
+    }
+
+    pub(super) fn offer_program(
+        &self,
+        container: &gtk::Box,
+        position: impl Fn() -> Option<usize> + 'static,
+    ) {
+        let position = Rc::new(position);
+        let choose = gtk::Button::builder()
+            .label("Choose a program file")
+            .tooltip_text("For an application that is not in the list, such as an AppImage")
+            .halign(gtk::Align::Start)
+            .build();
+        choose.connect_clicked(glib::clone!(
+            #[weak(rename_to = editor)]
+            self,
+            move |_| {
+                let position = position.clone();
+                editor.choose_file("Choose a program", None, move |editor, path| {
+                    editor.add_program(path, position());
+                });
+            }
+        ));
+        container.append(&choose);
+    }
+
+    pub(super) fn choose_file(
+        &self,
+        title: &str,
+        filter: Option<&gtk::FileFilter>,
+        chosen: impl Fn(&Self, &str) + 'static,
+    ) {
+        let dialog = gtk::FileDialog::builder().title(title).build();
+        dialog.set_default_filter(filter);
+        dialog.open(
+            Some(&self.widget),
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[weak(rename_to = editor)]
+                self,
+                move |result| match result {
+                    Ok(file) => match file.path().as_deref().and_then(|path| path.to_str()) {
+                        Some(path) => chosen(&editor, path),
+                        None => show_alert(&editor.error, "Choose a file on this computer."),
+                    },
+                    Err(error) if error.matches(gtk::DialogError::Dismissed) => {}
+                    Err(error) => show_alert(&editor.error, error.message()),
+                }
+            ),
+        );
     }
 
     pub(super) fn close_picker(&self) -> bool {

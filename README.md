@@ -195,7 +195,7 @@ Closing the window keeps integration running in the background. Reopen MX4 Linux
 
 Everything else is in the main menu (`F10`): **Actions Ring and Smart Actions**, **Mouse profiles**, **App settings**, **Pause mouse animation**, **Feature guide**, **Config files**, **Help on GitHub** and **Quit MX4 Linux**.
 
-To add an app to the ring, open **Actions Ring**, click **Edit ring** and choose **Add application**. Pick the position under **Replace the action at**, select the app, then click **Save changes**. Saving does not launch the app.
+To add an app to the ring, open **Actions Ring**, click **Edit ring** and choose **Add application**. Pick the position under **Replace the action at**, select the app, then click **Save changes**. The ring shows the logo of the app. Saving does not launch the app. For a program that is not in the list, such as an AppImage, click **Choose a program file**. To use another picture, open **Smart Actions** and click **Choose picture** next to **Logo in the ring**.
 
 ## Usage
 

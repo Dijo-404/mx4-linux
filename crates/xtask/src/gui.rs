@@ -34,6 +34,7 @@ pub fn test(filters: &[String]) -> Result<ExitCode> {
         .env("XDG_RUNTIME_DIR", home)
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
         .env("GDK_BACKEND", "broadway")

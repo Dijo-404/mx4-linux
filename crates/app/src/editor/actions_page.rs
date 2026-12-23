@@ -1,12 +1,14 @@
 use std::cell::RefCell;
+use std::path::Path;
 
 use adw::prelude::*;
 use anyhow::{Result, bail, ensure};
 use gtk::accessible::{Property, State};
 use gtk::{glib, pango};
-use mx4_core::config::{MAX_ACTIONS, Step};
+use mx4_core::config::{Action, MAX_ACTIONS, Step, valid_icon};
 use serde_json::json;
 
+use crate::ring_icons::{show_icon, shows_logo};
 use crate::widgets::{Question, bounded_dropdown, label, selected, set_css_class};
 
 use super::draft::{self, Field, StepKind, Steps};
@@ -24,6 +26,10 @@ pub(super) struct ActionsPage {
     pub name: adw::EntryRow,
     pub id: adw::EntryRow,
     pub app: adw::EntryRow,
+    pub logo: adw::ActionRow,
+    pub logo_image: gtk::Image,
+    pub choose_logo: gtk::Button,
+    pub reset_logo: gtk::Button,
     pub details_error: gtk::Label,
     pub id_error: gtk::Label,
     pub advanced: adw::ExpanderRow,
@@ -92,6 +98,24 @@ impl ActionsPage {
         let app = entry("Only in this application (app ID, optional)", 256);
         details.add(&name);
         details.add(&app);
+        let logo = adw::ActionRow::builder()
+            .use_markup(false)
+            .title("Logo in the ring")
+            .build();
+        let logo_image = gtk::Image::builder().pixel_size(32).build();
+        logo.add_prefix(&logo_image);
+        let logo_button = |text: &str| {
+            let button = gtk::Button::builder()
+                .label(text)
+                .valign(gtk::Align::Center)
+                .build();
+            logo.add_suffix(&button);
+            button
+        };
+        let reset_logo = logo_button("Reset");
+        reset_logo.update_property(&[Property::Label("Reset the logo")]);
+        let choose_logo = logo_button("Choose picture");
+        details.add(&logo);
         let details_error = alert();
         page.append(&with_error(&details, &details_error));
 
@@ -174,6 +198,10 @@ impl ActionsPage {
             name,
             id,
             app,
+            logo,
+            logo_image,
+            choose_logo,
+            reset_logo,
             details_error,
             id_error,
             advanced,
@@ -319,6 +347,23 @@ impl Editor {
             self,
             move |_| editor.add_routine()
         ));
+        page.choose_logo.connect_clicked(glib::clone!(
+            #[weak(rename_to = editor)]
+            self,
+            move |_| {
+                let pictures = gtk::FileFilter::new();
+                pictures.set_name(Some("Pictures"));
+                pictures.add_pixbuf_formats();
+                editor.choose_file("Choose a picture", Some(&pictures), |editor, path| {
+                    editor.set_logo(Some(path.to_owned()));
+                });
+            }
+        ));
+        page.reset_logo.connect_clicked(glib::clone!(
+            #[weak(rename_to = editor)]
+            self,
+            move |_| editor.set_logo(None)
+        ));
         page.add_step.connect_clicked(glib::clone!(
             #[weak(rename_to = editor)]
             self,
@@ -439,7 +484,35 @@ impl Editor {
         if id {
             page.advanced.set_expanded(true);
         }
+        self.refresh_ring_preview();
         failed.is_none()
+    }
+
+    pub(super) fn set_logo(&self, icon: Option<String>) {
+        if icon.as_deref().is_some_and(|icon| !valid_icon(icon)) {
+            show_alert(&self.error, "The name of this picture cannot be saved.");
+            return;
+        }
+        if let Some(action) = self.config.borrow_mut().actions.get_mut(&self.selected()) {
+            action.icon = icon;
+        }
+        self.mark_dirty();
+        self.refresh_ring_preview();
+    }
+
+    pub(super) fn show_logo(&self, action: &Action) {
+        let page = &self.actions_page;
+        show_icon(&page.logo_image, action, false);
+        page.reset_logo.set_visible(action.icon.is_some());
+        page.logo
+            .set_subtitle(match (&action.icon, shows_logo(&page.logo_image)) {
+                (Some(icon), _) if icon.starts_with('/') && !Path::new(icon).is_file() => {
+                    "The picture cannot be found"
+                }
+                (Some(_), _) => "Chosen for this routine",
+                (None, true) => "From the application",
+                (None, false) => "A symbol for the first step",
+            });
     }
 
     fn toggle_json(&self) {
@@ -490,6 +563,7 @@ impl Editor {
             self.show_application_picker(container, |editor, application| {
                 editor.add_application(application, None);
             });
+            self.offer_program(container, || None);
             return;
         };
         if self.add_draft(prefix, label, steps) {
