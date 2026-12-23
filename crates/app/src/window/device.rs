@@ -239,12 +239,12 @@ impl Window {
             relevant |= buffer[..length].windows(6).any(|name| name == b"hidraw");
         }
         if relevant {
-            self.schedule_refresh();
+            self.schedule_refresh(true);
         }
     }
 
-    fn schedule_refresh(&self) {
-        if self.refresh_timer.is_set() {
+    pub(super) fn schedule_refresh(&self, automatic: bool) {
+        if automatic && self.refresh_timer.is_set() {
             return;
         }
         self.refresh_timer.repeat(
@@ -260,6 +260,9 @@ impl Window {
                             return ControlFlow::Continue(());
                         }
                         if window.demo || !window.controller.reconnect_now() {
+                            if automatic && window.unsaved_draft() {
+                                return ControlFlow::Continue(());
+                            }
                             window.reload();
                         }
                     }
@@ -274,7 +277,7 @@ impl Window {
         self.navigate(Route::Home);
         if self.occupied() {
             self.set_status(GUIDANCE);
-            self.schedule_refresh();
+            self.schedule_refresh(false);
         } else {
             self.reload_with(None, GUIDANCE, true);
         }

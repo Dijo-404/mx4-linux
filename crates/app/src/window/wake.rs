@@ -107,14 +107,17 @@ impl Window {
 
     fn replay_blocked(&self) -> bool {
         let editor = self.editor.borrow().clone();
-        let profile_name = self.profile_name.borrow().clone();
         self.occupied()
             || self.polling.get()
             || !self.controller.idle()
             || editor.is_some_and(|editor| editor.dirty() || editor.saving())
-            || self.widget.is_visible()
-                && (self.range_draft()
-                    || profile_name.is_some_and(|entry| !entry.text().is_empty()))
+            || self.unsaved_draft()
+    }
+
+    pub(super) fn unsaved_draft(&self) -> bool {
+        let profile_name = self.profile_name.borrow().clone();
+        self.widget.is_visible()
+            && (self.range_draft() || profile_name.is_some_and(|entry| !entry.text().is_empty()))
     }
 
     pub(super) fn refresh_battery(&self) {
@@ -153,7 +156,7 @@ impl Window {
                 window.shell.update_battery();
                 // A Bolt receiver keeps its node while the mouse is away: only this answer shows a wake.
                 let observed = window.observed_online.borrow().contains(&connection);
-                if answered && !observed && !window.demo {
+                if answered && !observed && !window.demo && !window.unsaved_draft() {
                     window.reload();
                 }
             },

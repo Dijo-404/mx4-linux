@@ -357,6 +357,17 @@ fn app_profile(document: &Config, app_id: &str) -> mx4_core::config::Profile {
     }
 }
 
+const DRAFTS: [fn(&Fixture); 2] = [
+    |test| {
+        let text = test.range("haptic-level").delegate().unwrap();
+        text.set_text("7");
+    },
+    |test| {
+        let entry = test.window.profile_name.borrow().clone().unwrap();
+        entry.set_text("Wor");
+    },
+];
+
 fn copy() -> ButtonAssignment {
     ButtonAssignment::Action("copy".to_owned())
 }
@@ -613,6 +624,29 @@ mod devices {
             test.time.advance(5 * SECOND);
             assert_eq!(test.mouse.count("scan"), 1);
         });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_changed_node_waits_for_a_visible_draft() {
+        for draft in DRAFTS {
+            real(move |test| {
+                let window = &test.window;
+                test.present_without_resync();
+                test.mouse.forget();
+                draft(test);
+                let shown = test.range("haptic-level");
+                window.schedule_refresh(true);
+                test.time.advance(3 * SECOND);
+                assert_eq!(test.mouse.count("scan"), 0);
+                assert_eq!(test.range("haptic-level"), shown);
+                window.widget.set_visible(false);
+                test.time.advance(SECOND);
+                test.settle();
+                assert_eq!(test.mouse.count("scan"), 1);
+                assert!(!window.refresh_timer.is_set());
+            });
+        }
     }
 
     #[test]
@@ -1628,6 +1662,38 @@ mod quiet_reads {
 
     #[test]
     #[ignore = "needs a display"]
+    fn a_wake_seen_by_the_battery_waits_for_a_visible_draft() {
+        for draft in DRAFTS {
+            real(move |test| {
+                let window = &test.window;
+                test.present_without_resync();
+                test.mouse.fail("battery", "asleep");
+                window.refresh_battery();
+                test.settle();
+                test.mouse.script(|_| None);
+                test.mouse.forget();
+                draft(test);
+                test.time.advance(30 * SECOND);
+                test.settle();
+                assert_eq!(
+                    (test.mouse.count("battery"), test.mouse.count("scan")),
+                    (1, 0)
+                );
+                assert_eq!(
+                    window.current().unwrap().battery.battery_percent,
+                    Some(80.0)
+                );
+                test.range("haptic-level").set_value(50.0);
+                window.profile_name.borrow().clone().unwrap().set_text("");
+                test.time.advance(30 * SECOND);
+                test.settle();
+                assert_eq!(test.mouse.count("scan"), 1);
+            });
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn the_focus_shows_changes_from_elsewhere_in_the_same_controls() {
         real(|test| {
             let window = &test.window;
@@ -1782,17 +1848,7 @@ mod wake {
     #[test]
     #[ignore = "needs a display"]
     fn a_draft_left_in_the_hidden_window_does_not_block_the_replay() {
-        let drafts: [fn(&Fixture); 2] = [
-            |test| {
-                let text = test.range("haptic-level").delegate().unwrap();
-                text.set_text("7");
-            },
-            |test| {
-                let entry = test.window.profile_name.borrow().clone().unwrap();
-                entry.set_text("Wor");
-            },
-        ];
-        for draft in drafts {
+        for draft in DRAFTS {
             real(move |test| {
                 let window = &test.window;
                 test.remember("dpi", 1600);
