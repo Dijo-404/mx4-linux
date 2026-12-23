@@ -229,11 +229,23 @@ impl ProfileStore {
             "Choose a profile name of 1–64 characters."
         );
         let entry = serde_json::to_value(Profile::of(device))?;
+        self.update(|profiles| {
+            profiles.insert(name.to_owned(), entry);
+        })
+    }
+
+    pub fn delete(&self, name: &str) -> Result<()> {
+        self.update(|profiles| {
+            profiles.shift_remove(name);
+        })
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Map<String, Value>)) -> Result<()> {
         let cannot_save =
             |error: anyhow::Error| anyhow!("Cannot save {}: {error}", self.path.display());
         let _lock = self.lock().map_err(cannot_save)?;
         let mut profiles = self.read_entries()?;
-        profiles.insert(name.to_owned(), entry);
+        change(&mut profiles);
         let text = serde_json::to_string_pretty(&json!({"version": 1, "profiles": profiles}))?;
         if text.len() as u64 >= MAX_PROFILE_BYTES {
             return Err(cannot_save(anyhow!("Profile file is too large.")));

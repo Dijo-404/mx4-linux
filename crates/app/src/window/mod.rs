@@ -30,9 +30,11 @@ use crate::preference::Preference;
 use crate::ring::{ActionsRing, RingCallbacks};
 use crate::route::{Route, Target};
 use crate::setup::Setup;
+use crate::setup_cli::setup_command;
 use crate::shell::{Shell, ShellParts};
 use crate::timer::{self, Timer};
 use crate::utility_windows::UtilityWindows;
+use crate::widgets::{button, copy_button};
 
 use device::text_row;
 pub use jobs::Job;
@@ -460,65 +462,98 @@ impl Window {
     }
 
     fn add_desktop_controls(&self) {
-        let group = adw::PreferencesGroup::builder()
-            .title("Actions Ring and Smart Actions")
-            .description("Start with a preview. Enable mouse integration on Home when you're ready to use the haptic panel.")
-            .build();
+        let group = adw::PreferencesGroup::new();
         self.shell.actions_box.append(&group);
+        for (title, subtitle, text, page) in [
+            (
+                "Actions Ring",
+                "Choose what each ring position and mouse button does.",
+                "Edit ring",
+                EditorPage::Ring,
+            ),
+            (
+                "Smart Actions",
+                "Build routines from shortcuts, applications, text and waits.",
+                "Edit routines",
+                EditorPage::Actions,
+            ),
+        ] {
+            let edit = glib::clone!(
+                #[weak(rename_to = controller)]
+                self.controller,
+                move || controller.configure(None, page)
+            );
+            let edit = button(text, None, edit);
+            if page == EditorPage::Ring {
+                edit.add_css_class("suggested-action");
+            }
+            let row = text_row(title, subtitle);
+            row.add_suffix(&edit);
+            group.add(&row);
+        }
 
         let row = text_row(
-            "Actions Ring",
-            "Press the haptic panel once, then click an action. Escape closes the ring.",
+            "Preview",
+            "Opens the ring without running anything. Press Escape to close it.",
         );
-        let preview = gtk::Button::builder()
-            .label("Try the ring")
-            .tooltip_text("Explore the ring without running actions")
-            .valign(gtk::Align::Center)
-            .build();
-        preview.connect_clicked(glib::clone!(
+        let preview = glib::clone!(
             #[weak(rename_to = controller)]
             self.controller,
-            move |_| controller.open_ring(true, false)
-        ));
-        row.add_suffix(&preview);
-        group.add(&row);
-
-        let row = text_row(
-            "Customize actions",
-            "Assign ring positions and mouse buttons; create routines with shortcuts, applications, text and delays.",
+            move || controller.open_ring(true, false)
         );
-        row.set_subtitle_lines(3);
-        let edit = gtk::Button::builder()
-            .label("Edit actions")
-            .valign(gtk::Align::Center)
-            .build();
-        edit.add_css_class("suggested-action");
-        edit.connect_clicked(glib::clone!(
-            #[weak(rename_to = controller)]
-            self.controller,
-            move |_| controller.configure(None, EditorPage::Ring)
-        ));
-        row.add_suffix(&edit);
+        row.add_suffix(&button("Try the ring", None, preview));
         group.add(&row);
 
+        let [typing, system_keys] = [
+            (
+                "Allow typing",
+                "Actions cannot type text or press keys yet. Install the wtype package, or build it in a terminal:",
+                "wtype",
+            ),
+            (
+                "Allow system keys",
+                "Only needed for Super, Print, media, volume and brightness keys and Alt+Tab. Run this in a terminal:",
+                "keyboard-access",
+            ),
+        ]
+        .map(|(title, reason, task)| {
+            let command = setup_command(task);
+            let row = text_row(title, &format!("{reason}\n{command}"));
+            row.set_subtitle_selectable(true);
+            row.add_suffix(&copy_button("command", &command));
+            group.add(&row);
+            row
+        });
+        let show_missing = glib::clone!(
+            #[weak]
+            typing,
+            #[weak]
+            system_keys,
+            move || {
+                let allowed = virtual_keyboard_allowed();
+                typing.set_visible(!allowed && mx4_core::input::find_wtype().is_none());
+                system_keys.set_visible(!allowed);
+            }
+        );
+        show_missing();
+        self.widget
+            .connect_is_active_notify(move |_| show_missing());
+
         let row = text_row(
-            "Running routine",
-            "Cancel stops subsequent steps and releases any held shortcut keys.",
+            "Routine is running",
+            "Stopping skips the steps that are left and releases all keys.",
         );
         self.cancel_action.connect_clicked(glib::clone!(
             #[weak(rename_to = controller)]
             self.controller,
             move |_| controller.stop_action()
         ));
+        self.cancel_action
+            .bind_property("sensitive", &row, "visible")
+            .sync_create()
+            .build();
         row.add_suffix(&self.cancel_action);
         group.add(&row);
-
-        if mx4_core::input::find_wtype().is_none() && !virtual_keyboard_allowed() {
-            group.add(&text_row(
-                "Set up keyboard input",
-                "Install wtype for text and in-app shortcuts. Super, media, volume and brightness keys also need virtual keyboard access; see the installation guide.",
-            ));
-        }
         self.update_desktop_status();
     }
 

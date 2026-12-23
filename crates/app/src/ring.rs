@@ -1104,7 +1104,9 @@ impl ActionsRing {
             &self.child_positions.borrow(),
         );
         self.callout_side.set(place.side);
-        self.move_to(&self.callout, (place.left, place.top));
+        // Text between two pixels loses the left edge of its first letter.
+        let (left, top) = self.stage_point((place.left, place.top));
+        self.stage.move_(&self.callout, left.round(), top.round());
     }
 
     fn animate(&self) {
@@ -1436,9 +1438,14 @@ impl ActionsRing {
     }
 
     fn move_to(&self, widget: &impl IsA<gtk::Widget>, position: Point) {
+        let (x, y) = self.stage_point(position);
+        self.stage.move_(widget, x, y);
+    }
+
+    fn stage_point(&self, position: Point) -> Point {
         let (x, y) = self.geometry.get().point(position);
         let (left, top) = self.origin.get();
-        self.stage.move_(widget, x + left, y + top);
+        (x + left, y + top)
     }
 
     fn logical_point(&self, (x, y): Point) -> Point {

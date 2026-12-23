@@ -100,7 +100,7 @@ impl Steps {
                 .zip(forms)
                 .map(|(number, form)| {
                     form_step(form).map_err(|error| {
-                        anyhow!("Step {number}: {error}. Check the field and any quotation marks.")
+                        anyhow!("Step {number}: {error}. Check the text and the quotes.")
                     })
                 })
                 .collect(),
@@ -213,12 +213,12 @@ impl Drafts {
         } else if !valid_action_id(&draft.id) {
             (
                 Field::Id,
-                "Use 1–64 lowercase letters, numbers, hyphens or underscores for the action ID.",
+                "Use 1–64 lowercase letters, numbers, hyphens or underscores.",
             )
         } else if (self.0.iter()).any(|(other, value)| other != key && value.id == draft.id) {
             (
                 Field::Id,
-                "This action ID already belongs to another routine. Choose a unique ID.",
+                "Another routine already has this ID. Choose a different one.",
             )
         } else {
             return Ok(());
@@ -490,7 +490,7 @@ mod tests {
             let steps = Steps::Form(vec![form(StepKind::Text, "x"), form(kind, value)]);
             assert_eq!(
                 steps.value().unwrap_err().to_string(),
-                format!("Step 2: {message}. Check the field and any quotation marks.")
+                format!("Step 2: {message}. Check the text and the quotes.")
             );
         }
     }
@@ -668,13 +668,13 @@ mod tests {
             (
                 |draft| draft.id = "Copy".to_owned(),
                 Field::Id,
-                "Use 1–64 lowercase letters, numbers, hyphens or underscores for the action ID.",
+                "Use 1–64 lowercase letters, numbers, hyphens or underscores.",
                 None,
             ),
             (
                 |draft| draft.id = "paste".to_owned(),
                 Field::Id,
-                "This action ID already belongs to another routine. Choose a unique ID.",
+                "Another routine already has this ID. Choose a different one.",
                 None,
             ),
             (

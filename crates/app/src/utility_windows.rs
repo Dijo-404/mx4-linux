@@ -9,7 +9,9 @@ use gtk::{gdk, glib};
 use mx4_core::config::LocalStep;
 use mx4_core::utilities::{Stopwatch, TapTempo};
 
+use crate::mouse_view::animations_enabled;
 use crate::timer::{self, Timer};
+use crate::widgets::set_css_class;
 
 pub struct UtilityWindows {
     parent: glib::WeakRef<gtk::Window>,
@@ -31,8 +33,8 @@ impl UtilityWindows {
             LocalStep::Bell => gdk::Display::default()
                 .context("A graphical display is required to request the system bell.")?
                 .beep(),
-            LocalStep::Stopwatch => self.stopwatch().parts.window.present(),
-            LocalStep::TapTempo => self.tempo().present(),
+            LocalStep::Stopwatch => present(&self.stopwatch().parts.window),
+            LocalStep::TapTempo => present(&self.tempo()),
             LocalStep::SwitchProfile { .. } | LocalStep::AdaptToApp { .. } => {
                 bail!("Unsupported native utility.")
             }
@@ -69,6 +71,11 @@ impl UtilityWindows {
     }
 }
 
+fn present(window: &adw::Window) {
+    set_css_class(window, "reduced-motion", !animations_enabled());
+    window.present();
+}
+
 struct Parts {
     window: adw::Window,
     label: gtk::Label,
@@ -91,11 +98,13 @@ impl Parts {
         let description = gtk::Label::builder()
             .label(description)
             .wrap(true)
+            .justify(gtk::Justification::Center)
             .css_classes(["dim-label"])
             .build();
         let primary = gtk::Button::with_label(primary);
         primary.add_css_class("suggested-action");
         let reset = gtk::Button::with_label("Reset");
+        reset.add_css_class("mx4-secondary");
         let buttons = gtk::Box::builder()
             .spacing(12)
             .halign(gtk::Align::Center)
@@ -107,7 +116,7 @@ impl Parts {
             .spacing(18)
             .margin_start(24)
             .margin_end(24)
-            .margin_top(12)
+            .margin_top(24)
             .margin_bottom(24)
             .build();
         content.append(&label);
@@ -123,6 +132,20 @@ impl Parts {
             .hide_on_close(true)
             .content(&root)
             .build();
+        window.add_css_class("mx4-shell");
+        let style = adw::StyleManager::default();
+        set_css_class(&window, "mx4-light", !style.is_dark());
+        style.connect_closure(
+            "notify::dark",
+            false,
+            glib::closure_local!(
+                #[watch]
+                window,
+                move |style: adw::StyleManager, _: glib::ParamSpec| {
+                    set_css_class(window, "mx4-light", !style.is_dark());
+                }
+            ),
+        );
         window.set_transient_for(parent);
         window.set_application(parent.and_then(GtkWindowExt::application).as_ref());
         Self {
@@ -146,7 +169,7 @@ impl StopwatchWindow {
             parent,
             "Stopwatch",
             "00:00.0",
-            "Pauses when hidden.",
+            "Pauses when you close this window.",
             "Start",
         );
         let this = Rc::new(Self {
@@ -217,9 +240,9 @@ fn tempo_window(parent: Option<&gtk::Window>) -> adw::Window {
     const INVITATION: &str = "Tap to measure BPM";
     let parts = Parts::new(
         parent,
-        "Tap Tempo",
+        "Tap tempo",
         INVITATION,
-        "Local tap-tempo counterpart. Last 8 taps; resets after 3 seconds.",
+        "Tap in time with the music. Measures your last 8 taps and starts again after a pause of 3 seconds.",
         "Tap",
     );
     let tempo = Rc::new(RefCell::new(TapTempo::default()));

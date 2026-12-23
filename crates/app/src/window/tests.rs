@@ -894,6 +894,13 @@ mod changes {
             assert_eq!(profile.settings["dpi"], 1600);
             assert!(!profile.settings.contains_key("haptic-play"));
             assert_eq!(test.status(), "Profile saved.");
+            for (response, names) in [("cancel", &["Work"][..]), ("confirm", &[])] {
+                let question = window.ask_to_delete_profile("Work");
+                question.emit_by_name::<()>("response", &[&response]);
+                test.settle();
+                assert!(window.profiles.read().unwrap().keys().eq(names));
+            }
+            assert_eq!(test.status(), "Profile deleted.");
             window.remember_current(false);
             test.settle();
             assert!(remembered().is_none());
@@ -935,6 +942,20 @@ mod jobs {
             test.settle();
             assert!(window.shell.controls.is_sensitive() && !window.cancel_device.get_visible());
             assert_eq!(test.mouse.count("write"), 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn stopping_a_routine_is_offered_only_while_one_runs() {
+        preview(|test| {
+            let stop = &test.window.cancel_action;
+            let row = stop.ancestor(adw::ActionRow::static_type()).unwrap();
+            assert!(!row.get_visible());
+            stop.set_sensitive(true);
+            assert!(row.get_visible());
+            test.window.update_desktop_status();
+            assert!(!row.get_visible());
         });
     }
 
@@ -1292,7 +1313,7 @@ mod reconnecting {
             attempt();
             assert!(test.status().starts_with("Mouse is asleep"));
             attempt();
-            assert_eq!(test.status(), "The same mouse is not awake yet.");
+            assert_eq!(test.status(), "Waiting for the mouse to wake up.");
             test.mouse.fail("scan", "scan failed");
             attempt();
             assert_eq!(controller.message(), "scan failed");
@@ -1342,7 +1363,7 @@ mod recovery {
             window.navigate(Route::Point);
             assert!(window.integration_warning.is_revealed());
             window.recover_current(false, true);
-            assert!(!window.busy.get() && test.status().starts_with("Another application"));
+            assert!(!window.busy.get() && test.status().starts_with("Another program"));
             window.recover_current(false, false);
             test.settle();
             assert_eq!(test.mouse.count("recover"), 1);

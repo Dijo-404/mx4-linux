@@ -191,15 +191,20 @@ fn incomplete_input_survives_another_routine_and_is_not_saved() {
         let editor = open(json!({}));
         let command = "kitty --title \"incomplete";
         editor.select("terminal");
-        editor.field("Application and arguments").set_text(command);
-        assert!(editor.step_error().unwrap().contains("quotation marks"));
+        editor.field("Command").set_text(command);
+        assert!(
+            editor
+                .step_error()
+                .unwrap()
+                .contains("Check the text and the quotes")
+        );
         editor.select("copy");
         assert_eq!(editor.step_error(), None);
         editor.save();
         assert_eq!(editor.selected(), "terminal");
         let error = editor.shown_error().unwrap();
         assert!(error.starts_with("Cannot read steps for Terminal: Step 1: "));
-        assert_eq!(editor.field("Application and arguments").text(), command);
+        assert_eq!(editor.field("Command").text(), command);
         assert!(!editor.saving() && editor.dirty() && editor.untouched());
     });
 }
@@ -229,7 +234,7 @@ fn json_survives_another_routine_and_returns_to_the_builder() {
         page.json_toggle.set_active(false);
         assert!(page.json_toggle.is_active());
         let error = editor.step_error().unwrap();
-        assert!(error.contains("Keep editing it as JSON"));
+        assert!(error.contains("can only be edited as JSON"));
 
         page.json
             .set_text(r#"[{"type": "text", "text": "First\nSecond"}]"#);
@@ -259,9 +264,7 @@ fn steps_are_added_moved_and_removed_and_a_rename_is_saved_everywhere() {
                 .collect::<Vec<_>>()
         };
         assert_eq!(kinds(), [StepKind::Delay, StepKind::Shortcut]);
-        editor
-            .field("Wait in milliseconds (0–30000)")
-            .set_text("200");
+        editor.field("Milliseconds (0–30000)").set_text("200");
         assert_eq!(page.step_rows.borrow()[0].subtitle(), "200 ms");
         editor.click("Remove step: step 1");
         assert_eq!(kinds(), [StepKind::Shortcut]);
@@ -311,6 +314,7 @@ fn a_routine_without_steps_or_a_name_cannot_be_saved() {
 
         page.id.set_text("paste");
         assert!(is_marked_invalid(&page.id) && page.advanced.is_expanded());
+        assert!(page.id_error.get_visible() && !page.details_error.get_visible());
         page.id.set_text("copy");
         let expected = editor.result();
         assert!(editor.press(gdk::Key::S, control));
@@ -388,11 +392,16 @@ fn groups_keep_their_order_without_gaps_or_repeats() {
         );
         assert_eq!(shown(2), [copy, paste, None, None, None, None]);
         let subtitle = editor.ring_page.groups[2].0.subtitle();
-        assert_eq!(subtitle, "2 actions · opens a submenu");
+        assert_eq!(subtitle, "Opens 2 actions");
 
         editor.choose(editor.group(2, 4), 1, "copy");
         assert_eq!(shown(2), [copy, paste, None, None, None, None]);
-        assert!(editor.shown_error().unwrap().contains("only once"));
+        assert!(
+            editor
+                .shown_error()
+                .unwrap()
+                .contains("already in the group")
+        );
 
         select(editor.group(2, 0), Some(0));
         assert_eq!(shown(2), [paste, None, None, None, None, None]);
@@ -417,7 +426,7 @@ fn one_button_opens_the_ring_and_the_others_run_routines() {
         assert_eq!(config().button_bindings[&416], "copy");
         let subtitle = page.trigger.subtitle().unwrap();
         assert_eq!(subtitle, "No button · set one in Button shortcuts");
-        assert!(page.intro.text().contains("Show Actions Ring under"));
+        assert!(page.intro.text().contains("Set one to Show Actions Ring"));
 
         select(editor.button(83), Some(1));
         select(editor.button(86), Some(1));
@@ -426,7 +435,7 @@ fn one_button_opens_the_ring_and_the_others_run_routines() {
         assert_eq!(editor.button(83).selected(), 0);
         let subtitle = page.trigger.subtitle().unwrap();
         assert!(subtitle.starts_with("Forward button"));
-        assert!(page.intro.text().contains("Press the forward button once"));
+        assert!(page.intro.text().contains("Press the forward button, then"));
         select(editor.button(416), Some(0));
         assert!(config().button_bindings.is_empty());
         page.haptics.set_active(false);
@@ -684,9 +693,7 @@ fn a_chosen_application_changes_only_the_step_it_was_asked_for() {
         let page = &editor.actions_page;
         editor.select("terminal");
         let incomplete = "kitty \"incomplete";
-        editor
-            .field("Application and arguments")
-            .set_text(incomplete);
+        editor.field("Command").set_text(incomplete);
         select(&page.step_kind, Some(5));
         editor.click("Add step");
         activate(&applications(&page.step_application_box), 1);
@@ -810,7 +817,7 @@ fn a_narrow_window_puts_controls_below_their_names() {
         let editor = open(json!({}));
         let choice = &editor.ring_page.positions[0];
         for (compact, orientation, title) in [
-            (true, gtk::Orientation::Vertical, "Actions & routines"),
+            (true, gtk::Orientation::Vertical, "Edit actions"),
             (false, gtk::Orientation::Horizontal, TITLE),
         ] {
             editor.set_compact(compact);
@@ -849,6 +856,35 @@ fn it_follows_the_theme_and_reduced_motion_until_it_is_gone() {
         drop(editor);
         assert!(weak.upgrade().is_none());
         pump(|| widget.upgrade().is_none());
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn the_save_button_is_filled_in_both_themes() {
+    gui(|| {
+        let window = Window::new(&application(), Setup::demo().unwrap()).unwrap();
+        pump(|| !window.busy());
+        let style = adw::StyleManager::default();
+        for scheme in [adw::ColorScheme::ForceLight, adw::ColorScheme::ForceDark] {
+            style.set_color_scheme(scheme);
+            let editor = open(json!({}));
+            let button = &editor.save_button;
+            button.set_sensitive(true);
+            pump(|| button.width() > 0);
+            let (width, height) = (button.width(), button.height());
+            let snapshot = gtk::Snapshot::new();
+            let paintable = gtk::WidgetPaintable::new(Some(button));
+            paintable.snapshot(&snapshot, width.into(), height.into());
+            let renderer = button.native().unwrap().renderer().unwrap();
+            let texture = renderer.render_texture(snapshot.to_node().unwrap(), None);
+            let mut pixels = vec![0; (texture.width() * texture.height() * 4) as usize];
+            let stride = texture.width() as usize * 4;
+            texture.download(&mut pixels, stride);
+            let inside = texture.height() as usize / 2 * stride + 4 * 4;
+            assert_eq!(pixels[inside + 3], 255, "{scheme:?}");
+        }
+        window.request_quit(true);
     });
 }
 

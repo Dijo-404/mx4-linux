@@ -6,7 +6,7 @@ use gtk::accessible::Property;
 use gtk::{glib, pango};
 
 use crate::backend::Scan;
-use crate::controller::Controller;
+use crate::controller::{Controller, EditorPage};
 use crate::mouse_view::ModelPicture;
 use crate::route::Route;
 use crate::widgets::{self, button, label};
@@ -18,6 +18,7 @@ pub(super) struct Home {
     pub page: gtk::ScrolledWindow,
     pub add_device: gtk::Button,
     pub picture: ModelPicture,
+    frame: gtk::AspectFrame,
     grid: gtk::Box,
     pub card: gtk::Box,
     pub name: gtk::Label,
@@ -65,6 +66,13 @@ impl Home {
 
         let picture = ModelPicture::new(true);
         picture.set_filename("overview.png");
+        picture.set_halign(gtk::Align::Fill);
+        picture.set_valign(gtk::Align::Fill);
+        let frame = gtk::AspectFrame::builder()
+            .ratio(1.2)
+            .obey_child(false)
+            .child(&picture)
+            .build();
         let status = label("", Some("mx4-prompt-token"));
         status.set_max_width_chars(24);
         let toggle = gtk::Button::builder()
@@ -86,14 +94,19 @@ impl Home {
 
         let body = widgets::page_box(18, 24);
         body.add_css_class("mx4-home");
+        let clamp = adw::Clamp::builder()
+            .child(&body)
+            .maximum_size(1000)
+            .tightening_threshold(1000)
+            .build();
         let home = Self {
-            page: widgets::clamped(&body, 1000),
+            page: widgets::scroll(&clamp),
             add_device,
             picture,
+            frame,
             grid: gtk::Box::builder()
                 .vexpand(true)
                 .valign(gtk::Align::Center)
-                .halign(gtk::Align::Center)
                 .build(),
             card: gtk::Box::new(gtk::Orientation::Vertical, 12),
             name: line("MX Master 4", "mx4-card-title"),
@@ -101,7 +114,7 @@ impl Home {
             connection: line("", "mx4-prompt-text"),
             integration: label("", Some("mx4-prompt-token")),
             empty: label(
-                "Connect with Bluetooth or a Logi Bolt receiver, wake the mouse, then Add device to check again.",
+                "Connect the mouse with Bluetooth or a Logi Bolt receiver, move it to wake it, then select Add device.",
                 Some("mx4-subtle"),
             ),
             chooser,
@@ -123,6 +136,7 @@ impl Home {
     fn build_card(&self) {
         let card = &self.card;
         card.add_css_class("device-card");
+        card.set_hexpand(true);
         card.update_property(&[Property::Label("MX Master 4")]);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         self.name.set_hexpand(true);
@@ -130,7 +144,7 @@ impl Home {
         self.battery.set_wrap(false);
         top.append(&self.battery);
         card.append(&top);
-        card.append(&self.picture);
+        card.append(&self.frame);
         let status = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         status.add_css_class("mx4-prompt");
         self.connection.set_hexpand(true);
@@ -179,9 +193,9 @@ impl Home {
             "[ your setup ]"
         };
         note.append(&label(eyebrow, Some("mx4-eyebrow")));
-        note.append(&label("Make every\nmove yours.", Some("mx4-hero-title")));
+        note.append(&label("Set up your\nMX Master 4", Some("mx4-hero-title")));
         let lede = label(
-            "Fine-tune the feel. Personalize each button. Bring your everyday actions closer.",
+            "Choose what each button does, how the wheels scroll and how fast the pointer moves.",
             Some("mx4-lede"),
         );
         lede.set_max_width_chars(38);
@@ -214,25 +228,19 @@ impl Home {
 
         let shortcuts = gtk::Box::new(gtk::Orientation::Vertical, 0);
         shortcuts.add_css_class("mx4-quick-links");
-        for (title, detail, route) in [
-            (
-                "Actions Ring",
-                "Your shortcuts, one gesture away",
-                Route::Ring,
-            ),
-            (
-                "Smart Actions",
-                "Make a routine out of repeat tasks",
-                Route::Ring,
-            ),
-        ] {
-            shortcuts.append(&widgets::quick_link(
-                title,
-                detail,
-                "[+]",
-                link_to(window, route),
-            ));
-        }
+        shortcuts.append(&widgets::quick_link(
+            "Actions Ring",
+            "Choose the eight actions of the ring",
+            "[+]",
+            link_to(window, Route::Ring),
+        ));
+        let routines = |window: &Window| window.controller.configure(None, EditorPage::Actions);
+        shortcuts.append(&widgets::quick_link(
+            "Smart Actions",
+            "Build routines of several steps",
+            "[+]",
+            with_window(window, routines),
+        ));
         note.append(&shortcuts);
         note
     }
@@ -247,8 +255,8 @@ impl Home {
             .set_tooltip_text(narrow.then_some("Add device"));
         self.grid.set_orientation(super::orientation(narrow));
         self.grid.set_spacing(if narrow { 32 } else { 48 });
-        let (width, height) = if narrow { (280, 260) } else { (400, 330) };
-        self.picture.set_size_request(width, height);
+        let (width, height) = if narrow { (280, 260) } else { (260, 330) };
+        self.frame.set_size_request(width, height);
     }
 }
 

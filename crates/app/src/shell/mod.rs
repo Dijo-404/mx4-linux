@@ -198,7 +198,7 @@ impl Shell {
         self.actions_box
             .append(&label("Your shortcuts", Some("mx4-heading")));
         self.actions_box.append(&label(
-            "Choose what the ring and the mouse buttons do. Editing an action never runs it.",
+            "The ring and your button shortcuts work while mouse integration is on. You can enable it on Home.",
             Some("mx4-subtle"),
         ));
         self.stack.add_named(
@@ -206,12 +206,9 @@ impl Shell {
             Some(Route::Ring.page()),
         );
         let profiles = widgets::page_box(18, 24);
+        profiles.append(&label("What a profile stores", Some("mx4-heading")));
         profiles.append(&label(
-            "Save and switch mouse settings",
-            Some("mx4-heading"),
-        ));
-        profiles.append(&label(
-            "A profile keeps the settings stored in the mouse. Button shortcuts and the ring are not part of it.",
+            "A profile keeps the settings stored in the mouse, such as pointer speed, wheels and haptics. It changes the mouse only when you select Apply. The Actions Ring and your button shortcuts are not part of it.",
             Some("mx4-subtle"),
         ));
         profiles.append(&self.profile_controls);

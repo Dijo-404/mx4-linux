@@ -12,7 +12,7 @@ use crate::applications::Application;
 use crate::ring_preview::RingPreview;
 use crate::widgets::{bounded_dropdown, label, select, selected};
 
-use super::{Choice, Editor, Lists, intro, page, show_alert};
+use super::{Choice, Editor, Lists, page, show_alert};
 
 const POSITIONS: [&str; 8] = [
     "Top",
@@ -46,8 +46,8 @@ pub(super) struct RingPage {
 impl RingPage {
     pub fn new(editor: Weak<Editor>, config: &Config, lists: &Lists) -> Self {
         let (page, scroll) = page();
-        let (heading, intro) = intro("Your shortcuts, one gesture away", "");
-        page.append(&heading);
+        let intro = label("", Some("dim-label"));
+        page.append(&intro);
 
         let integration = adw::PreferencesGroup::new();
         let status = adw::ActionRow::builder()
@@ -83,7 +83,7 @@ impl RingPage {
         application_notice.set_visible(false);
         let group = adw::PreferencesGroup::builder()
             .title("Ring positions")
-            .description("Clockwise from the top. Edit steps in Smart Actions.")
+            .description("Clockwise from the top. Change what a routine does in Smart Actions.")
             .header_suffix(&add_application)
             .build();
         group.add(&application_row(&application_box, &application_notice));
@@ -103,8 +103,7 @@ impl RingPage {
             .use_markup(false)
             .title("Action groups")
             .subtitle(
-                "Optional. Turn a ring position into a submenu of up to six routines, in display \
-                 order. Leave a position empty to run its action directly.",
+                "Optional. A ring position can open up to six more actions instead of running one.",
             )
             .build();
         groups_row.set_subtitle_lines(0);
@@ -131,7 +130,7 @@ impl RingPage {
         let feedback = adw::ActionRow::builder()
             .use_markup(false)
             .title("Actions Ring feedback")
-            .subtitle("Turns all ring pulses on or off. Choose events on the Haptic feedback page.")
+            .subtitle("Pulses while you use the ring. Choose when on the Haptic feedback page.")
             .subtitle_lines(0)
             .activatable_widget(&haptics)
             .build();
@@ -141,8 +140,7 @@ impl RingPage {
             .use_markup(false)
             .title("Button shortcuts")
             .subtitle(
-                "A shortcut replaces that button's normal function while mouse integration is \
-                 enabled.",
+                "A shortcut replaces the button's normal function while mouse integration is on.",
             )
             .build();
         shortcuts.set_subtitle_lines(0);
@@ -198,9 +196,9 @@ impl RingPage {
             return;
         };
         row.set_subtitle(&if children.is_empty() {
-            "No group · runs the assigned action".to_owned()
+            "No group · runs its own action".to_owned()
         } else {
-            format!("{} actions · opens a submenu", children.len())
+            format!("Opens {} actions", children.len())
         });
         for (child, choice) in choices.iter().enumerate() {
             let routine = children.get(child).copied().flatten();
@@ -264,8 +262,8 @@ fn general_description(config: &Config) -> &'static str {
     let mut description = "Used in every app.";
     for (app_id, _) in active {
         if app_id == "*" {
-            return "A General assignment profile is active, so the ring and buttons edited here \
-                    take effect only after it is cleared.";
+            return "A General assignment profile is active. The ring and buttons you edit here work \
+                    only after it is cleared.";
         }
         description = "Used in every app. For one app, switch from General on the device page.";
     }
@@ -385,10 +383,10 @@ impl Editor {
         let trigger = config.ring_button.and_then(button_name);
         page.intro.set_text(&match trigger {
             Some(name) => format!(
-                "Press the {} once, then click an action in the ring. Choose what each position does below.",
+                "Press the {}, then click an action in the ring. Choose what each position does below.",
                 name.to_lowercase()
             ),
-            None => "Set a button to Show Actions Ring under Button shortcuts below, then press it and click an action.".to_owned(),
+            None => "No button opens the ring yet. Set one to Show Actions Ring in Button shortcuts below.".to_owned(),
         });
         page.trigger.set_subtitle(&match trigger {
             Some(name) => format!("{name} · change it in Button shortcuts"),
@@ -476,8 +474,7 @@ impl Editor {
         let positions = self.group_positions(&self.config.borrow(), index);
         self.quietly(|| self.ring_page.show_group(index, &positions));
         if repeated {
-            let message =
-                "Each action can appear only once within a group. Choose a different routine.";
+            let message = "This action is already in the group. Choose another one.";
             show_alert(&self.error, message);
             return;
         }

@@ -810,7 +810,11 @@ fn the_editor_opens_without_disabling_but_not_during_an_action() {
         assert!(test.controller.action_busy());
         test.controller.configure(None, EditorPage::Actions);
         assert_eq!(test.called("open_editor"), 1);
-        assert!(test.controller.message().starts_with("Wait for or cancel"));
+        assert!(
+            test.controller
+                .message()
+                .starts_with("Wait for the running routine")
+        );
         test.settle(|| !test.controller.action_busy());
         assert_eq!(test.launched(), ["paste"]);
     });
@@ -1421,12 +1425,12 @@ fn a_stop_cancels_everything_that_would_resume() {
 #[test]
 fn disabling_without_a_listener_says_whether_the_buttons_are_restored() {
     for (used, confirmed, expected) in [
-        (false, None, "Mouse integration disabled."),
-        (true, Some(true), "Mouse integration disabled."),
+        (false, None, "Mouse integration is off."),
+        (true, Some(true), "Mouse integration is off."),
         (
             true,
             None,
-            "Mouse integration disabled; previous button behavior was not confirmed.",
+            "Mouse integration is off, but the normal buttons may not be back.",
         ),
     ] {
         configured(|test| {
@@ -1465,7 +1469,7 @@ fn a_waiter_gets_the_final_outcome_once() {
             assert_eq!(*seen.borrow(), [restored], "together with its message");
             assert_eq!(*outcomes.borrow(), [restored]);
             assert_eq!(test.controller.restoration_confirmed(), restored);
-            let unknown = test.controller.message().contains("not confirmed");
+            let unknown = test.controller.message().contains("may not be back");
             assert_eq!(unknown, restored != Some(true));
             test.time.advance(40 * SECOND);
             assert_eq!(outcomes.borrow().len(), 1);
@@ -1718,7 +1722,7 @@ fn the_wait_for_the_original_mouse_never_ends_and_shows_only_changes() {
             test.host.run_job();
             assert_eq!(
                 test.controller.message(),
-                "The same mouse is not awake yet."
+                "Waiting for the mouse to wake up."
             );
             assert_eq!(
                 test.called("show_scan"),
@@ -1875,7 +1879,7 @@ fn a_repaired_file_replaces_its_error_and_resumes_the_integration() {
         test.save(&document());
         controller.reconcile_config();
         assert!(controller.error().is_none());
-        assert_eq!(controller.message(), "Local action configuration loaded.");
+        assert_eq!(controller.message(), "Your actions are loaded.");
         assert!(!controller.reconnect_scheduled());
 
         controller.config.take();

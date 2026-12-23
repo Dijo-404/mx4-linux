@@ -26,9 +26,9 @@ impl Editor {
         let steps = self.edit_steps(|steps| Some(steps.clone()));
         let steps = steps.unwrap_or_default();
         page.steps.set_description(Some(if steps.is_empty() {
-            "Add your first step below."
+            "No steps yet. Add the first one below."
         } else {
-            "Run from top to bottom. Expand a step to edit it."
+            "They run from top to bottom. Open a step to edit it."
         }));
         page.add_step.set_sensitive(steps.len() < MAX_STEPS);
         for (index, step) in steps.iter().enumerate() {
@@ -80,23 +80,17 @@ impl Editor {
                     .build(),
             ),
             StepKind::Shortcut => {
-                self.add_field(&row, "Keys, separated by +", index, step, |step| {
+                self.add_field(&row, "Keys with + between them", index, step, |step| {
                     &mut step.value
                 });
             }
             StepKind::Command => {
-                self.add_field(&row, "Application and arguments", index, step, |step| {
-                    &mut step.value
-                });
+                self.add_field(&row, "Command", index, step, |step| &mut step.value);
             }
             StepKind::Delay => {
-                self.add_field(
-                    &row,
-                    "Wait in milliseconds (0–30000)",
-                    index,
-                    step,
-                    |step| &mut step.value,
-                );
+                self.add_field(&row, "Milliseconds (0–30000)", index, step, |step| {
+                    &mut step.value
+                });
             }
             StepKind::Niri => {
                 self.add_field(&row, "Niri action", index, step, |step| &mut step.value);
@@ -108,26 +102,19 @@ impl Editor {
         if matches!(step.kind, StepKind::Application | StepKind::Command) {
             row.add_row(&self.application_chooser(index));
         }
-        row.add_row(&hint(match step.kind {
+        let help = match step.kind {
             StepKind::Shortcut => {
-                "For example: CTRL + SHIFT + S. Use Linux key names such as ENTER, F1 and SPACE."
+                "For example CTRL + SHIFT + S. Other keys have names such as ENTER, F1 and SPACE."
             }
             StepKind::Command => {
-                "For example: kitty --title \"My terminal\". Quote arguments with spaces; commands run directly."
+                "For example kitty --title \"My terminal\". Put quotes around parts with spaces. Pipes and variables do not work."
             }
-            StepKind::Application => {
-                "Opens the installed application's desktop launcher when this routine runs."
-            }
-            StepKind::Text => {
-                "Insert this text into the focused application. Line breaks are preserved."
-            }
-            StepKind::Delay => {
-                "1000 milliseconds = 1 second. Keep waits short for responsive routines."
-            }
-            StepKind::Niri => {
-                "For example: toggle-overview or focus-workspace-down. Requires Niri."
-            }
-        }));
+            StepKind::Application => "Starts this application, as from the application menu.",
+            StepKind::Text => "Typed into the active window. Line breaks are kept.",
+            StepKind::Delay => "1000 milliseconds are 1 second.",
+            StepKind::Niri => "For example toggle-overview or focus-workspace-down.",
+        };
+        row.add_row(&hint(help));
         row
     }
 

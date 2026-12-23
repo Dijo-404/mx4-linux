@@ -20,7 +20,7 @@ use crate::applications::Application;
 use crate::background::Worker;
 use crate::controller::{Controller, EditorPage};
 use crate::mouse_view::{animations_enabled, connect_animations};
-use crate::widgets::{self, ChoiceRow, Question, bounded_dropdown, choice_row, label, select};
+use crate::widgets::{self, ChoiceRow, Question, bounded_dropdown, choice_row, select};
 
 use draft::{Draft, Drafts};
 
@@ -146,16 +146,9 @@ fn page() -> (gtk::Box, gtk::ScrolledWindow) {
         .maximum_size(760)
         .tightening_threshold(560)
         .build();
-    (page, widgets::scroll(&clamp))
-}
-
-fn intro(title: &str, description: &str) -> (gtk::Box, gtk::Label) {
-    let intro = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    intro.add_css_class("mx4-editor-intro");
-    intro.append(&label(title, Some("title-2")));
-    let description = label(description, Some("dim-label"));
-    intro.append(&description);
-    (intro, description)
+    let scroll = widgets::scroll(&clamp);
+    scroll.set_overlay_scrolling(false);
+    (page, scroll)
 }
 
 fn alert() -> gtk::Label {
@@ -227,7 +220,7 @@ impl Editor {
             close_dialog: RefCell::default(),
             compact: Cell::default(),
             picker: RefCell::default(),
-            title: adw::WindowTitle::new(TITLE, "Customize your mouse workflow"),
+            title: adw::WindowTitle::new(TITLE, ""),
             save_button: gtk::Button::builder()
                 .label("Save changes")
                 .sensitive(false)
@@ -360,7 +353,7 @@ impl Editor {
     fn set_compact(&self, compact: bool) {
         self.compact.set(compact);
         self.title
-            .set_title(if compact { "Actions & routines" } else { TITLE });
+            .set_title(if compact { "Edit actions" } else { TITLE });
         self.update_save_label();
         for page in [&self.ring_page.page, &self.actions_page.page] {
             page.set_margin_start(if compact { 16 } else { 24 });

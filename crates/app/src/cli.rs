@@ -32,7 +32,7 @@ use crate::{
     backend::Backend,
     desktop_cli,
     device_process::DeviceProcess,
-    setup_cli::{self, mouse_access_command},
+    setup_cli::{self, setup_command},
 };
 
 const UDEV_RULES: [&str; 4] = [
@@ -471,7 +471,7 @@ fn doctor(root: &Path) -> Json {
         "logitech_nodes": nodes,
         "udev_rule": rule.map(|rule| format!("/{rule}")),
         "solaar_running": is_solaar_running(&root.join("proc")),
-        "permission_help": format!("Run {}, then refresh the app.", mouse_access_command()),
+        "permission_help": format!("Run {}, then refresh the app.", setup_command("mouse-access")),
     })
 }
 

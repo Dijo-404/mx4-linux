@@ -844,6 +844,7 @@ fn labels_wait_and_sit_on_the_outward_side_with_their_whole_text() {
         }
         let (top, bottom) = (bounds.y(), bounds.y() + bounds.height());
         assert!(f64::from(top) < y && y < f64::from(bottom));
+        assert_eq!((left.fract(), top.fract()), (0.0, 0.0), "{label}");
     }
 }
 

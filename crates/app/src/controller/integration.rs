@@ -15,6 +15,7 @@ use super::Controller;
 
 const RECONNECT_DELAYS: [u64; 6] = [1, 2, 3, 5, 10, 30];
 const STOP_TIMEOUT: Duration = Duration::from_secs(31);
+const NOT_RESTORED: &str = "Mouse integration is off, but the normal buttons may not be back. Wake or reconnect the mouse, then use Recover.";
 
 pub type Waiter = Box<dyn FnOnce(Option<bool>)>;
 
@@ -120,7 +121,7 @@ impl Controller {
 
     pub fn start(&self, automatic: bool) {
         if self.demo {
-            self.notify("Preview mode does not access mouse buttons. Use Preview ring.");
+            self.notify("Preview mode does not use the mouse buttons. Use Try the ring.");
             return;
         }
         let Some(host) = self.host() else { return };
@@ -131,7 +132,7 @@ impl Controller {
             }
         };
         if host.busy() {
-            return not_now("Wait for the device operation to finish.");
+            return not_now("Wait until the current change is finished.");
         }
         if self.starting() || self.session.running() {
             self.notify("Mouse integration is already starting or running.");
@@ -150,12 +151,12 @@ impl Controller {
             self.config_became_readable();
         }
         let Some(device) = host.current().filter(|device| device.unit.online) else {
-            return not_now("Wake and refresh the mouse before enabling integration.");
+            return not_now("The mouse does not respond. Move it to wake it, then try again.");
         };
         let identity = device.identity().filter(|id| !id.starts_with("demo:"));
         let Some(identity) = identity.map(str::to_owned) else {
             return not_now(
-                "Wake and refresh this mouse to read its identity before enabling integration.",
+                "This mouse is not identified yet. Move it to wake it, then try again.",
             );
         };
         if automatic {
@@ -176,7 +177,7 @@ impl Controller {
         }
         self.integration.starting.set(true);
         let token = self.focus.token.renew();
-        self.notify("Reading active application before enabling mouse integration…");
+        self.notify("Starting mouse integration…");
         let niri = self.executor.niri.clone();
         let focused = glib::clone!(
             #[weak(rename_to = controller)]
@@ -204,7 +205,7 @@ impl Controller {
         ensure!(
             host.and_then(|host| host.current())
                 .is_some_and(|device| same(&device)),
-            "The mouse was busy or changed; retrying mouse integration…"
+            "The mouse was busy. Trying again…"
         );
         self.focus.context.replace(window);
         let config = self.resolved()?;
@@ -216,7 +217,7 @@ impl Controller {
         self.integration.restoration_confirmed.set(None);
         self.session.start(id, &config, identity)?;
         self.observe_focus();
-        self.notify("Enabling configured mouse assignments…");
+        self.notify("Starting mouse integration…");
         Ok(())
     }
 
@@ -237,13 +238,13 @@ impl Controller {
         self.stop_context();
         if self.session.running() {
             self.session.stop();
-            self.notify("Restoring the mouse's previous button behavior…");
+            self.notify("Restoring the normal mouse buttons…");
         } else if active && !preserve_intent {
             if self.session.used() && self.restoration_confirmed() != Some(true) {
-                self.notify("Mouse integration disabled; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.");
+                self.notify(NOT_RESTORED);
             } else {
                 let error = self.error();
-                self.notify(error.unwrap_or_else(|| "Mouse integration disabled.".to_owned()));
+                self.notify(error.unwrap_or_else(|| "Mouse integration is off.".to_owned()));
             }
         }
     }
@@ -286,10 +287,10 @@ impl Controller {
         self.integration.restoration_confirmed.set(restored);
         self.notify(if restored == Some(true) {
             self.error().unwrap_or_else(|| {
-                "Mouse integration disabled. Previous button behavior restored.".to_owned()
+                "Mouse integration is off. The buttons work normally again.".to_owned()
             })
         } else {
-            "Mouse integration stopped; previous button behavior was not confirmed. Wake/reconnect this mouse and retry recovery.".to_owned()
+            NOT_RESTORED.to_owned()
         });
         for (_, stopped) in self.integration.waiters.take() {
             stopped(restored);
@@ -312,7 +313,7 @@ impl Controller {
         self.integration.target.replace(Some(identity));
         self.integration.attempt.set(0);
         if self.error().is_none() {
-            self.notify("Waiting for the mouse to resume mouse integration…");
+            self.notify("Waiting for the mouse. Mouse integration starts when it wakes up.");
         }
         self.schedule_reconnect(true);
         true
@@ -436,7 +437,7 @@ impl Controller {
             if !host.shows(&scan) {
                 host.show_scan(scan, None);
             }
-            self.notify("The same mouse is not awake yet.");
+            self.notify("Waiting for the mouse to wake up.");
             self.schedule_reconnect(true);
             return;
         };
