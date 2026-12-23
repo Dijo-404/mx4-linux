@@ -419,22 +419,12 @@ impl Window {
         if !escape && page.is_none() {
             return glib::Propagation::Proceed;
         }
-        let own: &gtk::Window = self.widget.upcast_ref();
-        let dialog = self.widget.visible_dialog().is_some()
-            || gtk::Window::list_toplevels()
-                .into_iter()
-                .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
-                .any(|window| {
-                    window.is_visible()
-                        && window.is_modal()
-                        && window.transient_for().as_ref() == Some(own)
-                });
         let focus = GtkWindowExt::focus(&self.widget);
         let popover = focus.is_some_and(|focus| {
             let popover = focus.ancestor(gtk::Popover::static_type());
             popover.is_some_and(|popover| popover.is_mapped())
         });
-        if dialog || popover {
+        if self.question_open() || popover {
             return glib::Propagation::Proceed;
         }
         if let Some(page) = page {
@@ -445,6 +435,19 @@ impl Window {
             self.go_back();
         }
         glib::Propagation::Stop
+    }
+
+    pub fn question_open(&self) -> bool {
+        let own: &gtk::Window = self.widget.upcast_ref();
+        self.widget.visible_dialog().is_some()
+            || gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                .any(|window| {
+                    window.is_visible()
+                        && window.is_modal()
+                        && window.transient_for().as_ref() == Some(own)
+                })
     }
 
     pub fn open_support(&self) {

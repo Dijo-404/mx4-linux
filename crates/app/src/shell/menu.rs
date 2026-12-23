@@ -5,7 +5,7 @@ use gtk::{gio, glib};
 use crate::route::Route;
 use crate::window::Window;
 
-use super::{Shell, link_to, with_window};
+use super::{Shell, with_window};
 
 const NAME: &str = "Main menu";
 const SECTIONS: [&[(&str, &str)]; 4] = [
@@ -58,7 +58,12 @@ impl Shell {
             Route::Guide,
             Route::Configuration,
         ] {
-            self.add_menu_action(route.page(), link_to(&self.window, route));
+            let open = move |window: &Window| {
+                if !window.question_open() {
+                    window.navigate(route);
+                }
+            };
+            self.add_menu_action(route.page(), with_window(&self.window, open));
         }
         self.add_menu_action("help", with_window(&self.window, Window::open_support));
         self.pause.connect_state_notify(glib::clone!(
