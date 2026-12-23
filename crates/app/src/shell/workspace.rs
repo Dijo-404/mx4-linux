@@ -166,7 +166,7 @@ impl Shell {
             self.window,
             move |split| {
                 if let Some(window) = window.upgrade().filter(|_| !split.shows_sidebar())
-                    && (window.selected_target().is_some() || window.route() == Route::Settings)
+                    && window.panel_open()
                 {
                     window.close_inspector();
                 }
@@ -314,7 +314,7 @@ impl Shell {
 
     pub(super) fn sync_sidebar(&self) {
         if let (Some(workspace), Some(window)) = (self.workspace(), self.window()) {
-            let free = self.wide.get() || window.selected_target().is_none();
+            let free = self.wide.get() || !window.panel_open();
             workspace
                 .sidebar
                 .set_reveal_child(free && !self.narrow.get());

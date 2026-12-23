@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::controller::Message;
 use crate::device_process::{DeviceMessage, Event, Reason};
+use crate::mouse_view::tests::set_animations;
 use crate::testing::{FakeNiri, application, gui, pump, pump_dialog};
 use crate::timer::virtual_time::VirtualTime;
 use crate::widgets::{dropdown_strings, selected};
@@ -497,6 +498,49 @@ mod navigation {
             window.show(scan);
             assert_eq!(press(gdk::Key::_1), glib::Propagation::Proceed);
             assert_eq!(window.route(), Route::Settings);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_settings_shortcut_waits_for_an_open_question() {
+        preview(|test| {
+            let window = &test.window;
+            window.widget.present();
+            window.navigate(Route::Profiles);
+            let press = || ActionGroupExt::activate_action(&window.widget, "application", None);
+            let question = window.ask_to_delete_profile("Work");
+            pump_dialog(&question);
+            press();
+            assert_eq!(window.route(), Route::Profiles);
+            question.force_close();
+            pump(|| window.widget.visible_dialog().is_none());
+            press();
+            assert_eq!(window.route(), Route::Application);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_lowest_window_shows_a_warning_and_the_status_line() {
+        preview(|test| {
+            let window = &test.window;
+            set_animations(false);
+            window.widget.set_default_size(400, 740);
+            window.widget.present();
+            pump(|| window.widget.has_css_class("mx4-compact"));
+            window.set_status("Cancelling… The mouse finishes its current step first.");
+            window.cancel_device.set_visible(true);
+            window.integration_warning.set_title("[!]  Mouse integration is off, but the normal buttons may not be back. Wake or reconnect the mouse, then use Recover.");
+            window.integration_warning.set_revealed(true);
+            pump(|| window.integration_warning.height() > 0);
+            for route in [Route::Home, Route::Buttons, Route::Settings, Route::Guide] {
+                window.navigate(route);
+                let (needed, ..) = window.toasts.measure(gtk::Orientation::Vertical, 400);
+                let (minimum, ..) = window.widget.measure(gtk::Orientation::Vertical, 400);
+                assert!(minimum >= needed, "{route:?} needs {needed} px");
+            }
+            set_animations(true);
         });
     }
 

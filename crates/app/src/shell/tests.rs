@@ -813,6 +813,12 @@ fn an_open_inspector_hides_the_sidebar_unless_the_window_is_wide() {
         assert!(sidebar.reveals_child());
         shell.set_wide(false);
         assert!(!sidebar.reveals_child());
+        window.navigate(Route::Point);
+        assert!(sidebar.reveals_child());
+        window.navigate(Route::Settings);
+        assert!(!sidebar.reveals_child());
+        shell.set_wide(true);
+        assert!(sidebar.reveals_child());
     });
 }
 

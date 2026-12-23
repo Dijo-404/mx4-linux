@@ -113,6 +113,7 @@ impl Window {
             .default_width(1100)
             .default_height(800)
             .width_request(400)
+            .height_request(440)
             .build();
         let (worker, action_worker) = (Worker::new()?, Worker::new()?);
         let window = Rc::new_cyclic(|this: &Weak<Self>| {
@@ -352,6 +353,10 @@ impl Window {
 
     pub fn selected_target(&self) -> Option<Target> {
         self.selected_target.get()
+    }
+
+    pub fn panel_open(&self) -> bool {
+        self.selected_target.get().is_some() || self.route.get() == Route::Settings
     }
 
     pub fn navigate(&self, route: Route) {
