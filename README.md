@@ -29,7 +29,7 @@
 </p>
 
 > [!NOTE]
-> **MX4 Linux is in early development.** Version 0.3 is a complete rewrite in Rust. It passed its first checks on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
+> **MX4 Linux is in early development.** Version 0.3 is a complete rewrite in Rust. It passed its first checks on a real mouse over Bolt before its window was reworked for the release. The final version, Bluetooth, sleep and a reboot are not checked on a mouse yet. See the [validation record](docs/validation.md) and [known issues](#limitations-and-known-issues).
 
 ## Overview
 
@@ -102,9 +102,6 @@ Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an a
 Distribution package names are in the [installation guide](docs/install.md).
 
 ## Installation
-
-> [!IMPORTANT]
-> 0.3 is not released yet, so the command below stops without changing anything. Install 0.2.1 with `curl -fsSL https://raw.githubusercontent.com/Dijo-404/mx4-linux/v0.2.1/install.sh | bash -s -- --ref v0.2.1 --deps --autostart`, or add `--ref main` to the command below to build 0.3 from source.
 
 Install everything with one command:
 

@@ -73,8 +73,6 @@ Before a release:
 
    This creates the tag, and publishes the release only after both files are uploaded.
 
-Do not push the tag before the merge: the installer of 0.2 on `main` picks the newest tag and cannot install 0.3. The new installer downloads the latest release, so between the merge of 0.3.0 and its release new installations stop with a message and change nothing.
-
 To build the same layout locally, run `cargo xtask package DIRECTORY`; with `--bundle` it includes gtk4-layer-shell and the licences, and `cargo xtask check-package DIRECTORY` checks the result. An archive for other systems must be built on Ubuntu 24.04: a build on a newer system can require a newer glibc.
 
 ## Bug reports and hardware validation

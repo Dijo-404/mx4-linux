@@ -90,13 +90,13 @@ Environment: Arch Linux, Niri / Wayland, MX Master 4 on a Bolt receiver.
 
 A code audit on the same day found two user-visible defects in 0.2.0, fixed in 0.2.1. First, the event worker stopped ring haptics for the rest of the session after one failed pulse, including when strength was 0 at the first pulse. Second, a SmartShift write while the wheel free-spun failed readback, which could stop a remembered or profile restore at that step. Simulated tests cover the fixes; they still need a hardware check. Bluetooth, physical DPI, wheel and press-force changes remain unchecked.
 
-## Rust version 0.3.0 · in progress · 2026-12-22
+## Rust version 0.3.0 · 2026-12-23
 
 The results above were made with the Python version and do not carry over: 0.3 has its own HID++ code.
 
 ### Real mouse
 
-MX Master 4 on a Bolt receiver, Arch Linux, Niri.
+MX Master 4 on a Bolt receiver, Arch Linux, Niri, on 2026-12-22. These checks were made before the window was reworked for the release; the final version has not been used with a real mouse yet.
 
 - **Command line:** `devices` and `doctor` print the same as 0.2.1. Nine settings were changed, read back by 0.2.1 and restored. 13 invalid commands were refused with the same messages and changed nothing. Saving, listing and applying a profile passed.
 - **Background and window:** one application and one device process, no measurable CPU time in 40 seconds without the window, 53 MiB of memory together (PSS). The window opened with the live 3D view. After quitting, the buttons were given back and no process stayed.
@@ -108,8 +108,9 @@ MX Master 4 on a Bolt receiver, Arch Linux, Niri.
 
 The tests use a simulated mouse and compare the exchange with recordings of version 0.2.1 and Solaar on a simulated mouse.
 
-Environment of the checks: containers on one Arch Linux computer, without access to its mouse, session bus or Niri. The container checks were made before the parts of the application were merged and have to be repeated for the release.
+Environment of the checks: containers on one Arch Linux computer, without access to its mouse, session bus or Niri. Unless an entry says otherwise, the container checks were made before the parts of the application were merged.
 
+- **Release code, on Arch Linux** (GTK 4.24) and by GitHub on Ubuntu 24.04: formatting, Clippy, 415 tests without a display and all 360 tests of the app crate on a private Broadway display passed.
 - **All parts merged, on Arch Linux** (GTK 4.24): formatting, Clippy, 384 tests without a display, all 317 tests of the app crate on a private Broadway display (136 of them are also among the 384) and the installer tests passed. One of them runs the whole application with a simulated mouse in a real device process. 84 pictures of the pages, dark, light and narrow, equal those of version 0.2.1 except for the file paths on the configuration page.
 - **CI steps on Ubuntu 24.04** (glibc 2.39, GTK 4.14.5, Libadwaita 1.5.0, Rust 1.100.1), run by hand in a container: formatting, Clippy, ShellCheck, launcher and udev rule checks, 264 tests without a display and the installer tests passed. Of the 95 tests of the app crate that include windows, 94 passed; one closed a dialog before Libadwaita 1.5 had shown it and needs to wait first. With that wait all 95 pass, as they do on Arch Linux with GTK 4.24.
 - **Release archive**, built in the same container from a trial merge of all parts: the package check passed. The highest glibc symbol is `GLIBC_2.39`, and the bundled gtk4-layer-shell loads before `libwayland-client`.
@@ -118,7 +119,6 @@ Environment of the checks: containers on one Arch Linux computer, without access
 
 Not checked yet:
 
-- On a real mouse: Bluetooth, Easy-Switch and sleep.
+- On a real mouse: the final version, Bluetooth, Easy-Switch and sleep.
 - Running actions from the ring, focus handling and keyboard input in a real Niri session.
 - The login after a reboot, and the udev rule scripts beyond their dry run.
-- The hosted GitHub workflows and the download from a published release. The archive was served from a local folder.

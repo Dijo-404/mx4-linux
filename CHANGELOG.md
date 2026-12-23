@@ -4,7 +4,9 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
-Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. It was checked on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet.
+## [0.3.0] — 2026-12-23
+
+MX4 Linux rewritten in Rust. Settings, routines and profiles of 0.2 are kept. It passed its first checks on a real mouse over Bolt before its window was reworked for the release. The final version, Bluetooth, sleep and a reboot are not checked on a mouse yet.
 
 ### Added
 
@@ -132,6 +134,7 @@ First public release, in early development. Tested on Arch Linux with Niri / Way
 - Changing SmartShift while the wheel is in free-spin mode reports a readback error, and a remembered or profile restore can stop at that step.
 - Bluetooth, reboot autostart and physical DPI, wheel and press-force changes are not yet checked on hardware. Flow remains deferred.
 
-[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...main
+[Unreleased]: https://github.com/Dijo-404/mx4-linux/compare/v0.3.0...main
+[0.3.0]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/Dijo-404/mx4-linux/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Dijo-404/mx4-linux/releases/tag/v0.2.0
