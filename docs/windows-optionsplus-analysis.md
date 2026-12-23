@@ -241,8 +241,9 @@ and [metadata/offsets](../evidence/windows-optionsplus/download-assistant.json).
 
 ## Implications for this Linux project
 
-1. Retain Solaar's runtime device discovery, waveform validation and feature
-   index lookup. The vendor's software schemas are not replacement HID++ specs.
+1. Keep the runtime device discovery, waveform validation and feature index
+   lookup. Versions before 0.3 took them from Solaar; `crates/device` now does
+   them itself. The vendor's software schemas are not replacement HID++ specs.
 2. The haptic UI can eventually distinguish global strength, event-source
    feedback and power saving where actual device support is established.
 3. Treat two-layer panel behavior as a capability to investigate. Do not invent

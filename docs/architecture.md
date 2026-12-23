@@ -1,6 +1,6 @@
 # Architecture
 
-MX4 Linux is one Rust program that runs as two processes: the window with everything of the desktop, and the device process with everything of the mouse. No Logitech proprietary executable is bundled or executed. Neither Python nor Solaar is used; where the protocol code follows Solaar, the file says so.
+MX4 Linux is one Rust program that runs as two processes: the window with everything of the desktop, and the device process with everything of the mouse. No Logitech proprietary executable is bundled or executed. Python is not used. The HID++ code in `crates/device` is the project's own and replaces Solaar, which versions before 0.3 used; where it follows Solaar, the file says so.
 
 ## Crates and modules
 

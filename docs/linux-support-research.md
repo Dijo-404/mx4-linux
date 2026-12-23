@@ -1,5 +1,7 @@
 # MX Master 4 Linux support research
 
+> This research was made for the versions before 0.3, which used Solaar. Since 0.3, MX4 Linux has its own HID++ code in Rust (`crates/device`) and does not need Solaar. The commands and Python examples below are kept as a record; see the [architecture guide](architecture.md) for the current design.
+
 Checked 2026-10-18 against upstream Solaar commit
 `e7304c4c451cc9bb4f206a914844525e67856a28`. This is source research, not a
 claim that a physical mouse has been tested with this application.

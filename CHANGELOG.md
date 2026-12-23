@@ -17,7 +17,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 ### Changed
 
 - The whole application is one native program. Python, its virtual environment and Solaar are no longer needed.
-- MX4 Linux talks HID++ to the mouse itself. One device process serves settings, battery, Easy-Switch and buttons, and restores the buttons also when the window crashes.
+- MX4 Linux talks HID++ to the mouse with its own Rust code, which replaces Solaar 1.1.20. One device process serves settings, battery, Easy-Switch and buttons, and restores the buttons also when the window crashes.
 - The login service runs two processes instead of three or more, and Niri's event stream is read without a helper process.
 - `install.sh` downloads a ready-made program for x86-64 and verifies its checksum. It replaces an installation of 0.2 with its login service, and a failed update leaves the installed version in place. `--ref main` and checkouts are built with Cargo.
 - `--deps` also installs `wtype`.

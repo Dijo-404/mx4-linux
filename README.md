@@ -33,7 +33,9 @@
 
 ## Overview
 
-MX4 Linux is a GTK 4 / Libadwaita app and CLI for MX Master 4 owners on Linux. It talks HID++ to the mouse directly, reads what the mouse supports and shows only those settings. Its desktop actions target Niri on Wayland. It is one native program written in Rust. It needs no Logitech software, no Solaar and no Python, and sends nothing over the network.
+MX4 Linux is a GTK 4 / Libadwaita app and CLI for MX Master 4 owners on Linux. It reads what the mouse supports and shows only those settings. Its desktop actions target Niri on Wayland. It is one native program written in Rust. It needs no Logitech software and no Python, and sends nothing over the network.
+
+**Its own mouse protocol code.** Versions before 0.3 controlled the mouse through Solaar. Since 0.3, MX4 Linux talks HID++ to the mouse directly with its own Rust code in [`crates/device`](crates/device), so Solaar is no longer needed. Parts of that code follow Solaar's protocol work; see [License](#license) and [Acknowledgements](#acknowledgements).
 
 Press the haptic panel and the **Actions Ring** opens at your pointer. Pick an action to copy, paste, take a screenshot, open a terminal, switch Niri workspaces or run your own **Smart Actions**. You never have to open the settings window.
 
@@ -429,7 +431,7 @@ Shortcuts with Super, media, volume, brightness or Print keys, and Alt+Tab, Alt+
 - [x] Background integration with reconnect recovery and optional login start
 - [x] Niri focus handling and an optional native Wayland keyboard helper
 - [x] Fix the haptic and SmartShift known issues
-- [x] Native Rust program without Python and Solaar
+- [x] Native Rust program without Python, with its own HID++ code instead of Solaar
 - [x] First checks of 0.3 on a real mouse over Bolt
 - [ ] Bluetooth, sleep, reboot and remaining physical setting checks
 - [ ] Compositor adapters beyond Niri

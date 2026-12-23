@@ -84,4 +84,4 @@ With version 0.2, the physical MX Master 4 reached listener-ready with haptic-pa
 
 No automated check simulates a physical panel press. Interactive confirmation remains for hold/release selection with the real mouse, haptic feedback during selection, and unplug/reconnect while holding. Bluetooth has not been exercised. See [validation notes](validation.md).
 
-Implementation sources: [Solaar protocol research](linux-support-research.md), [GTK4 layer-shell API](https://wmww.github.io/gtk4-layer-shell/gtk4-layer-shell-GTK4-Layer-Shell.html), [layer-shell linking requirements](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), and [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC).
+Implementation sources: [protocol research](linux-support-research.md), [GTK4 layer-shell API](https://wmww.github.io/gtk4-layer-shell/gtk4-layer-shell-GTK4-Layer-Shell.html), [layer-shell linking requirements](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), and [Niri IPC](https://github.com/YaLTeR/niri/wiki/IPC).
