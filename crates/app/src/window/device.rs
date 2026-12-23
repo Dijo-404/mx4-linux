@@ -560,9 +560,10 @@ impl Window {
             },
             move |window, result| match result {
                 Ok(switch) => {
-                    if switch.requested {
+                    if switch.requested && window.controller.requested() {
+                        window.resume_hardware(false);
+                    } else if switch.requested {
                         window.replay_suppressed.replace(identity);
-                        window.controller.stop(false);
                     }
                     window.set_status(&switch.message);
                 }

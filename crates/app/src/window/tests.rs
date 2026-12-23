@@ -1258,7 +1258,7 @@ mod hardware {
 
     #[test]
     #[ignore = "needs a display"]
-    fn a_computer_switch_ends_the_integration_only_if_it_was_sent() {
+    fn a_computer_switch_keeps_the_integration_wanted() {
         for (reply, stays) in [
             (Err("Mouse is busy"), true),
             (Ok((false, "Already selected.")), true),
@@ -1282,13 +1282,58 @@ mod hardware {
                 test.settle();
                 let message = reply.map_or_else(|error| error, |(_, message)| message);
                 assert_eq!(test.status(), message);
-                assert_eq!(controller.requested(), stays);
+                assert!(controller.requested() && !window.suppresses(UNIT));
                 assert_eq!(controller.starting(), stays);
-                assert_eq!(window.suppresses(UNIT), !stays);
-                assert!(!controller.reconnect_scheduled());
+                assert_eq!(controller.reconnect_scheduled(), !stays);
                 assert_eq!(window.current().unwrap().easy_switch.current, Some(0));
             });
         }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn the_integration_resumes_when_the_mouse_returns_from_another_computer() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            test.listen();
+            window.request_host_switch(1);
+            test.stopped(Some(true));
+            test.settle();
+            let mut away = test.mouse.simulate(&json!({"op": "scan"})).unwrap();
+            away["devices"][0]["online"] = json!(false);
+            test.mouse
+                .script(move |request| (request["op"] == "scan").then(|| Ok(away.clone())));
+            test.sent();
+            for _ in 0..3 {
+                test.time.advance(5 * SECOND);
+                test.settle();
+            }
+            assert!(window.awake().is_none() && test.mouse.count("scan") > 1);
+            assert_eq!(
+                (test.mouse.count("recover"), test.mouse.count("write")),
+                (0, 0)
+            );
+            assert!(test.sent().is_empty() && !controller.session.running());
+
+            test.mouse.script(|_| None);
+            test.time.advance(30 * SECOND);
+            test.settle();
+            test.confirm_listening();
+            assert_eq!(test.mouse.count("switch_host"), 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_computer_switch_without_the_integration_starts_nothing() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            window.request_host_switch(1);
+            test.settle();
+            assert_eq!(test.mouse.count("switch_host"), 1);
+            assert!(window.suppresses(UNIT));
+            assert!(!controller.requested() && !controller.reconnect_scheduled());
+        });
     }
 
     #[test]
