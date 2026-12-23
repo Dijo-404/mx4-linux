@@ -34,7 +34,7 @@ use crate::setup_cli::setup_command;
 use crate::shell::{Shell, ShellParts};
 use crate::timer::{self, Timer};
 use crate::utility_windows::UtilityWindows;
-use crate::widgets::{button, copy_button};
+use crate::widgets::{button, copy_button, toast};
 
 use device::text_row;
 pub use jobs::Job;
@@ -453,12 +453,7 @@ impl Window {
     }
 
     pub(super) fn toast(&self, text: &str) {
-        let toast = adw::Toast::builder()
-            .use_markup(false)
-            .title(text)
-            .timeout(2)
-            .build();
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(toast(text));
     }
 
     fn add_desktop_controls(&self) {

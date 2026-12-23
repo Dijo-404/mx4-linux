@@ -211,8 +211,6 @@ fn application_row(picker: &gtk::Box, notice: &gtk::Label) -> adw::PreferencesRo
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
-        .margin_start(4)
-        .margin_end(4)
         .margin_top(12)
         .margin_bottom(12)
         .build();

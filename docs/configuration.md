@@ -12,7 +12,7 @@ mx4-linux actions validate desktop.json
 mx4-linux actions import desktop.json
 ```
 
-`validate` checks without saving or executing. `import` validates then replaces the saved document. Disable and re-enable mouse integration after importing changed button bindings while the GUI is running. Saving button/ring assignments in the GUI keeps mouse integration running and updates its assignments. Local preferences, including Adapt to App, reconcile future assignments without stopping an open invocation.
+`validate` checks without saving or executing. `import` validates then replaces the saved document. Disable and re-enable mouse integration after importing changed button bindings while the GUI is running. Saving button/ring assignments in the GUI keeps mouse integration running and updates its assignments. Local preferences, including Adapt to the app, reconcile future assignments without stopping an open invocation.
 
 The required top-level fields are `version`, `ring`, `actions`, `button_bindings`, `ring_button` and `haptic_feedback`. Additional fields described below are optional. Unknown fields are rejected. The file and its serialized configuration are limited to 1 MiB.
 

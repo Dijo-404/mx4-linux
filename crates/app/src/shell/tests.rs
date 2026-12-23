@@ -71,6 +71,12 @@ fn click(root: &impl IsA<gtk::Widget>, text: &str) {
     button.unwrap_or_else(|| panic!("{text}")).emit_clicked();
 }
 
+fn editor() -> Option<gtk::Window> {
+    let windows = gtk::Window::list_toplevels().into_iter();
+    let mut windows = windows.filter_map(|widget| widget.downcast::<gtk::Window>().ok());
+    windows.find(|window| window.is_visible() && window.has_css_class("mx4-editor"))
+}
+
 fn copied_text(window: &Window) -> String {
     let content = window.widget.clipboard().content().unwrap();
     content.value(glib::Type::STRING).unwrap().get().unwrap()
@@ -729,6 +735,7 @@ fn identifiers_and_locations_can_be_copied() {
         );
         assert_eq!(copied[1], window.profiles.path.display().to_string());
         assert!(copied.len() == 3 && copied[2].ends_with("remembered.json"));
+        assert!(texts(&window.widget).contains(&"Copied".to_owned()));
     });
 }
 
@@ -879,7 +886,7 @@ fn links_navigate_by_their_whole_row() {
         window.navigate(Route::Application);
         let page = shell.stack.visible_child().unwrap();
         let rows = all::<adw::ActionRow>(&page).into_iter();
-        let mut rows = rows.filter(|row| row.title() == "Learn your mouse" && row.is_activatable());
+        let mut rows = rows.filter(|row| row.title() == "Feature guide" && row.is_activatable());
         adw::prelude::ActionRowExt::activate(&rows.next().unwrap());
         assert_eq!(window.route(), Route::Guide);
         let guide = shell.stack.visible_child().unwrap();
@@ -889,6 +896,10 @@ fn links_navigate_by_their_whole_row() {
         assert!(texts(&first).contains(&"Make each button yours".to_owned()));
         first.emit_clicked();
         assert_eq!(window.route(), Route::Buttons);
+        let ring = links.last().unwrap();
+        assert!(texts(&ring).contains(&"[+]".to_owned()));
+        ring.emit_clicked();
+        assert_eq!(window.route(), Route::Ring);
     });
 }
 
@@ -949,17 +960,16 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
 #[ignore = "needs a display"]
 fn links_to_the_ring_open_its_page_and_not_the_editor() {
     preview(|window, shell| {
-        let editors = || {
-            let windows = gtk::Window::list_toplevels().into_iter();
-            let windows = windows.filter_map(|w| w.downcast::<gtk::Window>().ok());
-            let own = window.widget.upcast_ref::<gtk::Window>();
-            windows.filter(|w| w.is_visible() && w != own).count()
-        };
         window.navigate(Route::Haptics);
         let body = shell.workspace().unwrap().inspectors.targets[&Target::Haptics].clone();
-        click(&body, "Open Actions Ring");
-        assert_eq!((window.route(), editors()), (Route::Ring, 0));
-        click(&shell.actions_box, "Edit actions");
-        assert_eq!(editors(), 1);
+        click(&body, "Go to Actions Ring");
+        assert_eq!((window.route(), editor()), (Route::Ring, None));
+        for (button, tab) in [("Edit ring", "ring"), ("Edit routines", "actions")] {
+            click(&shell.actions_box, button);
+            let editor = editor().unwrap();
+            let shown = all::<gtk::Stack>(&editor)[0].visible_child_name().unwrap();
+            assert_eq!(shown, tab, "{button}");
+            editor.close();
+        }
     });
 }

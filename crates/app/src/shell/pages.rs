@@ -106,7 +106,7 @@ pub(super) fn application(
         PreferenceRow::switch(window, &row, read, change)
     };
     let adapt = switch(
-        "Adapt to App",
+        "Adapt to the app",
         "Use an app's own ring and button shortcuts while you work in it.",
         adapt_to_app,
         Preference::AdaptToApp,
@@ -128,7 +128,7 @@ pub(super) fn application(
         link_to(window, Route::Guide),
     );
     let support = link_row(
-        "Project support",
+        "Help on GitHub",
         "Opens the setup instructions in your browser.",
         with_window(window, Window::open_support),
     );
@@ -224,7 +224,7 @@ pub(super) fn guide(window: &Weak<Window>) -> gtk::ScrolledWindow {
             Route::EasySwitch,
         ),
         (
-            "[5]",
+            "[+]",
             "Actions Ring and Smart Actions",
             "Put your actions on the ring and build routines of several steps.",
             Route::Ring,

@@ -102,7 +102,7 @@ impl Target {
             Self::Wheel => "Scroll wheel",
             Self::Thumb => "Thumb wheel",
             Self::Pointer => "Pointer speed",
-            Self::Pressure => "Button press sensitivity",
+            Self::Pressure => "Press sensitivity",
             Self::Haptics => "Haptic feedback",
             Self::Hosts => "Easy-Switch",
         }
