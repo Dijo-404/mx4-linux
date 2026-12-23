@@ -12,7 +12,6 @@ use super::{Job, Window};
 impl Window {
     pub(super) fn add_profiles(&self) {
         clear(&self.shell.profile_controls);
-        self.profile_name.take();
         if self.awake().is_none() {
             self.shell.profile_controls.append(&self.wake_notice());
             return;
@@ -92,8 +91,8 @@ impl Window {
 
     fn delete_profile(&self, name: String) {
         let store = self.profiles.clone();
-        self.job(
-            Job::files("Deleting profile…"),
+        self.save(
+            "Deleting profile…",
             move || store.delete(&name),
             |window, result| window.profiles_changed(result, "Profile deleted."),
         );
@@ -165,6 +164,8 @@ impl Window {
             entry,
             move |_| window.save_profile(&entry.text())
         ));
+        let typed = self.profile_name.take().map(|entry| entry.text());
+        entry.set_text(&typed.unwrap_or_default());
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         controls.append(&entry);
         controls.append(&save);
@@ -181,7 +182,12 @@ impl Window {
         self.job(
             Job::device("Saving profile…"),
             move || store.save(&name, &device.unit),
-            |window, result| window.profiles_changed(result, "Profile saved."),
+            |window, result| {
+                if result.is_ok() {
+                    window.profile_name.take();
+                }
+                window.profiles_changed(result, "Profile saved.");
+            },
         );
     }
 

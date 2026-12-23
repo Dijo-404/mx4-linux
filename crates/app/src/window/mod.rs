@@ -607,11 +607,7 @@ impl Window {
             Ok(_) => window.local_config_finished("Local preference saved."),
             Err(error) => window.local_config_finished(&error.to_string()),
         };
-        if self.occupied() {
-            self.background(work, done);
-        } else {
-            self.job(Job::files("Saving local preference…"), work, done);
-        }
+        self.save("Saving…", work, done);
     }
 
     fn report_missing_config(&self) {
@@ -784,6 +780,9 @@ impl Host for Window {
     fn show_scan(&self, scan: Scan, selected: Option<&str>) {
         if let Some(id) = selected {
             self.selected_id.replace(Some(id.to_owned()));
+        }
+        if self.unsaved_draft() && self.keep_page(&scan, selected) {
+            return;
         }
         self.show(scan);
     }

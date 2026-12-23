@@ -108,6 +108,19 @@ impl Window {
         self.reload_with(Some(message), READING, false);
     }
 
+    pub(super) fn save<T: Send + 'static>(
+        &self,
+        message: &str,
+        work: impl FnOnce() -> Result<T> + Send + 'static,
+        done: impl FnOnce(&Self, Result<T>) + 'static,
+    ) {
+        if self.occupied() {
+            self.background(work, done);
+        } else {
+            self.job(Job::files(message), work, done);
+        }
+    }
+
     pub fn background<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> Result<T> + Send + 'static,

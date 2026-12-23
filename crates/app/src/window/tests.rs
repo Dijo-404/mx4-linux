@@ -997,6 +997,63 @@ mod changes {
         });
     }
 
+    fn save_profile(test: &Fixture, name: &str) {
+        let entry = test.window.profile_name.borrow().clone().unwrap();
+        entry.set_text(name);
+        entry.emit_activate();
+        test.settle();
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_profile_deleted_during_a_device_job_is_deleted_after_it() {
+        preview(|test| {
+            let window = &test.window;
+            save_profile(test, "Work");
+            let question = window.ask_to_delete_profile("Work");
+            let gate = test.mouse.block("write");
+            test.change("dpi", 1600, None);
+            question.emit_by_name::<()>("response", &[&"confirm"]);
+            assert!(window.profiles.read().unwrap().contains_key("Work"));
+            drop(gate);
+            test.settle();
+            pump(|| test.status() == "Profile deleted.");
+            assert!(window.profiles.read().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_typed_profile_name_stays_until_it_is_saved() {
+        preview(|test| {
+            let window = &test.window;
+            let typed = || window.profile_name.borrow().clone().unwrap().text();
+            save_profile(test, "Work");
+            assert_eq!(typed(), "");
+            window
+                .profile_name
+                .borrow()
+                .clone()
+                .unwrap()
+                .set_text("Home");
+            let question = window.ask_to_delete_profile("Work");
+            question.emit_by_name::<()>("response", &[&"confirm"]);
+            test.settle();
+            assert!(window.profiles.read().unwrap().is_empty());
+            assert_eq!(typed(), "Home");
+            let mut buttons = Vec::<gtk::Button>::new();
+            collect(window.shell.profile_controls.upcast_ref(), &mut buttons);
+            assert!(buttons[0].get_sensitive());
+
+            let mut scan = test.mouse.scan();
+            scan.devices[0].unit.online = false;
+            window.show(scan);
+            assert!(!window.unsaved_draft());
+            window.show(test.mouse.scan());
+            assert_eq!(typed(), "Home");
+        });
+    }
+
     #[test]
     #[ignore = "needs a display"]
     fn the_preview_remembers_and_saves_only_in_its_own_files() {
@@ -1574,6 +1631,58 @@ mod reconnecting {
             assert_eq!(controller.message(), "scan failed");
             assert_eq!(test.status(), "scan failed");
         });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_reconnect_by_itself_keeps_an_unapplied_draft() {
+        for draft in DRAFTS {
+            real(move |test| {
+                let (window, controller) = (&test.window, &test.window.controller);
+                test.present_without_resync();
+                test.listen();
+                draft(test);
+                let range = test.range("haptic-level");
+                let typed = || {
+                    let name = window.profile_name.borrow().clone().unwrap();
+                    (test.range("haptic-level").text(), name.text())
+                };
+                let before = typed();
+                test.mouse.set("dpi", json!(1600), None);
+                test.stopped(None);
+
+                let mouse = test.mouse.clone();
+                let mut online = false;
+                test.mouse.script(move |request| {
+                    let mut request = request.clone();
+                    if request["op"] != "scan" {
+                        request["device_id"] = json!("demo");
+                        return Some(mouse.simulate(&request));
+                    }
+                    let mut scan = mouse.simulate(&request).unwrap();
+                    scan["devices"][0]["id"] = json!("moved");
+                    scan["devices"][0]["online"] = json!(online);
+                    online = true;
+                    Some(Ok(scan))
+                });
+                assert!(controller.reconnect_now());
+                test.settle();
+                assert_eq!(
+                    (test.range("haptic-level"), typed()),
+                    (range.clone(), before.clone())
+                );
+
+                assert!(controller.reconnect_now());
+                test.settle();
+                test.confirm_listening();
+                assert_eq!((test.range("haptic-level"), typed()), (range, before));
+                assert_eq!(window.current().unwrap().unit.id, "moved");
+                assert_eq!(window.selected_id().unwrap(), "moved");
+                assert_eq!(test.setting("dpi").value, 1600);
+                assert_eq!(selected(&test.dropdown("dpi", None)), Some(3));
+                test.mouse.script(|_| None);
+            });
+        }
     }
 }
 

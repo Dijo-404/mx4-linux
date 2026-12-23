@@ -485,14 +485,18 @@ impl Window {
 
     pub(super) fn range_draft(&self) -> bool {
         let widgets = self.setting_widgets.borrow();
-        widgets.iter().any(|((name, key), control)| {
-            let value = self.confirmed_value(name, *key);
-            let value = value.and_then(|value| value.as_i64());
-            let draft = control.draft.as_ref();
-            draft
-                .zip(value)
-                .is_some_and(|(spin, value)| spin.text() != value.to_string())
-        })
+        widgets.keys().any(|(name, key)| self.drafted(name, *key))
+    }
+
+    pub(super) fn drafted(&self, name: &str, key: Option<u16>) -> bool {
+        let widgets = self.setting_widgets.borrow();
+        let control = widgets.get(&(name.to_owned(), key));
+        let value = self.confirmed_value(name, key);
+        let value = value.and_then(|value| value.as_i64());
+        let draft = control.and_then(|control| control.draft.as_ref());
+        draft
+            .zip(value)
+            .is_some_and(|(spin, value)| spin.text() != value.to_string())
     }
 }
 

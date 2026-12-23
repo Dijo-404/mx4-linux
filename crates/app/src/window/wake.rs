@@ -7,7 +7,7 @@ use gtk::prelude::*;
 use mx4_core::profiles::lost_settings;
 use serde_json::Value;
 
-use crate::backend::{Battery, Device};
+use crate::backend::{Battery, Device, Scan};
 use crate::timer;
 
 use super::device::connection;
@@ -116,7 +116,26 @@ impl Window {
     pub(super) fn unsaved_draft(&self) -> bool {
         let profile_name = self.profile_name.borrow().clone();
         self.widget.is_visible()
-            && (self.range_draft() || profile_name.is_some_and(|entry| !entry.text().is_empty()))
+            && (self.range_draft()
+                || profile_name
+                    .is_some_and(|entry| entry.root().is_some() && !entry.text().is_empty()))
+    }
+
+    pub(super) fn keep_page(&self, scan: &Scan, selected: Option<&str>) -> bool {
+        let Some(id) = selected else { return true };
+        let live = scan.devices.iter().find(|device| device.unit.id == id);
+        let shown = self
+            .awake()
+            .and_then(|device| device.unit.stable_id.clone());
+        let Some(live) = live.filter(|live| live.unit.stable_id == shown) else {
+            return false;
+        };
+        self.update_current(|device| {
+            device.unit.id.clone_from(&live.unit.id);
+            device.path.clone_from(&live.path);
+        });
+        self.show_values(live);
+        true
     }
 
     pub(super) fn watch_battery(&self) {
@@ -246,6 +265,9 @@ impl Window {
     fn show_values(&self, live: &Device) {
         let keys: Vec<_> = self.setting_widgets.borrow().keys().cloned().collect();
         for (name, key) in keys {
+            if self.drafted(&name, key) {
+                continue;
+            }
             let value = live.setting(&name).map(|setting| match key {
                 Some(key) => setting.value[key.to_string()].clone(),
                 None => setting.value.clone(),
