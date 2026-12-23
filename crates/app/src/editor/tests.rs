@@ -810,7 +810,7 @@ fn an_application_is_edited_without_touching_the_others() {
         assert_eq!(Some(editor.button(83).selected() as usize), {
             editor.position("paste").map(|index| index + 2)
         });
-        assert_eq!(ring.groups[3].0.subtitle(), "Opens 1 actions");
+        assert_eq!(ring.groups[3].0.subtitle(), "Opens 1 action");
         assert!(!editor.dirty());
 
         editor.choose(&ring.positions[0].dropdown, 0, "copy");

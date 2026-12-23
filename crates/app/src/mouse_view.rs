@@ -38,7 +38,7 @@ const fn button(cid: u16, anchor: &'static str, x: f64, y: f64) -> Button {
 pub const BUTTONS: [Button; 6] = [
     button(82, "main_wheel", 45.0, -20.0),
     button(83, "back_button", 10.0, 60.0),
-    button(86, "forward_button", -110.0, -8.0),
+    button(86, "forward_button", -110.0, -20.0),
     button(195, "extra_thumb_button", -25.0, -42.0),
     button(196, "wheel_mode", 55.0, 10.0),
     button(416, "haptic_panel", -65.0, 45.0),

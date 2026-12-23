@@ -10,7 +10,7 @@ use mx4_core::config::{
 
 use crate::applications::Application;
 use crate::ring_preview::RingPreview;
-use crate::widgets::{bounded_dropdown, label, select, selected};
+use crate::widgets::{bounded_dropdown, counted, label, select, selected};
 
 use super::{Choice, Editor, Lists, page, show_alert};
 
@@ -198,7 +198,7 @@ impl RingPage {
         row.set_subtitle(&if children.is_empty() {
             "No group · runs its own action".to_owned()
         } else {
-            format!("Opens {} actions", children.len())
+            format!("Opens {}", counted(children.len(), "action"))
         });
         for (child, choice) in choices.iter().enumerate() {
             let routine = children.get(child).copied().flatten();

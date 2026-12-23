@@ -8,7 +8,7 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 
 ### Added
 
-- A main menu (`F10`) with every page, **Pause mouse animation**, help and **Quit MX4 Linux**. `Ctrl+,` opens **App settings**, and `Alt+1` to `Alt+5` open the mouse pages.
+- A main menu (`F10`) with the pages that do not belong to the mouse, **Pause mouse animation**, help and **Quit MX4 Linux**. `Ctrl+,` opens **App settings**, and `Alt+1` to `Alt+5` open the mouse pages.
 - The **Mouse profiles** page lists the saved profiles, each with **Apply** and **Delete**.
 - The **Actions Ring** page shows the commands that allow typing and system keys while they are still needed, with a **Copy** button.
 - The button and haptics panels say when mouse integration is off and offer to enable it.
