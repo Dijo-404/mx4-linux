@@ -1,6 +1,6 @@
-# Local catalog utilities
+# Local utilities
 
-These are operating Linux counterparts to the reference catalog. Catalog creation, validation, import and dry-run do not read the clipboard or clock, create input devices, show utility windows, play sound or change preferences. The catalog's optional availability hints are separate from executable action documents. Input helpers, application key bindings, Wayland services and audio output can still fail at execution.
+Validation, import and dry-run do not read the clipboard or clock, create input devices, show utility windows, play sound or change preferences. Input helpers, application key bindings, Wayland services and audio output can still fail at execution.
 
 ## Finite steps
 
@@ -30,7 +30,7 @@ Profile switching and Adapt to the app require the native controller. A standalo
 
 With Adapt enabled, an exact originating app profile can become active even if no exact override was previously selected. A General profile is selectable only while no active exact override hides it. With Adapt disabled, only General profiles can be selected. Actual focused app/window identity is retained for safety and action conditions. The selected action and target remain pinned; changes affect future assignments through the worker's configure/ACK mechanism, without stopping integration or cancelling the requesting routine.
 
-Stopwatch is a small local native window with Start/Pause and Reset. It uses monotonic time and pauses when hidden or closed. Its update source is removed on hide, close and controller shutdown. Tap Tempo is a local BPM counterpart, calculated from the last eight taps; a pause longer than three seconds starts a new measurement. It is not a metronome. The system bell is a request to the desktop; the app never claims that a sound was audible. Play local sound launches literal `pw-play -- /absolute/file`; completion means the process was launched, not confirmed audio playback.
+Stopwatch is a small local native window with Start/Pause and Reset. It uses monotonic time and pauses when hidden or closed. Its update source is removed on hide, close and controller shutdown. Tap Tempo is a local BPM counterpart, calculated from the last eight taps; a pause longer than three seconds starts a new measurement. It is not a metronome. The system bell is a request to the desktop; the app never claims that a sound was audible.
 
 ## Session-only Multi-toggle
 

@@ -394,6 +394,7 @@ impl Controller {
     fn stop_ring_context(&self) {
         self.ring.observer_token.renew();
         self.ring.observer.take();
+        self.settle_focus();
     }
 }
 

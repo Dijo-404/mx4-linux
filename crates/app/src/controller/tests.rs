@@ -546,6 +546,51 @@ fn any_other_window_closes_the_ring_and_no_window_does_not() {
     });
 }
 
+#[test]
+fn a_window_that_closed_under_the_ring_no_longer_decides_the_assignments() {
+    listening(|test| {
+        test.focus_on(7, "editor");
+        let editor = Some(window(7, "editor"));
+        for returns in [true, false] {
+            test.show_ring();
+            test.focus(ContextEvent::Focus(None));
+            test.controller.dismiss_ring();
+            test.controller.dismissed();
+            assert_eq!(*test.controller.focus.context.borrow(), editor);
+            if returns {
+                test.focus(ContextEvent::Focus(editor.clone()));
+            }
+            test.time.advance(Duration::from_secs(1));
+            let expected = editor.clone().filter(|_| returns);
+            assert_eq!(*test.controller.focus.context.borrow(), expected);
+        }
+    });
+}
+
+#[test]
+fn a_button_types_nothing_into_the_open_ring() {
+    configured(|test| {
+        test.edit(|config| {
+            let profiles = config.assignment_profiles.as_mut().unwrap();
+            let bindings = &mut profiles["general"].button_bindings;
+            bindings.insert(BACK, "undo".to_owned());
+            config.actions["undo"].steps = vec![Step::Text {
+                text: "1".to_owned(),
+            }];
+        });
+        test.controller.reload_config();
+        test.niri.focus(None);
+        test.listen();
+        test.show_ring();
+        test.event(press(BACK));
+        assert!(test.controller.message().contains("Close the Actions Ring"));
+        assert!(!test.controller.action_busy() && test.ring.visible());
+        test.event(press(MIDDLE));
+        test.settle(|| !test.controller.action_busy());
+        assert_eq!(test.launched(), ["copy"]);
+    });
+}
+
 fn two_applications(trigger: Option<u16>) -> Config {
     let mut config = document();
     let mut a = profile("editor", &config, &[]);

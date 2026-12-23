@@ -82,6 +82,10 @@ impl Controller {
                 return;
             }
         };
+        if request.binding && self.ring_visible() && steps_send_input(selection.steps()) {
+            self.notify("Close the Actions Ring first. It would receive the keys of this button.");
+            return;
+        }
         let (cancel, dispatch) = (Flag::default(), self.running.dispatch.flag());
         self.running.busy.set(true);
         self.running.cancel.replace(cancel.clone());

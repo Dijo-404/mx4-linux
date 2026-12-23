@@ -15,12 +15,14 @@ use crate::timer::{self, Timer};
 use super::{Controller, Message, Request};
 
 const PRESS_WAITS: Duration = Duration::from_secs(2);
+const FOCUS_RETURNS: Duration = Duration::from_millis(500);
 const RESTART_DELAYS: [u64; 5] = [1, 2, 5, 10, 30];
 
 #[derive(Default)]
 pub(super) struct Focus {
     pub context: RefCell<Option<FocusedWindow>>,
     pub available: Cell<Option<bool>>,
+    pub lost_under_ring: Cell<bool>,
     pub observer: RefCell<Option<FocusObserver>>,
     pub restart: Timer,
     pub attempt: Cell<usize>,
@@ -233,8 +235,12 @@ impl Controller {
                 None
             }
             // Niri reports no focused window while the ring, a layer surface, has the keyboard.
-            ContextEvent::Focus(None) if self.ring.opening.get() || self.ring_visible() => return,
+            ContextEvent::Focus(None) if self.ring.opening.get() || self.ring_visible() => {
+                self.focus.lost_under_ring.set(true);
+                return;
+            }
             ContextEvent::Focus(context) => {
+                self.focus.lost_under_ring.set(false);
                 self.focus.available.set(Some(true));
                 self.focus.attempt.set(0);
                 if context == *self.focus.context.borrow() {
@@ -249,6 +255,24 @@ impl Controller {
         self.focus.context.replace(context);
         self.focus.revision.renew();
         self.configure_context();
+    }
+
+    pub(super) fn settle_focus(&self) {
+        if !self.focus.lost_under_ring.get() {
+            return;
+        }
+        timer::after(
+            FOCUS_RETURNS,
+            glib::clone!(
+                #[weak(rename_to = controller)]
+                self,
+                move || {
+                    if controller.focus.lost_under_ring.get() {
+                        controller.focus_event(ContextEvent::Focus(None));
+                    }
+                }
+            ),
+        );
     }
 
     pub(super) fn configure_context(&self) {
@@ -312,6 +336,7 @@ impl Controller {
         self.focus.revision.renew();
         self.focus.pending.take();
         self.focus.pending_press.take();
+        self.focus.lost_under_ring.set(false);
         self.focus.restart.cancel();
         self.focus.observer.take();
     }

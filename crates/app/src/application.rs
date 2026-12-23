@@ -117,7 +117,9 @@ impl Instance {
             if over || window.widget.is_visible() || window.controller.integration_active() {
                 return ControlFlow::Break(());
             }
-            if window.busy() || window.controller.ring_in_use() {
+            let windows = window.widget.application().map(|app| app.windows());
+            let shown = windows.is_some_and(|all| all.iter().any(|other| other.is_visible()));
+            if shown || window.busy() || window.controller.ring_in_use() {
                 return ControlFlow::Continue(());
             }
             window.request_quit(false);
@@ -267,6 +269,8 @@ fn install_icon() -> Option<TempDir> {
 mod tests {
     use std::time::Instant;
 
+    use mx4_core::config::LocalStep;
+
     use super::*;
     use crate::testing::{application, gui, pump};
 
@@ -321,6 +325,32 @@ mod tests {
                 window.request_quit(true);
             });
         }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_ring_only_instance_waits_for_its_stopwatch() {
+        gui(|| {
+            let application = application();
+            let instance = Instance::new(true);
+            let ring = Options {
+                ring: true,
+                preview: true,
+                ..Options::default()
+            };
+            instance.open(&application, ring).unwrap();
+            let window = instance.window().unwrap();
+            pump(|| window.controller.ring_visible());
+            window.show_utility(&LocalStep::Stopwatch).unwrap();
+            instance.open(&application, ring).unwrap();
+            pump(|| !window.controller.ring_in_use());
+            let closed = Instant::now();
+            pump(|| closed.elapsed() > Duration::from_millis(1200));
+            assert!(!window.is_closed());
+            let stopwatch = application.windows().into_iter().find(|w| w.is_visible());
+            stopwatch.unwrap().close();
+            pump(|| window.is_closed());
+        });
     }
 
     #[test]

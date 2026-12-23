@@ -4,6 +4,12 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+### Fixed
+
+- A mouse button that types or sends a shortcut does nothing while the Actions Ring is open and says why. Before, the ring received the keys and could run an action you did not choose. Buttons that open applications still work.
+- If the window under the ring closes, or you switch to an empty workspace, its application no longer decides what the mouse buttons do.
+- A stopwatch or tap tempo window opened by `mx4-linux ring` stays open when MX4 Linux was not running before.
+
 ## [0.3.1] — 2026-12-23
 
 The Actions Ring shows the logos of your applications. This version was used on a real mouse over Bolt; Bluetooth, sleep and a reboot are not checked yet.

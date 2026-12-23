@@ -213,7 +213,7 @@ The installer puts `mx4-linux` in `~/.local/bin`. In a checkout, `cargo run --re
 | `mx4-linux profile list` | List saved hardware profiles. |
 | `mx4-linux profile save NAME [--device DEVICE]` | Save the selected mouse's current settings. |
 | `mx4-linux profile apply NAME [--device DEVICE]` | Check and apply a profile. |
-| `mx4-linux ring [--preview]` | Show the ring. `--preview` runs nothing; an open control panel shows the chosen steps under **Mouse integration** on Home. Use `actions run ID --dry-run` to print steps. Without a running instance, the process exits when the ring closes unless integration resumes. |
+| `mx4-linux ring [--preview]` | Show the ring. `--preview` runs nothing; an open control panel shows the chosen steps under **Mouse integration** on Home. Use `actions run ID --dry-run` to print steps. Without a running instance, the process exits when the ring and any stopwatch or tap tempo window are closed, unless integration resumes. |
 | `mx4-linux actions list` / `actions show [ID]` | List routines, or print one routine or the whole desktop configuration. |
 | `mx4-linux actions run ID [--dry-run]` | Run a routine, or check it and print its steps. |
 | `mx4-linux actions validate FILE` / `actions import FILE` | Check or save a complete desktop configuration. |
