@@ -1198,7 +1198,7 @@ impl MouseView {
             let ay = bounds.y + anchor.normalized[1] * size;
             button.set_size_request(-1, -1);
             let natural = f64::from(button.measure(gtk::Orientation::Horizontal, -1).1);
-            let bw = natural.max(72.0).min(230.0_f64.min(width - 12.0));
+            let bw = natural.max(72.0).min(width - 12.0);
             button.set_size_request(bw as i32, -1);
             let (minimum, natural, ..) = button.measure(gtk::Orientation::Vertical, bw as i32);
             let bh = minimum.max(natural).max(40);
