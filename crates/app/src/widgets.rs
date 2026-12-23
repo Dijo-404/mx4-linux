@@ -243,7 +243,7 @@ pub fn link_row(title: &str, subtitle: &str, activated: impl Fn() + 'static) -> 
 }
 
 fn arrow() -> gtk::Label {
-    let arrow = label("->", Some("mx4-nav-marker"));
+    let arrow = label("→", Some("mx4-nav-marker"));
     arrow.add_css_class("mx4-arrow");
     arrow
 }
