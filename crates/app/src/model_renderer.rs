@@ -713,8 +713,6 @@ mod imp {
             area.set_hexpand(true);
             area.set_vexpand(true);
             area.set_can_target(false);
-            area.set_required_version(3, 3);
-            area.set_allowed_apis(gdk::GLAPI::GL);
             area.set_has_depth_buffer(true);
             area.set_auto_render(false);
         }
@@ -753,6 +751,25 @@ mod imp {
     }
 
     impl GLAreaImpl for ModelRenderer {
+        // The default of gtk4-rs 0.11 leaks the context, with all that OpenGL keeps for it.
+        fn create_context(&self) -> Option<gdk::GLContext> {
+            let area = self.obj();
+            let create = |surface: gdk::Surface| {
+                let context = surface.create_gl_context()?;
+                context.set_allowed_apis(gdk::GLAPI::GL);
+                context.set_required_version(3, 3);
+                context.realize()?;
+                Ok(context)
+            };
+            match create(area.native()?.surface()?) {
+                Ok(context) => Some(context),
+                Err(error) => {
+                    area.set_error(Some(&error));
+                    None
+                }
+            }
+        }
+
         fn render(&self, _context: &gdk::GLContext) -> glib::Propagation {
             if self.disposed.get() || self.failure.borrow().is_some() {
                 return glib::Propagation::Proceed;
@@ -973,6 +990,26 @@ mod tests {
 
     fn texture_count() -> usize {
         TEXTURES.with_borrow(|textures| textures.uploaded.len())
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn each_context_is_gone_once_its_window_is_unrealized() {
+        gui(|| {
+            let Some((renderer, window)) = shown(500, 420) else {
+                return;
+            };
+            for _ in 0..3 {
+                let context = renderer.context().unwrap().downgrade();
+                window.set_visible(false);
+                WidgetExt::unrealize(&window);
+                assert!(context.upgrade().is_none() && texture_count() == 0);
+                window.present();
+                pump(|| renderer.ready());
+            }
+            assert!(texture_count() > 0);
+            window.destroy();
+        });
     }
 
     #[test]

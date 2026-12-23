@@ -500,7 +500,7 @@ Follow the private contact guidance in [SECURITY.md](SECURITY.md) before sharing
 
 ## License
 
-Released under [GPL-3.0-or-later](LICENSE). Parts of the mouse protocol follow Solaar, which is GPL-2.0-or-later. Releases include gtk4-layer-shell (MIT), JetBrains Mono (OFL) and the licences of all compiled crates in `licenses/` and `fonts/`; the optional wtype helper is MIT.
+Released under [GPL-3.0-or-later](LICENSE). Parts of the mouse protocol follow Solaar, which is GPL-2.0-or-later. Releases include gtk4-layer-shell (MIT), JetBrains Mono (OFL) and the licences of all compiled crates in `licenses/`; the optional wtype helper is MIT.
 
 ## Acknowledgements
 

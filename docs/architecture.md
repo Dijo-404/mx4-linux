@@ -106,6 +106,8 @@ Every file the program needs, including the 3D model, pictures, style sheets, fo
 
 The systemd unit runs `mx4-linux gui --background`; the device process belongs to the same service. `KillMode=process` leaves applications alone that Smart Actions opened, and the device process ends because its input closes.
 
+Closing the window while mouse integration runs hides and unrealizes it, which frees its renderer and the OpenGL context of the 3D view. Two short passes, three and six seconds later, make the graphics driver and the C library return what they kept; nothing runs after that. The widgets stay, so drafts and the open page survive. `ModelRenderer` creates its OpenGL context itself because the default of gtk4-rs 0.11 never frees it.
+
 CI lints and tests on Ubuntu 24.04, the oldest supported system, including the window tests on a private Broadway display and the installer tests in a throwaway home. The release workflow builds the archive there after CI passes, checks the libraries and an installation in an empty home, and keeps the archive with its checksum as an artifact. The release is published from that artifact.
 
 ## Verification boundaries

@@ -106,6 +106,8 @@ MX Master 4 on a Bolt receiver, Arch Linux, Niri, on 2026-12-22. Unless an entry
 
 - **Version 0.3.1** (2026-12-23): after plugging in the receiver, mouse integration resumed by itself and all eleven settings were read with their remembered values. The haptic panel opened the Actions Ring, which showed the logo of an installed application. No setting was written.
 
+- **Version 0.3.2** (2026-12-24): installed over 0.3.1 while the login service ran. Mouse integration resumed by itself and the settings files were unchanged.
+
 ### Automated checks
 
 The tests use a simulated mouse and compare the exchange with recordings of version 0.2.1 and Solaar on a simulated mouse.
@@ -113,6 +115,7 @@ The tests use a simulated mouse and compare the exchange with recordings of vers
 Environment of the checks: containers on one Arch Linux computer, without access to its mouse, session bus or Niri. Unless an entry says otherwise, the container checks were made before the parts of the application were merged.
 
 - **Release code, on Arch Linux** (GTK 4.24) and by GitHub on Ubuntu 24.04: formatting, Clippy, 415 tests without a display and all 360 tests of the app crate on a private Broadway display passed.
+- **Memory of the closed window, version 0.3.3**, with OpenGL and Vulkan on Intel graphics and a headless Weston in a container: the process kept about 75 MB and 53 MB of graphics memory after closing, the same after eight rounds of opening and closing, and no OpenGL context stayed. Version 0.3.2 kept 140 to 220 MB and 120 to 230 MB. The reopened window was drawn with the same pixels. The window tests also ran on this display; one of them opens a menu, which ends this Weston with either version.
 - **All parts merged, on Arch Linux** (GTK 4.24): formatting, Clippy, 384 tests without a display, all 317 tests of the app crate on a private Broadway display (136 of them are also among the 384) and the installer tests passed. One of them runs the whole application with a simulated mouse in a real device process. 84 pictures of the pages, dark, light and narrow, equal those of version 0.2.1 except for the file paths on the configuration page.
 - **CI steps on Ubuntu 24.04** (glibc 2.39, GTK 4.14.5, Libadwaita 1.5.0, Rust 1.100.1), run by hand in a container: formatting, Clippy, ShellCheck, launcher and udev rule checks, 264 tests without a display and the installer tests passed. Of the 95 tests of the app crate that include windows, 94 passed; one closed a dialog before Libadwaita 1.5 had shown it and needs to wait first. With that wait all 95 pass, as they do on Arch Linux with GTK 4.24.
 - **Release archive**, built in the same container from a trial merge of all parts: the package check passed. The highest glibc symbol is `GLIBC_2.39`, and the bundled gtk4-layer-shell loads before `libwayland-client`.

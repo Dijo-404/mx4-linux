@@ -217,6 +217,8 @@ fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
 }
 
 pub fn run(options: Options) -> glib::ExitCode {
+    // SAFETY: No other thread allocates yet. With an arena per thread, memory of the window stays scattered.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     let (application, instance) = build(options.demo);
     for signal in [libc::SIGTERM, libc::SIGINT] {
         let (application, instance) = (application.downgrade(), Rc::downgrade(&instance));

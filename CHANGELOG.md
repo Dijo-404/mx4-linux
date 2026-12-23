@@ -4,6 +4,11 @@ User-visible changes are recorded here. This project follows semantic versioning
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing the window gives back the memory it used. Before, MX4 Linux kept 350 to 450 MB of main and graphics memory in the background once the window had been opened; now it keeps about 130 MB on the same computer.
+- The 3D view no longer keeps graphics memory each time it is created again.
+
 ## [0.3.2] — 2026-12-23
 
 Fixes from a final review of the whole application. They are covered by automated tests and not checked on a real mouse yet.

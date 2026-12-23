@@ -83,7 +83,7 @@ impl Controller {
             }
         };
         if request.binding && self.ring_visible() && steps_send_input(selection.steps()) {
-            self.notify("Close the Actions Ring first. It would receive the keys of this button.");
+            self.notify("Close the Actions Ring first. Buttons that send input do nothing while it is open.");
             return;
         }
         let (cancel, dispatch) = (Flag::default(), self.running.dispatch.flag());

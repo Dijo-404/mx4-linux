@@ -35,7 +35,7 @@ Run the same command. The installer stops the 0.2 login service and replaces it,
 - **0.2 from a checkout:** run `./install.sh` in the updated checkout. Afterwards you can delete `.venv` and `.tools` there.
 - **0.2 from npm:** remove it first with `npm uninstall --global --prefix "$HOME/.local" mx4-linux` and `rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/runtime"`. There is no npm package any more.
 
-To go back to 0.2.1, which reads the same files:
+To go back to 0.2.1, which reads the same files, first click **Reset** next to **Logo in the ring** for every routine with a picture of yours and save; 0.3.0 and older reject a file with the path of a picture. Then run:
 
 ```bash
 rm -rf -- "${XDG_DATA_HOME:-$HOME/.local/share}/mx4-linux/app" ~/.local/bin/mx4-linux

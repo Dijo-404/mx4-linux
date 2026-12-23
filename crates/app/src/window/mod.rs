@@ -8,6 +8,7 @@ mod wake;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::os::fd::AsRawFd;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -39,6 +40,8 @@ use device::text_row;
 pub use jobs::Job;
 
 type Resume = Box<dyn FnOnce(bool)>;
+
+const TRIM_DELAY: Duration = Duration::from_secs(3);
 
 pub struct Window {
     this: Weak<Self>,
@@ -73,6 +76,7 @@ pub struct Window {
     battery_timer: Timer,
     wake_timer: Timer,
     refresh_timer: Timer,
+    trim_timer: Timer,
     refresh_due: Cell<bool>,
     monitor: RefCell<Option<glib::SourceId>>,
 
@@ -167,6 +171,7 @@ impl Window {
                 battery_timer: Timer::default(),
                 wake_timer: Timer::default(),
                 refresh_timer: Timer::default(),
+                trim_timer: Timer::default(),
                 refresh_due: Cell::default(),
                 monitor: RefCell::default(),
                 route: Cell::new(Route::Home),
@@ -283,6 +288,7 @@ impl Window {
             self,
             move |widget| {
                 if widget.is_visible() {
+                    window.trim_timer.cancel();
                     window.resync_settings();
                     window.refresh_battery();
                 }
@@ -652,11 +658,27 @@ impl Window {
         let config = self.controller.config();
         let background = config.and_then(|config| config.background).unwrap_or(true);
         if background && self.controller.integration_active() {
-            self.widget.set_visible(false);
+            self.hide();
         } else {
             self.request_quit(false);
         }
         glib::Propagation::Stop
+    }
+
+    fn hide(&self) {
+        self.widget.set_visible(false);
+        WidgetExt::unrealize(&self.widget);
+        let display = WidgetExt::display(&self.widget);
+        let mut passes = 0..2;
+        self.trim_timer.repeat(TRIM_DELAY, move || {
+            return_memory(&display);
+            passes.next();
+            if passes.is_empty() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
     }
 
     pub fn request_quit(&self, force: bool) {
@@ -741,6 +763,7 @@ impl Window {
         self.battery_timer.cancel();
         self.wake_timer.cancel();
         self.refresh_timer.cancel();
+        self.trim_timer.cancel();
         if let Some(monitor) = self.monitor.take() {
             monitor.remove();
         }
@@ -755,6 +778,18 @@ impl Window {
         self.process.shutdown();
         self.directory.take();
     }
+}
+
+fn return_memory(display: &gdk::Display) {
+    // Mesa keeps what the window used until contexts go away later: one deletes it, the next empties the cache.
+    if let Ok(context) = display.create_gl_context()
+        && context.realize().is_ok()
+    {
+        context.make_current();
+        gdk::GLContext::clear_current();
+    }
+    // SAFETY: malloc_trim only returns unused pages of the heap.
+    unsafe { libc::malloc_trim(0) };
 }
 
 impl Host for Window {

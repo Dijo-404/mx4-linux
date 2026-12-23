@@ -2561,7 +2561,14 @@ mod quitting {
             assert_eq!(window.close_requested(), glib::Propagation::Stop);
             assert!(!window.widget.is_visible() && !window.is_closed() && registered());
             assert!(test.sent().is_empty() && controller.session.running());
+            assert!(!window.widget.is_realized() && window.trim_timer.is_set());
+            test.time.advance(TRIM_DELAY);
+            assert!(window.trim_timer.is_set());
+            test.time.advance(TRIM_DELAY);
+            assert!(!window.trim_timer.is_set());
+            window.close_requested();
             window.widget.present();
+            assert!(window.widget.is_mapped() && !window.trim_timer.is_set());
             assert_eq!(window.selected_target(), Some(Target::Pointer));
             assert_eq!(test.dropdown("dpi", None), control);
             window.close_requested();

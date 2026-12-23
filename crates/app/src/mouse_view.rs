@@ -306,7 +306,10 @@ mod model {
             self.renderer.connect_unrealize(clone!(
                 #[weak]
                 picture,
-                move |_| picture.imp().fallback.set_opacity(1.0)
+                move |_| {
+                    picture.imp().fallback.set_opacity(1.0);
+                    picture.imp().showcase.take();
+                }
             ));
             self.settings_handler.set(connect_animations(clone!(
                 #[weak]
@@ -466,6 +469,9 @@ impl ModelPicture {
         imp.ready_source.take();
         if imp.disposed.get() || !self.ready() {
             return;
+        }
+        if imp.interactive.get() {
+            self.set_cursor_from_name(Some("grab"));
         }
         imp.renderer.set_visible(true);
         imp.fallback
@@ -1737,6 +1743,30 @@ pub(crate) mod tests {
             }
             let bytes = TEXTURES.with_borrow(|cache| cached_bytes(cache));
             assert!(0 < bytes && bytes <= TEXTURE_BUDGET);
+            window.destroy();
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_reopened_window_shows_the_model_as_it_was_left() {
+        gui(|| {
+            set_animations(true);
+            let (picture, window) = home_picture();
+            if live(&picture) {
+                let grab = || picture.cursor().and_then(|cursor| cursor.name());
+                let original = pose(&picture);
+                for _ in 0..3 {
+                    assert_eq!(grab().as_deref(), Some("grab"));
+                    picture.imp().showcase.borrow_mut().start_reveal();
+                    assert!(picture.imp().showcase.borrow().active());
+                    window.set_visible(false);
+                    WidgetExt::unrealize(&window);
+                    window.present();
+                    pump(|| picture.ready() && picture.imp().ready_source.borrow().is_none());
+                    assert_eq!(pose(&picture), original);
+                }
+            }
             window.destroy();
         });
     }
