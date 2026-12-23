@@ -830,6 +830,41 @@ mod changes {
 
     #[test]
     #[ignore = "needs a display"]
+    fn an_emptied_range_goes_back_and_writes_nothing() {
+        preview(|test| {
+            let spin = test.range("haptic-level");
+            let text = spin.delegate().and_downcast::<gtk::Text>().unwrap();
+            let apply = spin.next_sibling().and_downcast::<gtk::Button>().unwrap();
+            for shown in [50, 70] {
+                spin.set_value(shown.into());
+                let submit: [&dyn Fn(); 3] =
+                    [&|| text.emit_activate(), &|| apply.emit_clicked(), &|| {
+                        spin.update();
+                        apply.emit_clicked();
+                    }];
+                for submit in submit {
+                    text.set_text("");
+                    submit();
+                    test.settle();
+                    assert_eq!(spin.text(), shown.to_string());
+                    assert_eq!(test.mouse.count("write"), 0);
+                }
+            }
+            text.set_text("");
+            spin.update();
+            spin.set_value(60.0);
+            apply.emit_clicked();
+            test.settle();
+            assert_eq!(test.mouse.value("haptic-level"), 60);
+            text.set_text("0");
+            text.emit_activate();
+            test.settle();
+            assert_eq!(test.mouse.value("haptic-level"), 0);
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn a_range_accepts_only_digits() {
         preview(|test| {
             let text = test.range("haptic-level").delegate().unwrap();

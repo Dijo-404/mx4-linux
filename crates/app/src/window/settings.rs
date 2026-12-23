@@ -184,6 +184,18 @@ impl Window {
         );
         mark_draft(&spin);
         spin.connect_value_changed(mark_draft.clone());
+        let emptied = Rc::new(Cell::new(false));
+        spin.connect_input({
+            let emptied = emptied.clone();
+            move |spin| {
+                emptied.set(spin.text().is_empty());
+                emptied.get().then(|| Ok(spin.value()))
+            }
+        });
+        spin.connect_value_changed({
+            let emptied = emptied.clone();
+            move |_| emptied.set(false)
+        });
         let write = glib::clone!(
             #[weak(rename_to = window)]
             self,
@@ -192,8 +204,11 @@ impl Window {
             #[strong]
             setting,
             move || {
+                let left_empty = emptied.take();
                 spin.update();
-                window.change(&setting, spin.value_as_int().into(), None);
+                if !(emptied.take() || left_empty) {
+                    window.change(&setting, spin.value_as_int().into(), None);
+                }
             }
         );
         apply.connect_clicked({
