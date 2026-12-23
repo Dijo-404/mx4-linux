@@ -836,6 +836,7 @@ impl Host for Window {
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
         let context_app = self.shell.context_app();
+        let context_app = context_app.filter(|_| self.route.get() == Route::Buttons);
         let open = self.editor.borrow().clone();
         if let Some(editor) = open.filter(|editor| editor.visible()) {
             editor.show(page, cid, context_app.as_deref());

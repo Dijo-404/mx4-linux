@@ -973,3 +973,36 @@ fn links_to_the_ring_open_its_page_and_not_the_editor() {
         }
     });
 }
+
+#[test]
+#[ignore = "needs a display"]
+fn edit_actions_changes_the_application_that_is_chosen() {
+    preview(|window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
+        window.navigate(Route::Buttons);
+        shell.context.dropdowns[1].set_selected(1);
+        click(&shell.context.header, "Edit actions");
+        let opened = editor().unwrap();
+        let ring = all::<gtk::Stack>(&opened)[0].visible_child().unwrap();
+        assert!(texts(&ring).contains(&format!("Ring positions for {EDITOR}")));
+        let top = all::<gtk::DropDown>(&ring).remove(0);
+        let copy = widgets::dropdown_strings(&top)
+            .iter()
+            .position(|name| name == "Copy");
+        widgets::select(&top, copy);
+        click(&opened, "Save changes");
+        pump(|| editor().is_none());
+        let saved = window.controller.store.read().unwrap();
+        assert_eq!(saved.ring, default_config().ring);
+        assert_eq!(
+            saved.assignment_profiles.unwrap()["profile-0"].ring[0],
+            "copy"
+        );
+
+        window.navigate(Route::Ring);
+        click(&shell.actions_box, "Edit ring");
+        let opened = editor().unwrap();
+        assert!(texts(&opened).contains(&"Ring positions".to_owned()));
+        opened.close();
+    });
+}

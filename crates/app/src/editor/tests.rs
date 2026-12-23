@@ -769,6 +769,64 @@ fn it_opens_at_the_button_or_at_the_routine_that_it_runs() {
         assert!(editor.ring_page.shortcuts.is_expanded() && !editor.dirty());
         let focus = gtk::prelude::GtkWindowExt::focus(&editor.widget).unwrap();
         assert!(focus.is_ancestor(editor.button(83)));
+
+        let editor = open(json!({
+            "button_bindings": {"83": "copy"},
+            "active_profiles": {"*": "all"},
+            "assignment_profiles": {"all": {
+                "label": "All", "app_id": "*", "ring": default_config().ring,
+                "button_bindings": {"83": "paste"},
+            }},
+        }));
+        editor.show(EditorPage::Actions, Some(83), None);
+        assert_eq!(editor.selected(), "paste");
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn an_application_is_edited_without_touching_the_others() {
+    gui(|| {
+        let editor = open(json!({
+            "active_profiles": {"kitty": "term"},
+            "assignment_profiles": {"term": {
+                "label": "Term", "app_id": "kitty", "ring": default_config().ring,
+                "button_bindings": {"83": "paste"}, "ring_groups": {"3": ["copy"]},
+            }},
+        }));
+        let ring = &editor.ring_page;
+        editor.show(EditorPage::Ring, None, Some("kitty"));
+        assert_eq!(editor.title.subtitle(), "kitty");
+        assert!(ring.intro.text().contains("only in kitty"));
+        assert_eq!(ring.group.title(), "Ring positions for kitty");
+        assert_eq!(Some(editor.button(83).selected() as usize), {
+            editor.position("paste").map(|index| index + 2)
+        });
+        assert_eq!(ring.groups[3].0.subtitle(), "Opens 1 actions");
+        assert!(!editor.dirty());
+
+        editor.choose(&ring.positions[0].dropdown, 0, "copy");
+        editor.choose(editor.group(3, 1), 1, "paste");
+        select(editor.button(86), Some(1));
+        editor.add_application(&(editor.applications)()[0], Some(1));
+        let slot = &ring.preview.imp().slots[1];
+        assert_eq!(slot.label.text(), "Browser");
+        let mut result = editor.result();
+        let profile = result.assignment_profiles.take().unwrap()["term"].clone();
+        assert_eq!(profile.ring[..2], ["copy", "application-1"]);
+        assert_eq!(json!(profile.ring_groups), json!({"3": ["copy", "paste"]}));
+        assert_eq!(profile.ring_button, Some(Some(86)));
+        let root = default_config();
+        assert_eq!(result.ring, root.ring);
+        assert_eq!(result.ring_button, root.ring_button);
+        assert!(result.button_bindings.is_empty() && result.ring_groups.is_none());
+
+        editor.show(EditorPage::Ring, None, None);
+        assert_eq!(ring.group.title(), "Ring positions");
+        assert_eq!(editor.button(83).selected(), 0);
+        assert_eq!(slot.label.text(), "Screenshot");
+        editor.show(EditorPage::Ring, None, Some("without a profile"));
+        assert_eq!(ring.group.title(), "Ring positions");
     });
 }
 
