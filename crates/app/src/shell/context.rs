@@ -31,11 +31,9 @@ impl ContextBar {
             group.append(dropdown);
             let edit = |window: &Window| window.controller.configure(None, EditorPage::Ring);
             let edit = with_window(window, edit);
-            group.append(&button(
-                "Edit actions",
-                Some("document-edit-symbolic"),
-                edit,
-            ));
+            let edit = button("Edit actions", Some("document-edit-symbolic"), edit);
+            edit.add_css_class("flat");
+            group.append(&edit);
             group
         };
         let bar = group(&dropdowns[0]);

@@ -101,6 +101,9 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-editor stackswitcher button { border-radius: 4px; min-height: 26px; background: transparent; border-color: #fdfcfc1f; box-shadow: none; }
 .mx4-shell.mx4-editor stackswitcher button:hover { background: #302c2c; }
 .mx4-shell.mx4-editor stackswitcher button:checked { background: #f1eeee; color: #201d1d; border-color: #f1eeee; }
+.mx4-shell .mx4-sidebar button:not(.active):active, .mx4-shell .mx4-quick-link:active, .mx4-shell .mouse-callout:not(.selected):active,
+.mx4-shell headerbar button:not(.mx4-secondary):not(.suggested-action):active, .mx4-shell .mx4-inspector-header button:active,
+.mx4-shell.mx4-editor stackswitcher button:not(:checked):active { background: #3a3535; }
 .mx4-shell.mx4-editor .mx4-editor-page { padding: 0; }
 .mx4-shell.mx4-editor .error, .mx4-shell.mx4-editor row.expander.error > box > list > row.header label.title { color: #ffb4a5; }
 .mx4-shell.mx4-editor row.expander.error { color: inherit; }
@@ -148,14 +151,14 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell list.boxed-list button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell .mx4-inspector button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell .mx4-editor-page button.text-button:not(.suggested-action):not(.destructive-action):disabled { color: #9a9898; border-color: #fdfcfc1f; filter: none; }
-.mx4-shell list.boxed-list dropdown > button, .mx4-shell .mx4-inspector dropdown > button, .mx4-shell .mx4-editor-page dropdown > button,
-.mx4-shell list.boxed-list entry, .mx4-shell list.boxed-list spinbutton { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; }
-.mx4-shell list.boxed-list dropdown > button:hover, .mx4-shell .mx4-inspector dropdown > button:hover, .mx4-shell .mx4-editor-page dropdown > button:hover,
-.mx4-shell list.boxed-list dropdown > button:checked, .mx4-shell .mx4-inspector dropdown > button:checked, .mx4-shell .mx4-editor-page dropdown > button:checked { background: #2a2626; }
+.mx4-shell dropdown > button, .mx4-shell list.boxed-list entry, .mx4-shell list.boxed-list spinbutton { background: transparent; color: inherit; border: 1px solid #777171; box-shadow: none; }
+.mx4-shell dropdown > button:hover, .mx4-shell dropdown > button:checked { background: #2a2626; }
+.mx4-shell list.boxed-list spinbutton > text { padding-left: 10px; }
 .mx4-shell list.boxed-list spinbutton > button { min-height: 24px; background: transparent; border-color: transparent; box-shadow: none; }
 .mx4-shell list.boxed-list spinbutton > button:hover { background: #302c2c; }
 .mx4-shell spinbutton:focus-within { outline: 2px solid #77acdf; outline-offset: 3px; }
 .mx4-shell row.combo box.suffixes { border: 1px solid #777171; border-radius: 4px; padding: 0 10px; margin-top: 8px; margin-bottom: 8px; }
+.mx4-shell switch:not(:checked) { background: #787474; }
 .mx4-shell switch:checked { background: #f1eeee; }
 .mx4-shell switch:checked > slider { background: #201d1d; }
 .mx4-shell switch:focus-visible { outline: 2px solid #77acdf; outline-offset: 2px; }
@@ -170,6 +173,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-light headerbar { background: #fdfcfc; color: #201d1d; border-color: #0f00001f; }
 .mx4-shell.mx4-light headerbar button:not(.mx4-secondary):not(.suggested-action):hover, .mx4-shell.mx4-light headerbar button:checked { background: #f1eeee; }
 .mx4-shell.mx4-light .mx4-subtle, .mx4-shell.mx4-light .dim-label, .mx4-shell.mx4-light .dimmed { color: #646262; }
+.mx4-shell.mx4-light popover modelbutton accelerator, .mx4-shell.mx4-light entry placeholder { color: #646262; opacity: 1; }
 .mx4-shell.mx4-light .mx4-eyebrow { color: #646262; }
 .mx4-shell.mx4-light .mx4-lede { color: #424245; }
 .mx4-shell.mx4-light .mx4-context { background: #fdfcfc; border-color: #0f00001f; }
@@ -217,6 +221,9 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-light.mx4-editor stackswitcher button { border-color: #0f00001f; }
 .mx4-shell.mx4-light.mx4-editor stackswitcher button:hover { background: #f1eeee; }
 .mx4-shell.mx4-light.mx4-editor stackswitcher button:checked { background: #201d1d; color: #fdfcfc; border-color: #201d1d; }
+.mx4-shell.mx4-light .mx4-sidebar button:not(.active):active, .mx4-shell.mx4-light .mx4-quick-link:active, .mx4-shell.mx4-light .mouse-callout:not(.selected):active,
+.mx4-shell.mx4-light headerbar button:not(.mx4-secondary):not(.suggested-action):active, .mx4-shell.mx4-light .mx4-inspector-header button:active,
+.mx4-shell.mx4-light.mx4-editor stackswitcher button:not(:checked):active { background: #e9e5e5; }
 .mx4-shell.mx4-light preferencesgroup .header .heading, .mx4-shell.mx4-light .mx4-editor-page label.heading { color: #424245; }
 .mx4-shell.mx4-light preferencesgroup .header .dim-label, .mx4-shell.mx4-light preferencesgroup .header .dimmed { color: #646262; }
 .mx4-shell.mx4-light list.boxed-list, .mx4-shell.mx4-light list.boxed-list > row, .mx4-shell.mx4-light list.boxed-list row.expander row.header,
@@ -241,8 +248,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell.mx4-light list.boxed-list button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell.mx4-light .mx4-inspector button.text-button:not(.suggested-action):not(.destructive-action):disabled,
 .mx4-shell.mx4-light .mx4-editor-page button.text-button:not(.suggested-action):not(.destructive-action):disabled { color: #777171; border-color: #0f00001f; }
-.mx4-shell.mx4-light list.boxed-list dropdown > button:hover, .mx4-shell.mx4-light .mx4-inspector dropdown > button:hover, .mx4-shell.mx4-light .mx4-editor-page dropdown > button:hover,
-.mx4-shell.mx4-light list.boxed-list dropdown > button:checked, .mx4-shell.mx4-light .mx4-inspector dropdown > button:checked, .mx4-shell.mx4-light .mx4-editor-page dropdown > button:checked { background: #f8f7f7; }
+.mx4-shell.mx4-light dropdown > button:hover, .mx4-shell.mx4-light dropdown > button:checked { background: #f8f7f7; }
 .mx4-shell.mx4-light list.boxed-list spinbutton > button:hover { background: #f1eeee; }
 .mx4-shell.mx4-light switch { background: #777171; }
 .mx4-shell.mx4-light switch > slider { background: #fdfcfc; }

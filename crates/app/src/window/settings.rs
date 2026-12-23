@@ -127,10 +127,12 @@ impl Window {
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         head.append(&title);
         head.append(&current);
-        content.append(&head);
+        let copy = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        copy.append(&head);
         if !setting.description.is_empty() {
-            content.append(&label(&setting.description, Some("dim-label")));
+            copy.append(&label(&setting.description, Some("dim-label")));
         }
+        content.append(&copy);
         let adjustment = gtk::Adjustment::new(
             confirmed.get().unwrap_or(minimum) as f64,
             minimum as f64,

@@ -147,9 +147,7 @@ fn page() -> (gtk::Box, gtk::ScrolledWindow) {
         .maximum_size(760)
         .tightening_threshold(560)
         .build();
-    let scroll = widgets::scroll(&clamp);
-    scroll.set_overlay_scrolling(false);
-    (page, scroll)
+    (page, widgets::scroll(&clamp))
 }
 
 fn alert() -> gtk::Label {
