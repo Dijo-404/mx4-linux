@@ -1,10 +1,12 @@
 use indexmap::IndexMap;
-use mx4_core::config::{Appearance, Profile, default_config};
+use mx4_core::config::{Appearance, HapticSource, Profile, default_config};
+use mx4_core::profiles::Domain;
 use serde_json::{Value, json};
 
 use super::connect::Disconnected;
 use super::*;
-use crate::controller::Host;
+use crate::backend::Device;
+use crate::controller::{Host, Message};
 use crate::mouse_view::tests::set_animations;
 use crate::setup::Setup;
 use crate::setup_cli::setup_command;
@@ -69,6 +71,12 @@ fn click(root: &impl IsA<gtk::Widget>, text: &str) {
     };
     let button = all(root).into_iter().find(named);
     button.unwrap_or_else(|| panic!("{text}")).emit_clicked();
+}
+
+fn editor() -> Option<gtk::Window> {
+    let windows = gtk::Window::list_toplevels().into_iter();
+    let mut windows = windows.filter_map(|widget| widget.downcast::<gtk::Window>().ok());
+    windows.find(|window| window.is_visible() && window.has_css_class("mx4-editor"))
 }
 
 fn copied_text(window: &Window) -> String {
@@ -729,6 +737,7 @@ fn identifiers_and_locations_can_be_copied() {
         );
         assert_eq!(copied[1], window.profiles.path.display().to_string());
         assert!(copied.len() == 3 && copied[2].ends_with("remembered.json"));
+        assert!(texts(&window.widget).contains(&"Copied".to_owned()));
     });
 }
 
@@ -879,7 +888,7 @@ fn links_navigate_by_their_whole_row() {
         window.navigate(Route::Application);
         let page = shell.stack.visible_child().unwrap();
         let rows = all::<adw::ActionRow>(&page).into_iter();
-        let mut rows = rows.filter(|row| row.title() == "Learn your mouse" && row.is_activatable());
+        let mut rows = rows.filter(|row| row.title() == "Feature guide" && row.is_activatable());
         adw::prelude::ActionRowExt::activate(&rows.next().unwrap());
         assert_eq!(window.route(), Route::Guide);
         let guide = shell.stack.visible_child().unwrap();
@@ -889,6 +898,10 @@ fn links_navigate_by_their_whole_row() {
         assert!(texts(&first).contains(&"Make each button yours".to_owned()));
         first.emit_clicked();
         assert_eq!(window.route(), Route::Buttons);
+        let ring = links.last().unwrap();
+        assert!(texts(&ring).contains(&"[+]".to_owned()));
+        ring.emit_clicked();
+        assert_eq!(window.route(), Route::Ring);
     });
 }
 
@@ -949,17 +962,128 @@ fn an_unreadable_document_shows_native_functions_and_no_choices() {
 #[ignore = "needs a display"]
 fn links_to_the_ring_open_its_page_and_not_the_editor() {
     preview(|window, shell| {
-        let editors = || {
-            let windows = gtk::Window::list_toplevels().into_iter();
-            let windows = windows.filter_map(|w| w.downcast::<gtk::Window>().ok());
-            let own = window.widget.upcast_ref::<gtk::Window>();
-            windows.filter(|w| w.is_visible() && w != own).count()
-        };
         window.navigate(Route::Haptics);
         let body = shell.workspace().unwrap().inspectors.targets[&Target::Haptics].clone();
-        click(&body, "Open Actions Ring");
-        assert_eq!((window.route(), editors()), (Route::Ring, 0));
-        click(&shell.actions_box, "Edit actions");
-        assert_eq!(editors(), 1);
+        click(&body, "Go to Actions Ring");
+        assert_eq!((window.route(), editor()), (Route::Ring, None));
+        for (button, tab) in [("Edit ring", "ring"), ("Edit routines", "actions")] {
+            click(&shell.actions_box, button);
+            let editor = editor().unwrap();
+            let shown = all::<gtk::Stack>(&editor)[0].visible_child_name().unwrap();
+            assert_eq!(shown, tab, "{button}");
+            editor.close();
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn edit_actions_changes_the_application_that_is_chosen() {
+    preview(|window, shell| {
+        load(window, &with_profiles(&[EDITOR], &[EDITOR]));
+        window.navigate(Route::Buttons);
+        shell.context.dropdowns[1].set_selected(1);
+        click(&shell.context.header, "Edit actions");
+        let opened = editor().unwrap();
+        let ring = all::<gtk::Stack>(&opened)[0].visible_child().unwrap();
+        assert!(texts(&ring).contains(&format!("Ring positions for {EDITOR}")));
+        let top = all::<gtk::DropDown>(&ring).remove(0);
+        let copy = widgets::dropdown_strings(&top)
+            .iter()
+            .position(|name| name == "Copy");
+        widgets::select(&top, copy);
+        click(&opened, "Save changes");
+        pump(|| editor().is_none());
+        let saved = window.controller.store.read().unwrap();
+        assert_eq!(saved.ring, default_config().ring);
+        assert_eq!(
+            saved.assignment_profiles.unwrap()["profile-0"].ring[0],
+            "copy"
+        );
+
+        window.navigate(Route::Ring);
+        click(&shell.actions_box, "Edit ring");
+        let opened = editor().unwrap();
+        assert!(texts(&opened).contains(&"Ring positions".to_owned()));
+        opened.close();
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn preferences_follow_a_change_from_elsewhere() {
+    preview(|window, shell| {
+        let shown = || {
+            let rows = shell.preferences.iter();
+            let rows = rows.filter_map(|row| row.widget.downcast_ref::<adw::SwitchRow>());
+            rows.map(adw::SwitchRow::is_active).collect::<Vec<_>>()
+        };
+        let change = |adapt: bool, appearance: Appearance| {
+            let change = move |document: &mut Config| {
+                document.adapt_to_app = Some(adapt);
+                document.background = Some(adapt);
+                document.appearance = Some(appearance);
+                Ok(())
+            };
+            window.controller.store.update(change).unwrap();
+        };
+        change(false, Appearance::Light);
+        window.controller.mailbox().push(Message::ConfigSaved);
+        pump(|| shown() == [false, false]);
+        assert!(window.widget.has_css_class("mx4-light"));
+
+        change(true, Appearance::Dark);
+        window.controller.open_ring(true, false);
+        assert_eq!(shown(), [true, true]);
+        assert!(!window.widget.has_css_class("mx4-light"));
+        assert_eq!(
+            window.controller.store.read().unwrap().adapt_to_app,
+            Some(true)
+        );
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn a_feedback_switch_is_saved() {
+    preview(|window, shell| {
+        window.widget.present();
+        window.navigate(Route::Haptics);
+        window.select_target(Target::Haptics);
+        let workspace = shell.workspace().unwrap();
+        let rows = &workspace.inspectors.preferences;
+        pump(|| rows[1].widget.is_mapped());
+        let read = || window.controller.store.read().unwrap();
+        for (row, source) in [(1, HapticSource::Open), (3, HapticSource::Select)] {
+            let before = read().haptic_event(source);
+            let row = rows[row].widget.downcast_ref::<adw::SwitchRow>().unwrap();
+            adw::prelude::ActionRowExt::activate(row);
+            pump(|| read().haptic_event(source) != before && !window.busy());
+        }
+        let master = rows[0].widget.downcast_ref::<adw::SwitchRow>().unwrap();
+        adw::prelude::ActionRowExt::activate(master);
+        pump(|| !read().haptic_feedback && !window.busy());
+    });
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn pressure_presets_send_the_reported_values() {
+    preview(|window, shell| {
+        let value = |device: &Device| device.setting("force-sensing").unwrap().clone();
+        let Domain::Range {
+            minimum,
+            maximum,
+            default: Some(default),
+        } = value(&window.current().unwrap()).domain
+        else {
+            panic!("a range with a default");
+        };
+        for (name, expected) in [("Firm", maximum), ("Medium", default), ("Light", minimum)] {
+            let body = shell.workspace().unwrap().inspectors.targets[&Target::Pressure].clone();
+            click(&body, name);
+            pump(|| !window.busy());
+            assert_eq!(value(&window.current().unwrap()).value, expected, "{name}");
+        }
     });
 }

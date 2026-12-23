@@ -47,6 +47,7 @@ pub struct Editor {
     opened: Config,
     drafts: RefCell<Drafts>,
     selected: RefCell<String>,
+    application: RefCell<Option<String>>,
     dirty: Cell<bool>,
     saving: Cell<bool>,
     loading: Cell<bool>,
@@ -213,6 +214,7 @@ impl Editor {
             config: RefCell::new(config),
             drafts: RefCell::new(drafts),
             selected: RefCell::new(selected),
+            application: RefCell::default(),
             dirty: Cell::default(),
             saving: Cell::default(),
             loading: Cell::default(),
@@ -399,6 +401,12 @@ impl Editor {
             EditorPage::Ring => "ring",
             EditorPage::Actions => "actions",
         });
+        let config = self.config.borrow().clone();
+        let own = config.active_profiles.unwrap_or_default();
+        let application = context_app.filter(|app_id| own.contains_key(*app_id));
+        self.application.replace(application.map(str::to_owned));
+        self.refresh_choices();
+        let mut subtitle = application.unwrap_or_default().to_owned();
         if let Some(cid) = cid {
             self.ring_page.shortcuts.set_expanded(true);
             if page == EditorPage::Actions
@@ -406,10 +414,11 @@ impl Editor {
             {
                 self.select_routine(&bound);
             }
-            if !self.dirty.get() {
-                let name = button_name(cid).map_or_else(|| format!("button {cid}"), str::to_owned);
-                self.title.set_subtitle(&format!("General · {name}"));
-            }
+            let name = button_name(cid).map_or_else(|| format!("button {cid}"), str::to_owned);
+            subtitle = format!("{} · {name}", application.unwrap_or("General"));
+        }
+        if !self.dirty.get() {
+            self.title.set_subtitle(&subtitle);
         }
         self.widget.present();
         if let (EditorPage::Ring, Some(cid)) = (page, cid) {
@@ -420,6 +429,14 @@ impl Editor {
     fn bound_routine(&self, cid: u16, context_app: Option<&str>) -> Option<String> {
         let config = resolve_config(&self.config.borrow(), context_app, true).ok()?;
         config.button_bindings.get(&cid).cloned()
+    }
+
+    fn shown_config(&self) -> Config {
+        let config = self.config.borrow().clone();
+        let application = self.application.borrow();
+        let own = application.as_deref();
+        own.and_then(|app_id| resolve_config(&config, Some(app_id), true).ok())
+            .unwrap_or(config)
     }
 
     pub fn visible(&self) -> bool {

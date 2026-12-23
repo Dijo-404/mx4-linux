@@ -33,7 +33,7 @@ use crate::setup_cli::setup_command;
 use crate::shell::{Shell, ShellParts};
 use crate::timer::{self, Timer};
 use crate::utility_windows::UtilityWindows;
-use crate::widgets::{button, copy_button};
+use crate::widgets::{button, copy_button, toast};
 
 use device::text_row;
 pub use jobs::Job;
@@ -362,6 +362,11 @@ impl Window {
         } else if route != present {
             self.history.borrow_mut().push((present, target));
         }
+        self.show_route();
+    }
+
+    fn show_route(&self) {
+        self.drop_repeated_message();
         self.shell.update_route();
     }
 
@@ -398,7 +403,7 @@ impl Window {
         self.route.set(route);
         self.selected_target
             .set(target.filter(|target| self.available(*target)));
-        self.shell.update_route();
+        self.show_route();
     }
 
     fn key_pressed(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
@@ -449,13 +454,18 @@ impl Window {
         self.status.set_text(text);
     }
 
+    fn message_shown(&self) -> bool {
+        self.route.get() == Route::Home || self.integration_warning.is_revealed()
+    }
+
+    fn drop_repeated_message(&self) {
+        if self.message_shown() && self.status.text() == self.controller.message() {
+            self.set_status("");
+        }
+    }
+
     pub(super) fn toast(&self, text: &str) {
-        let toast = adw::Toast::builder()
-            .use_markup(false)
-            .title(text)
-            .timeout(2)
-            .build();
-        self.toasts.add_toast(toast);
+        self.toasts.add_toast(toast(text));
     }
 
     fn add_desktop_controls(&self) {
@@ -809,11 +819,16 @@ impl Host for Window {
         self.update_desktop_status();
     }
 
-    fn config_loaded(&self) {
-        self.show_config();
+    fn request_refused(&self) {
+        if self.message_shown() {
+            self.drop_repeated_message();
+        } else if self.widget.is_visible() {
+            self.set_status(&self.controller.message());
+        }
     }
 
     fn desktop_config_changed(&self) {
+        self.show_config();
         self.shell.update_context();
         if self.awake().is_some() {
             self.render_workspace();
@@ -839,6 +854,7 @@ impl Host for Window {
 
     fn open_editor(&self, cid: Option<u16>, page: EditorPage) -> Result<()> {
         let context_app = self.shell.context_app();
+        let context_app = context_app.filter(|_| self.route.get() == Route::Buttons);
         let open = self.editor.borrow().clone();
         if let Some(editor) = open.filter(|editor| editor.visible()) {
             editor.show(page, cid, context_app.as_deref());

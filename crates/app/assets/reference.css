@@ -86,6 +86,7 @@ window, popover { font-family: "JetBrains Mono", "Berkeley Mono", "IBM Plex Mono
 .mx4-shell .mx4-inspector-header button { background: transparent; border-color: transparent; }
 .mx4-shell .mx4-inspector-header button:hover { background: #302c2c; }
 .mx4-shell .mx4-inspector preferencesgroup { margin-top: 8px; }
+.mx4-shell .mx4-inspector preferencesgroup:first-child { margin-top: -12px; }
 .mx4-shell .mx4-inspector preferencesgroup:first-child > box > box:first-child > list.boxed-list { border-top: none; }
 .mx4-shell .mouse-callout { min-height: 30px; min-width: 0; padding: 4px 10px; border: 1px solid #777171; border-radius: 4px; background: #201d1df5; color: #fdfcfc; font-size: 12px; font-weight: 500; box-shadow: none; }
 .mx4-shell .mouse-callout:hover { background: #302c2c; border-color: #f1eeee; }

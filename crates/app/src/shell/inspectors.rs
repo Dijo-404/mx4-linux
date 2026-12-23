@@ -402,7 +402,7 @@ impl Shell {
             Preference::HapticPowerSave,
         ));
         body.append(&field_button(
-            "Open Actions Ring",
+            "Go to Actions Ring",
             link_to(&self.window, Route::Ring),
         ));
     }
@@ -427,9 +427,7 @@ impl Shell {
             let Some(value) = value else { continue };
             let row = row(title, value);
             row.set_subtitle_selectable(true);
-            let (clipboard, value) = (self.widget.clipboard(), value.to_owned());
-            let copy = button("Copy", None, move || clipboard.set_text(&value));
-            row.add_suffix(&copy);
+            row.add_suffix(&widgets::copy_button(title, value));
         }
         row("Connection", &self.connection_summary());
         group

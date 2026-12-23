@@ -964,6 +964,41 @@ mod changes {
 
     #[test]
     #[ignore = "needs a display"]
+    fn a_saved_profile_is_applied_and_deleted_from_its_row() {
+        preview(|test| {
+            let window = &test.window;
+            let click = |name: &str| {
+                let mut buttons = Vec::<gtk::Button>::new();
+                collect(window.shell.profile_controls.upcast_ref(), &mut buttons);
+                let named = |button: &gtk::Button| {
+                    button.label().is_some_and(|label| label == name)
+                        || button.tooltip_text().is_some_and(|text| text == name)
+                };
+                let button = buttons.into_iter().find(named);
+                button.unwrap_or_else(|| panic!("{name}")).emit_clicked();
+                test.settle();
+            };
+            let entry = window.profile_name.borrow().clone().unwrap();
+            entry.set_text("Work");
+            click("Save");
+            test.dropdown("dpi", None).set_selected(3);
+            test.settle();
+            assert_eq!(test.mouse.value("dpi"), 1600);
+            click("Apply");
+            assert_eq!(test.mouse.value("dpi"), 1000);
+            assert!(test.status().starts_with("Profile applied"));
+            click("Delete Work");
+            let question = window.widget.visible_dialog().unwrap();
+            let question = question.downcast::<adw::AlertDialog>().unwrap();
+            assert_eq!(question.heading().unwrap(), "Delete Work?");
+            question.emit_by_name::<()>("response", &[&"confirm"]);
+            test.settle();
+            assert!(window.profiles.read().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
     fn the_preview_remembers_and_saves_only_in_its_own_files() {
         preview(|test| {
             let window = &test.window;
@@ -1043,6 +1078,57 @@ mod jobs {
             assert!(row.get_visible());
             test.window.update_desktop_status();
             assert!(!row.get_visible());
+        });
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_refused_request_is_told_on_the_page_where_it_was_made() {
+        real(|test| {
+            let (window, controller) = (&test.window, &test.window.controller);
+            let edit = || controller.configure(None, EditorPage::Ring);
+            test.save(|document| {
+                let milliseconds = 30_000;
+                let wait = mx4_core::config::Step::Delay { milliseconds };
+                document.actions["copy"].steps = vec![wait];
+                document.button_bindings.insert(83, "copy".to_owned());
+            });
+            test.listen();
+            test.event(Event::Button {
+                control: 83,
+                pressed: true,
+                cancelled: false,
+            });
+            pump(|| controller.action_busy());
+            window.navigate(Route::Buttons);
+            let before = test.status();
+            assert_ne!(before, "Running Smart Action…");
+            edit();
+            assert_eq!(test.status(), before, "the window is hidden");
+            test.present_without_resync();
+            edit();
+            assert!(test.status().starts_with("Wait for the running routine"));
+            window.navigate(Route::Home);
+            assert_eq!(test.status(), "");
+            window.set_status("Profile saved.");
+            controller.open_ring(true, false);
+            assert!(
+                controller
+                    .message()
+                    .starts_with("A Smart Action is running")
+            );
+            assert_eq!(test.status(), "Profile saved.");
+            controller.stop_action();
+            pump(|| !controller.action_busy());
+
+            window.navigate(Route::Ring);
+            fs::write(&controller.store.path, "{").unwrap();
+            edit();
+            assert!(test.status().contains("desktop.json") && window.visible_editor().is_none());
+            assert!(!window.integration_warning.is_revealed());
+            controller.open_ring(true, false);
+            assert!(window.integration_warning.is_revealed());
+            assert_eq!(test.status(), "");
         });
     }
 

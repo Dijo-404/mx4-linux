@@ -1852,14 +1852,13 @@ fn an_automatic_start_polls_a_broken_file_and_not_the_mouse() {
         controller.start(true);
         test.time.advance(60 * SECOND);
         assert!(controller.reconnect_scheduled() && !test.host.has_job());
-        assert_eq!(test.called("config_loaded"), 0);
+        assert_eq!(test.called("desktop_config_changed"), 0);
         test.save(&document());
         test.reconnects_after(5 * SECOND);
         assert!(!controller.reconnect_scheduled());
 
         test.host.run_job();
         assert!(controller.starting() && controller.error().is_none());
-        assert_eq!(test.called("config_loaded"), 1);
         assert_eq!(test.called("desktop_config_changed"), 1);
     });
 }
@@ -1884,10 +1883,10 @@ fn a_repaired_file_replaces_its_error_and_resumes_the_integration() {
 
         controller.config.take();
         controller.reconcile_config();
-        assert_eq!(test.called("config_loaded"), 1);
+        assert_eq!(test.called("desktop_config_changed"), 1);
         let revision = controller.focus.revision.get();
         controller.reconcile_config();
-        assert_eq!(test.called("config_loaded"), 1);
+        assert_eq!(test.called("desktop_config_changed"), 1);
         assert_eq!(controller.focus.revision.get(), revision, "nothing changed");
 
         break_file();

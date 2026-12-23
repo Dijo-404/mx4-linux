@@ -1,10 +1,13 @@
 use std::cell::RefCell;
+use std::ffi::CString;
 use std::io::Write as _;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
+use anyhow::bail;
+use gtk::glib::translate::ToGlibPtr;
 use gtk::{gdk, gio, glib};
 use tempfile::TempDir;
 
@@ -68,11 +71,9 @@ impl Instance {
             return Ok(());
         }
         if options.ring {
-            window.controller.open_ring(options.preview, false);
-            if created && !options.background {
-                self.quit_after_ring(&window);
-            }
-        } else if !options.background {
+            return self.open_ring(&window, options.preview, created && !options.background);
+        }
+        if !options.background {
             if !window.busy()
                 && !window.controller.requested()
                 && !window.controller.session.running()
@@ -80,6 +81,21 @@ impl Instance {
                 window.reload();
             }
             window.widget.present();
+        }
+        Ok(())
+    }
+
+    fn open_ring(&self, window: &Rc<Window>, preview: bool, alone: bool) -> anyhow::Result<()> {
+        let in_use = window.controller.ring_in_use();
+        window.controller.open_ring(preview, false);
+        if let Some(error) = window.controller.error().filter(|_| !in_use) {
+            if alone {
+                window.request_quit(true);
+            }
+            bail!(error);
+        }
+        if alone {
+            self.quit_after_ring(window);
         }
         Ok(())
     }
@@ -170,7 +186,7 @@ fn build(demo: bool) -> (adw::Application, Rc<Instance>) {
             match instance.open(application, options) {
                 Ok(()) => glib::ExitCode::SUCCESS,
                 Err(error) => {
-                    let _ = writeln!(std::io::stderr(), "mx4-linux: {error}");
+                    print_error(command, &error);
                     glib::ExitCode::FAILURE
                 }
             }
@@ -218,6 +234,18 @@ pub fn run(options: Options) -> glib::ExitCode {
     drop(instance);
     crate::background::finish();
     code
+}
+
+fn print_error(command: &gio::ApplicationCommandLine, error: &anyhow::Error) {
+    let message = CString::new(format!("mx4-linux: {error}\n")).unwrap_or_default();
+    // SAFETY: `%s` takes the one NUL-terminated string that follows and both outlive the call.
+    unsafe {
+        gio::ffi::g_application_command_line_printerr(
+            command.to_glib_none().0,
+            c"%s".as_ptr(),
+            message.as_ptr(),
+        );
+    }
 }
 
 fn install_icon() -> Option<TempDir> {
@@ -293,6 +321,23 @@ mod tests {
                 window.request_quit(true);
             });
         }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn a_ring_that_cannot_open_is_a_failure() {
+        gui(|| {
+            let application = application();
+            let instance = Instance::new(true);
+            let (window, _) = instance.ensure_window(&application).unwrap();
+            pump(|| !window.busy());
+            std::fs::write(&window.controller.store.path, "{").unwrap();
+            for alone in [false, true] {
+                let error = instance.open_ring(&window, false, alone).unwrap_err();
+                assert!(error.to_string().contains("desktop.json"), "{error}");
+                assert_eq!(window.is_closed(), alone);
+            }
+        });
     }
 
     #[test]

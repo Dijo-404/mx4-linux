@@ -4,8 +4,8 @@ use adw::prelude::*;
 use gtk::accessible::Property;
 use gtk::glib;
 use mx4_core::config::{
-    AssignmentTarget, BUTTON_IDS, ButtonAssignment, Config, MAX_ACTIONS, MAX_GROUP_ACTIONS, Step,
-    button_name, set_button_assignment,
+    AssignmentTarget, BUTTON_IDS, ButtonAssignment, Config, MAX_ACTIONS, MAX_GROUP_ACTIONS,
+    RingGroups, Step, assignment_scope, button_name, set_button_assignment,
 };
 
 use crate::applications::Application;
@@ -35,8 +35,10 @@ pub(super) struct RingPage {
     pub add_application: gtk::Button,
     pub application_box: gtk::Box,
     pub application_notice: gtk::Label,
+    pub group: adw::PreferencesGroup,
     pub positions: Vec<Choice>,
     pub groups: Vec<(adw::ExpanderRow, Vec<Choice>)>,
+    pub assignments: adw::PreferencesGroup,
     pub trigger: adw::ActionRow,
     pub haptics: gtk::Switch,
     pub shortcuts: adw::ExpanderRow,
@@ -82,7 +84,6 @@ impl RingPage {
         let application_notice = label("", Some("dim-label"));
         application_notice.set_visible(false);
         let group = adw::PreferencesGroup::builder()
-            .title("Ring positions")
             .description("Clockwise from the top. Change what a routine does in Smart Actions.")
             .header_suffix(&add_application)
             .build();
@@ -113,15 +114,12 @@ impl RingPage {
         }
         group.add(&groups_row);
 
-        let general = adw::PreferencesGroup::builder()
-            .title("General assignments")
-            .description(general_description(config))
-            .build();
+        let assignments = adw::PreferencesGroup::new();
         let trigger = adw::ActionRow::builder()
             .use_markup(false)
             .title("Button that opens the ring")
             .build();
-        general.add(&trigger);
+        assignments.add(&trigger);
         let haptics = gtk::Switch::builder()
             .active(config.haptic_feedback)
             .valign(gtk::Align::Center)
@@ -135,7 +133,7 @@ impl RingPage {
             .activatable_widget(&haptics)
             .build();
         feedback.add_suffix(&haptics);
-        general.add(&feedback);
+        assignments.add(&feedback);
         let shortcuts = adw::ExpanderRow::builder()
             .use_markup(false)
             .title("Button shortcuts")
@@ -155,8 +153,8 @@ impl RingPage {
         for (_, choice) in &buttons {
             shortcuts.add_row(&choice.row.row);
         }
-        general.add(&shortcuts);
-        page.append(&general);
+        assignments.add(&shortcuts);
+        page.append(&assignments);
 
         Self {
             page,
@@ -168,8 +166,10 @@ impl RingPage {
             add_application,
             application_box,
             application_notice,
+            group,
             positions,
             groups: groups.into(),
+            assignments,
             trigger,
             haptics,
             shortcuts,
@@ -211,8 +211,6 @@ fn application_row(picker: &gtk::Box, notice: &gtk::Label) -> adw::PreferencesRo
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
-        .margin_start(4)
-        .margin_end(4)
         .margin_top(12)
         .margin_bottom(12)
         .build();
@@ -265,7 +263,7 @@ fn general_description(config: &Config) -> &'static str {
             return "A General assignment profile is active. The ring and buttons you edit here work \
                     only after it is cleared.";
         }
-        description = "Used in every app. For one app, switch from General on the device page.";
+        description = "Used in every app. For one app, switch from General on the Buttons page.";
     }
     description
 }
@@ -362,7 +360,7 @@ impl Editor {
     }
 
     pub(super) fn show_assignments(&self) {
-        let config = self.config.borrow().clone();
+        let config = self.shown_config();
         let page = &self.ring_page;
         for (choice, action_id) in page.positions.iter().zip(&config.ring) {
             select(&choice.dropdown, self.position(action_id));
@@ -381,13 +379,31 @@ impl Editor {
             select(&choice.dropdown, Some(index));
         }
         let trigger = config.ring_button.and_then(button_name);
-        page.intro.set_text(&match trigger {
+        let mut intro = match trigger {
             Some(name) => format!(
                 "Press the {}, then click an action in the ring. Choose what each position does below.",
                 name.to_lowercase()
             ),
             None => "No button opens the ring yet. Set one to Show Actions Ring in Button shortcuts below.".to_owned(),
-        });
+        };
+        let application = self.application.borrow().clone();
+        if let Some(app_id) = application {
+            intro = format!("This ring and these buttons work only in {app_id}. {intro}");
+            page.group.set_title(&glib::markup_escape_text(&format!(
+                "Ring positions for {app_id}"
+            )));
+            page.assignments
+                .set_title(&glib::markup_escape_text(&format!("Buttons for {app_id}")));
+            page.assignments.set_description(Some(
+                "Used only in this app. Actions Ring feedback is the same in every app.",
+            ));
+        } else {
+            page.group.set_title("Ring positions");
+            page.assignments.set_title("General assignments");
+            page.assignments
+                .set_description(Some(general_description(&config)));
+        }
+        page.intro.set_text(&intro);
         page.trigger.set_subtitle(&match trigger {
             Some(name) => format!("{name} · change it in Button shortcuts"),
             None => "No button · set one in Button shortcuts".to_owned(),
@@ -400,13 +416,25 @@ impl Editor {
     }
 
     pub(super) fn refresh_ring_preview(&self) {
-        let mut config = self.config.borrow().clone();
+        let mut config = self.shown_config();
         for (key, draft) in &self.drafts.borrow().0 {
             if let Some(action) = config.actions.get_mut(key) {
                 action.label.clone_from(&draft.label);
             }
         }
         self.ring_page.preview.update_config(&config);
+    }
+
+    fn edit_ring(&self, change: impl FnOnce(&mut Vec<String>, &mut Option<RingGroups>)) {
+        let application = self.application.borrow();
+        let config = &mut *self.config.borrow_mut();
+        let own = application.as_deref();
+        let id = own.and_then(|app_id| Some(assignment_scope(config, Some(app_id))?.0.to_owned()));
+        let profiles = config.assignment_profiles.as_mut();
+        match id.and_then(|id| profiles?.get_mut(&id)) {
+            Some(profile) => change(&mut profile.ring, &mut profile.ring_groups),
+            None => change(&mut config.ring, &mut config.ring_groups),
+        }
     }
 
     fn position_changed(&self, index: usize, routine: Option<usize>) {
@@ -416,7 +444,7 @@ impl Editor {
         let Some(action_id) = routine.and_then(|routine| self.routine_at(routine)) else {
             return;
         };
-        self.config.borrow_mut().ring[index] = action_id;
+        self.edit_ring(|ring, _| ring[index] = action_id);
         self.mark_dirty();
         self.refresh_ring_preview();
         self.ring_page.preview.select(index);
@@ -435,8 +463,12 @@ impl Editor {
                 None => return,
             },
         };
-        let target = AssignmentTarget::Root;
         let result = {
+            let application = self.application.borrow();
+            let target = match application.as_deref() {
+                Some(app_id) => AssignmentTarget::App(Some(app_id)),
+                None => AssignmentTarget::Root,
+            };
             let mut config = self.config.borrow_mut();
             set_button_assignment(&mut config, cid, assignment, target)
         };
@@ -457,21 +489,21 @@ impl Editor {
             .filter_map(|choice| selected(&choice.dropdown)?.checked_sub(1))
             .filter_map(|routine| self.routine_at(routine))
             .collect();
-        let previous = group(&self.config.borrow(), index).to_vec();
-        if children == previous {
+        if children == group(&self.shown_config(), index) {
             return;
         }
         let repeated = (1..children.len()).any(|end| children[..end].contains(&children[end]));
         if !repeated {
-            let mut config = self.config.borrow_mut();
-            let groups = config.ring_groups.get_or_insert_default();
-            if children.is_empty() {
-                groups.shift_remove(&(index as u8));
-            } else {
-                groups.insert(index as u8, children);
-            }
+            self.edit_ring(|_, groups| {
+                let groups = groups.get_or_insert_default();
+                if children.is_empty() {
+                    groups.shift_remove(&(index as u8));
+                } else {
+                    groups.insert(index as u8, children);
+                }
+            });
         }
-        let positions = self.group_positions(&self.config.borrow(), index);
+        let positions = self.group_positions(&self.shown_config(), index);
         self.quietly(|| self.ring_page.show_group(index, &positions));
         if repeated {
             let message = "This action is already in the group. Choose another one.";
@@ -507,13 +539,12 @@ impl Editor {
             return;
         }
         if let Some(index) = ring_index {
-            {
-                let mut config = self.config.borrow_mut();
-                config.ring[index] = self.selected();
-                if let Some(groups) = &mut config.ring_groups {
+            self.edit_ring(|ring, groups| {
+                ring[index] = self.selected();
+                if let Some(groups) = groups {
                     groups.shift_remove(&(index as u8));
                 }
-            }
+            });
             let page = &self.ring_page;
             page.preview.select(index);
             page.application_notice.set_text(&format!(
