@@ -46,7 +46,7 @@ The GUI applies confirmed write values to existing controls instead of running a
 
 Periodic battery reads go through the same device process without another discovery scan. They update the battery labels and preserve the footer's last operation notice. A failed read clears the previous battery value and observation time; results still require the same device identity and operation. While the window is hidden they run only if integration waits for the mouse, its settings are remembered, a recovery is pending, or battery saving needs the level while listening; otherwise the timer is off and showing the window reads once.
 
-A rebuild caused by a changed device node or a wake waits while the visible window holds an unapplied slider value or a typed profile name.
+A rebuild caused by a changed device node or a wake waits while the visible window holds an unapplied slider value or a typed profile name. If mouse integration reconnects by itself meanwhile, the page stays and only its other values are updated.
 
 Profile application validates a full plan before writing. It then makes sequential hardware changes, so it cannot provide a transaction across a disconnect or device failure. Errors state how many changes completed. Profiles never snapshot or replay waveform commands.
 

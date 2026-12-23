@@ -31,7 +31,9 @@ Version 0.3.0: MX4 Linux rewritten in Rust. Settings, routines and profiles of 0
 - A button that another program has remapped no longer keeps the other buttons and the thumb wheel from being given back, and neither does a state folder that cannot be written.
 - Cancelling a refresh keeps the values on the page. If the mouse cannot be read, the page shows the error and **Check again** instead of staying empty.
 - **Switch** on the Easy-Switch page no longer turns mouse integration off: it starts again when the mouse returns.
-- Plugging in another device or a mouse that wakes up no longer discards a slider value or profile name you have not applied yet.
+- Plugging in another device, a mouse that wakes up or mouse integration that reconnects no longer discards a slider value or profile name you have not applied yet.
+- A profile delete that you confirm while the window is busy is done afterwards instead of being lost.
+- The Settings page and the status line are no longer cut off in small windows.
 - An emptied number box goes back to its last value instead of writing the lowest one.
 - The hidden login service reads the battery only if something needs it.
 
